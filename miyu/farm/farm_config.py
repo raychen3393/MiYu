@@ -122,6 +122,7 @@ MAX_STOLEN_PER_PLOT = 5                 # 每块地每茬最多被偷 5 份（�
 MAX_STEAL_PER_PLOT_PER_THIEF = 2        # 每人每块地每茬最多偷 2 份 / 采 2 次露珠（分 2 次请求，每次 1 份）
 MAX_STEAL_PER_HOST_DAILY = 20           # 每人每天偷同一主人上限 20 次
 MAX_STEAL_DAILY_TOTAL = 40              # 每人每天偷菜总次数上限 40 次（偷菜者本机计数）
+PENDING_REQ_TIMEOUT_S = 60.0            # 偷菜 / 帮浇请求发出后等待主人回执的最长时间，超时的回执一律忽略
 STEAL_XP_DAILY_CAP = 200                # 每日偷菜经验上限
 STEAL_XP_REWARD = 6
 DEW_XP_REWARD = 8

@@ -180,27 +180,35 @@ class FarmP2PService:
             return False
         if not self.adapter.is_peer_online(peer_id):
             return False
-        ok_cap, cap_msg = self.model.can_attempt_steal(now=now)
+        # 先登记再发包：登记时就占用每日总次数名额，回执也必须对得上这条登记
+        ok_cap, cap_msg = self.model.reserve_request("steal", peer_id, int(plot_idx), now=now)
         if not ok_cap:
             self.adapter.on_ui_event("steal_result", {
                 "ok": False, "caught": False, "code": "daily_total_limit",
                 "plot": int(plot_idx), "msg": cap_msg,
             })
             return False
-        return self.adapter.send_to_peer(peer_id, EV_STEAL_REQ, {
+        sent = self.adapter.send_to_peer(peer_id, EV_STEAL_REQ, {
             "pv": CFG.P2P_PROTOCOL_VERSION,
             "plot": int(plot_idx),
         })
+        if not sent:
+            self.model.release_request("steal", peer_id, int(plot_idx))
+        return sent
 
     def request_water(self, peer_id: str, plot_idx: int) -> bool:
         if not peer_id or peer_id == self.adapter.my_id():
             return False
         if not self.adapter.is_peer_online(peer_id):
             return False
-        return self.adapter.send_to_peer(peer_id, EV_WATER_REQ, {
+        self.model.reserve_request("water", peer_id, int(plot_idx))
+        sent = self.adapter.send_to_peer(peer_id, EV_WATER_REQ, {
             "pv": CFG.P2P_PROTOCOL_VERSION,
             "plot": int(plot_idx),
         })
+        if not sent:
+            self.model.release_request("water", peer_id, int(plot_idx))
+        return sent
 
     def broadcast_giant_news(self, crop_id: str, form: str, *, now: float | None = None) -> None:
         if crop_id not in CFG.CROP_BY_ID or form not in ("giant",) + CFG.MUTATION_FORMS:
@@ -398,6 +406,8 @@ class FarmP2PService:
     def _handle_steal_resp(self, peer_id: str, peer_nick: str, data: dict, now: float) -> dict:
         host_nick = str(data.get("host_nick") or peer_nick)[:20]
         outcome = self.model.apply_steal_response(peer_id, host_nick, data, now=now)
+        if outcome.get("ignored"):
+            return outcome  # 对不上请求的回执：不改数据、不弹提示、不回拉快照
         if outcome.get("ok") or outcome.get("caught"):
             self.adapter.save_farm_debounced()
             # 顺便重新拉取主人最新快照以更新可偷剩余数与红点
@@ -425,6 +435,8 @@ class FarmP2PService:
     def _handle_water_resp(self, peer_id: str, peer_nick: str, data: dict, now: float) -> dict:
         host_nick = str(data.get("host_nick") or peer_nick)[:20]
         outcome = self.model.apply_water_response(peer_id, host_nick, data, now=now)
+        if outcome.get("ignored"):
+            return outcome
         if outcome.get("ok"):
             self.adapter.save_farm_debounced()
         # 无论成功或因过期快照失败，立即重新拉取最新快照保持访客界面同步

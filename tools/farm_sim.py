@@ -201,14 +201,18 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
         end_now = _dt.datetime(cur_date.year, cur_date.month, cur_date.day, 21, 30).timestamp()
         avail_c = [c for c in CFG.BASE_CROPS if c.unlock_lv <= fm.level]
         for h_i in range(4 if persona != "lunch_evening" else 2):
-            fm.apply_water_response(f"f_{h_i}", "同事", {"ok": True, "crop": avail_c[0].id}, now=end_now)
+            fm.reserve_request("water", f"f_{h_i}", 0, now=end_now)
+            fm.apply_water_response(f"f_{h_i}", "同事", {"ok": True, "plot": 0, "crop": avail_c[0].id}, now=end_now)
         for s_i in range(5 if persona != "lunch_evening" else 2):
             cr = rng.choice(avail_c)
             if rng.random() < 0.16:
-                resp = {"ok": False, "caught": True, "fine": CFG.guard_fine_amount(cr.id), "guard_name": "邻宠"}
+                resp = {"ok": False, "caught": True, "plot": s_i, "crop": cr.id,
+                        "fine": CFG.guard_fine_amount(cr.id), "guard_name": "邻宠"}
             else:
-                resp = {"ok": True, "caught": False, "crop": cr.id, "kind": "crop", "qty": 1, "value": cr.unit_price}
-            fm.apply_steal_response(f"n_{s_i % 3}", "邻友", resp, now=end_now)
+                resp = {"ok": True, "caught": False, "plot": s_i, "crop": cr.id, "kind": "crop", "qty": 1,
+                        "value": cr.unit_price}
+            if fm.reserve_request("steal", f"n_{s_i % 3}", s_i, now=end_now)[0]:
+                fm.apply_steal_response(f"n_{s_i % 3}", "邻友", resp, now=end_now)
         for lv in range(2, fm.level + 1):
             level_day.setdefault(lv, day_idx)
 
@@ -356,12 +360,13 @@ def simulate_office_steal(office_size: int, *, days: int = 21, seed: int = 20261
                                 continue
                             # 同一块地每人最多尝试 2 次（两次分别请求）
                             for _attempt in range(CFG.MAX_STEAL_PER_PLOT_PER_THIEF):
-                                if not fm.can_attempt_steal(now=now)[0]:
+                                if not fm.reserve_request("steal", f"p_{tgt}", pi, now=now)[0]:
                                     break
                                 resp = h_fm.handle_steal_request(
                                     f"p_{idx_p}", f"同事{idx_p}", pi, guard_pet=g_pet, now=now,
                                 )
                                 if resp.get("code") in ("already_stolen", "plot_limit", "daily_limit", "protected", "empty"):
+                                    fm.apply_steal_response(f"p_{tgt}", f"同事{tgt}", resp, now=now)  # 消掉登记
                                     break
                                 out = fm.apply_steal_response(f"p_{tgt}", f"同事{tgt}", resp, now=now)
                                 if out.get("ok"):

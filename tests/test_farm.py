@@ -297,6 +297,8 @@ class FarmSocialAndConsistencyTests(unittest.TestCase):
         h1, h2, h3 = _ready_host(t0), _ready_host(t0), _ready_host(t0)
         t_open = h1.plots[0].matured_at() + 40.0
         for i in range(10):
+            self.assertTrue(thief.reserve_request("steal", "host_1", i, now=t_open)[0])
+            self.assertTrue(thief.reserve_request("steal", "host_1", i, now=t_open)[0])
             r_a = h1.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
             r_b = h1.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
             self.assertTrue(r_a["ok"] and r_b["ok"])
@@ -313,6 +315,8 @@ class FarmSocialAndConsistencyTests(unittest.TestCase):
 
         # 偷主人 2 再拿 20 次（总计达 40 次）
         for i in range(10):
+            self.assertTrue(thief.reserve_request("steal", "host_2", i, now=t_open)[0])
+            self.assertTrue(thief.reserve_request("steal", "host_2", i, now=t_open)[0])
             r_a = h2.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
             r_b = h2.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
             self.assertTrue(r_a["ok"] and r_b["ok"])
@@ -469,6 +473,103 @@ class FarmUiAndWiringTests(unittest.TestCase):
             self.assertFalse(dlg.canvas._idle_timer.isActive())
             self.assertFalse(dlg.canvas._fx_timer.isActive())
             self.assertEqual(FarmModel(st.load_farm()).plots[0].crop_id, "radish")
+
+
+class FarmForgedReceiptTests(unittest.TestCase):
+    """4.2.5：访客端只接受对得上自己请求的回执，罚款 / 露珠价值 / 数量按本机标准封顶。"""
+
+    T0 = _dt.datetime(2026, 11, 28, 10, 0).timestamp()
+
+    def test_forged_caught_receipt_cannot_drain_gold_or_burn_daily_quota(self):
+        m = FarmModel(now=self.T0)
+        m.gold = 50_000
+        # 从没发过请求：伪造「被抓、罚 10 亿」的回执被忽略
+        r = m.apply_steal_response("evil", "坏人", {"pv": 1, "caught": True, "plot": 0, "fine": 10 ** 9}, now=self.T0)
+        self.assertTrue(r.get("ignored"))
+        self.assertEqual(m.gold, 50_000)
+        self.assertEqual(m.daily_steal_total, 0)
+        # 连发 40 条也不会占掉每日名额
+        for _ in range(40):
+            m.apply_steal_response("evil", "坏人", {"pv": 1, "caught": True, "plot": 0, "fine": 0}, now=self.T0)
+        self.assertTrue(m.can_attempt_steal(now=self.T0)[0])
+        # 不带地块号的伪造回执同样被忽略
+        self.assertTrue(m.apply_steal_response("evil", "坏人", {"caught": True, "fine": 99}, now=self.T0).get("ignored"))
+        # 帮浇回执同理：不加经验、不涨园丁榜
+        xp0, water0 = m.xp, m.season["water"]
+        self.assertTrue(m.apply_water_response("evil", "坏人", {"ok": True, "plot": 0}, now=self.T0).get("ignored"))
+        self.assertEqual((m.xp, m.season["water"]), (xp0, water0))
+
+    def test_matched_receipt_is_clamped_and_consumed_once(self):
+        m = FarmModel(now=self.T0)
+        m.gold = 50_000
+        cap = CFG.guard_fine_amount("radish")
+        self.assertTrue(m.reserve_request("steal", "host", 3, now=self.T0)[0])
+        # 地块号对不上：忽略，登记仍保留
+        self.assertTrue(m.apply_steal_response("host", "主人", {"caught": True, "plot": 4, "crop": "radish", "fine": 10 ** 9},
+                                               now=self.T0).get("ignored"))
+        # 对得上：罚款被封顶到本机标准
+        r = m.apply_steal_response("host", "主人", {"caught": True, "plot": 3, "crop": "radish", "fine": 10 ** 9},
+                                   now=self.T0)
+        self.assertTrue(r["caught"])
+        self.assertEqual(r["paid"], cap)
+        self.assertEqual(m.gold, 50_000 - cap)
+        # 同一条登记只能用一次：重放同一条回执被忽略
+        self.assertTrue(m.apply_steal_response("host", "主人", {"caught": True, "plot": 3, "crop": "radish", "fine": 1},
+                                               now=self.T0).get("ignored"))
+        self.assertEqual(m.gold, 50_000 - cap)
+        # 成功回执：数量固定 1 份，露珠价值封顶 1 份果实
+        unit = CFG.CROP_BY_ID["radish"].unit_price
+        m.reserve_request("steal", "host", 5, now=self.T0)
+        r_ok = m.apply_steal_response("host", "主人", {"ok": True, "plot": 5, "crop": "radish", "kind": "crop", "qty": 999},
+                                      now=self.T0)
+        self.assertEqual(r_ok["qty"], 1)
+        self.assertEqual(m.normal_inv.get("radish", 0), 1)
+        gold_before = m.gold
+        m.reserve_request("steal", "host", 6, now=self.T0)
+        m.apply_steal_response("host", "主人", {"ok": True, "plot": 6, "crop": "radish", "kind": "dew", "value": 10 ** 9},
+                               now=self.T0)
+        self.assertEqual(m.gold - gold_before, unit)
+
+    def test_pending_timeout_and_quota_reserved_at_send_time(self):
+        m = FarmModel(now=self.T0)
+        # 超时的回执被忽略，名额也随之释放
+        m.reserve_request("steal", "host", 0, now=self.T0)
+        self.assertEqual(m.remaining_daily_steal_total(now=self.T0), CFG.MAX_STEAL_DAILY_TOTAL - 1)
+        late = self.T0 + CFG.PENDING_REQ_TIMEOUT_S + 1
+        self.assertTrue(m.apply_steal_response("host", "主人", {"ok": True, "plot": 0, "crop": "radish"}, now=late).get("ignored"))
+        self.assertEqual(m.remaining_daily_steal_total(now=late), CFG.MAX_STEAL_DAILY_TOTAL)
+        # 回执还没回来时连发：第 41 个登记被拒
+        for i in range(CFG.MAX_STEAL_DAILY_TOTAL):
+            self.assertTrue(m.reserve_request("steal", f"h{i % 5}", i, now=late)[0])
+        ok, msg = m.reserve_request("steal", "h9", 99, now=late)
+        self.assertFalse(ok)
+        self.assertIn("偷满", msg)
+        # 退回一个登记后又能发
+        m.release_request("steal", "h0", 0)
+        self.assertTrue(m.reserve_request("steal", "h9", 99, now=late)[0])
+
+    def test_p2p_ignores_unsolicited_receipt_and_releases_on_send_failure(self):
+        bus = _MemBus()
+        thief = FarmModel(now=self.T0)
+        thief.gold = 9_999
+        ad = _MockAdapter(bus, "me", "我")
+        svc = FarmP2PService(thief, ad)
+        bus.nodes["me"] = svc
+        bus.online = {"me", "evil"}
+        out = svc.on_message("evil", EV_STEAL_RESP, {"pv": CFG.P2P_PROTOCOL_VERSION, "caught": True, "plot": 0,
+                                                     "fine": 10 ** 9, "msg": "伪造弹窗"})
+        self.assertTrue(out.get("ignored"))
+        self.assertEqual(thief.gold, 9_999)
+        self.assertEqual(ad.ui_events, [])  # 不弹任何提示
+        self.assertEqual(ad.saved, 0)
+        # 对方在线但发包失败：登记自动退回，不占名额
+        ad.is_peer_online = lambda pid: True  # type: ignore[method-assign]
+        ad.send_to_peer = lambda pid, t, payload: False  # type: ignore[method-assign]
+        self.assertFalse(svc.request_steal("evil", 0, now=self.T0))
+        self.assertFalse(svc.request_water("evil", 1))
+        self.assertEqual(thief.pending_count("water", now=self.T0), 0)
+        self.assertEqual(thief.pending_count("steal", now=self.T0), 0)
+        self.assertEqual(thief.remaining_daily_steal_total(now=self.T0), CFG.MAX_STEAL_DAILY_TOTAL)
 
 
 if __name__ == "__main__":

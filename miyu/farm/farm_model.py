@@ -260,6 +260,11 @@ class FarmModel:
         # 收获 / 偷菜 / 帮浇共用同一串行锁
         self._op_lock = threading.Lock()
         self._steal_lock = self._op_lock  # 向后兼容别名
+        # 访客端「已发出、等待主人回执」的请求表（只存在内存里，不写存档）：
+        # kind -> {(主人节点 ID, 地块号): [发出时间戳, ...]}。
+        # 只接受能在这里对上号的回执，防止有人伪造「被抓罚款」回执清空别人的金币。
+        self._pending_lock = threading.Lock()
+        self._pending_reqs: dict[str, dict[tuple[str, int], list[float]]] = {"steal": {}, "water": {}}
 
         day0 = _day_from_ts(t_now)
         wk0 = CFG.iso_week_key(day0)
@@ -1052,11 +1057,77 @@ class FarmModel:
             self.activity_log = self.activity_log[-80:]
         return entry
 
+    # ---------------------------------------------------------------- 访客端待回执请求表
+    def _purge_pending(self, kind: str, now: float) -> None:
+        cutoff = now - CFG.PENDING_REQ_TIMEOUT_S
+        tbl = self._pending_reqs[kind]
+        for key in list(tbl):
+            alive = [ts for ts in tbl[key] if ts >= cutoff]
+            if alive:
+                tbl[key] = alive
+            else:
+                del tbl[key]
+
+    def pending_count(self, kind: str, *, now: float | None = None) -> int:
+        """还在等主人回执的请求数（超时的不算）。"""
+        t_now = time.time() if now is None else float(now)
+        with self._pending_lock:
+            self._purge_pending(kind, t_now)
+            return sum(len(v) for v in self._pending_reqs[kind].values())
+
+    def reserve_request(self, kind: str, host_id: str, plot_idx: int,
+                        *, now: float | None = None) -> tuple[bool, str]:
+        """发出偷菜 / 帮浇请求前先登记。偷菜在登记时就占用每日总次数名额，连点也不会超过上限。"""
+        t_now = time.time() if now is None else float(now)
+        if kind == "steal":
+            ok, msg = self.can_attempt_steal(now=t_now)
+            if not ok:
+                return False, msg
+        key = (str(host_id)[:64], int(plot_idx))
+        with self._pending_lock:
+            self._purge_pending(kind, t_now)
+            self._pending_reqs[kind].setdefault(key, []).append(t_now)
+        return True, "ok"
+
+    def release_request(self, kind: str, host_id: str, plot_idx: int) -> None:
+        """请求没能发出去时退回登记（和名额）。"""
+        key = (str(host_id)[:64], int(plot_idx))
+        with self._pending_lock:
+            lst = self._pending_reqs[kind].get(key)
+            if lst:
+                lst.pop()
+                if not lst:
+                    del self._pending_reqs[kind][key]
+
+    def _consume_pending(self, kind: str, host_id: str, resp: dict, now: float) -> bool:
+        """回执必须对上一条自己发出过、还没超时的请求，否则一律忽略。"""
+        hid = str(host_id)[:64]
+        plot = resp.get("plot")
+        with self._pending_lock:
+            self._purge_pending(kind, now)
+            tbl = self._pending_reqs[kind]
+            key: tuple[str, int] | None = None
+            if isinstance(plot, int) and not isinstance(plot, bool):
+                if (hid, plot) in tbl:
+                    key = (hid, plot)
+            elif plot is None:
+                # 兼容不带地块号的旧回执：取这位主人最早的一条待回执请求
+                cands = [k for k in tbl if k[0] == hid]
+                if cands:
+                    key = min(cands, key=lambda k: tbl[k][0])
+            if key is None:
+                return False
+            tbl[key].pop(0)
+            if not tbl[key]:
+                del tbl[key]
+            return True
+
     def remaining_daily_steal_total(self, *, now: float | None = None) -> int:
-        """偷菜者本机今日剩余偷菜总次数（每日 0 点重置，上限 40 次）。"""
+        """偷菜者本机今日剩余偷菜总次数（每日 0 点重置，上限 40 次；已发出未回执的请求也占名额）。"""
         t_now = time.time() if now is None else float(now)
         self._roll_day_and_week(t_now)
-        return max(0, CFG.MAX_STEAL_DAILY_TOTAL - self.daily_steal_total)
+        used = self.daily_steal_total + self.pending_count("steal", now=t_now)
+        return max(0, CFG.MAX_STEAL_DAILY_TOTAL - used)
 
     def can_attempt_steal(self, *, now: float | None = None) -> tuple[bool, str]:
         """偷菜前本机检查每日总次数上限。"""
@@ -1293,9 +1364,19 @@ class FarmModel:
         hid = str(host_id)[:64]
         hnick = str(host_nick or "好友")[:20]
 
+        if not isinstance(resp, dict) or not self._consume_pending("steal", hid, resp, t_now):
+            return {"ok": False, "caught": False, "ignored": True,
+                    "msg": "收到一条对不上请求的偷菜回执，已忽略"}
+
         if resp.get("caught"):
             self.daily_steal_total += 1
-            fine = max(0, int(resp.get("fine", 0) or 0))
+            # 罚款按本机标准封顶，不信任对方填的金额
+            fine_cap = CFG.guard_fine_amount(str(resp.get("crop") or ""))
+            try:
+                fine_raw = int(resp.get("fine", 0) or 0)
+            except (TypeError, ValueError):
+                fine_raw = 0
+            fine = max(0, min(fine_raw, fine_cap))
             paid = min(self.gold, fine)
             self.gold -= paid
             self.total_gold_spent += paid
@@ -1311,8 +1392,8 @@ class FarmModel:
         if cid not in CFG.CROP_BY_ID:
             return {"ok": False, "caught": False, "msg": "未知作物响应"}
         crop = CFG.CROP_BY_ID[cid]
-        kind = resp.get("kind", "crop")
-        qty = max(1, min(3, int(resp.get("qty", 1) or 1)))
+        kind = "dew" if resp.get("kind") == "dew" else "crop"
+        qty = 1  # 主人端每次只给 1 份，不信任对方填的数量
         self.daily_steal_total += 1
         self.stats["steal_ok"] += 1
         self.season["steal"] += 1
@@ -1323,7 +1404,11 @@ class FarmModel:
         ups = self._add_xp(xp_gain)
 
         if kind == "dew":
-            val = max(1, int(resp.get("value", crop.unit_price) or crop.unit_price))
+            try:
+                val_raw = int(resp.get("value", crop.unit_price) or crop.unit_price)
+            except (TypeError, ValueError):
+                val_raw = crop.unit_price
+            val = max(1, min(val_raw, crop.unit_price))  # 露珠价值 = 1 份果实，按本机标准封顶
             self.gold += val
             self.total_gold_earned += val
             self.season["gold"] += val
@@ -1342,6 +1427,8 @@ class FarmModel:
         """帮浇者收到主人端确认回执后发放帮浇经验（每日上限保护）并记入热心园丁榜。"""
         t_now = time.time() if now is None else float(now)
         self._roll_day_and_week(t_now)
+        if not isinstance(resp, dict) or not self._consume_pending("water", str(host_id)[:64], resp, t_now):
+            return {"ok": False, "ignored": True, "msg": "收到一条对不上请求的帮浇回执，已忽略"}
         if not resp.get("ok"):
             return {"ok": False, "msg": str(resp.get("msg") or "未能帮浇")}
         hid = str(host_id)[:64]
