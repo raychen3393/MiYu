@@ -446,7 +446,9 @@ class PetMixin:
     def place_pet_extras(self) -> None:
         """宠物身上的点击区、来做客的宠物,跟着宠物一起摆放。"""
         pet = self.pet
-        if not pet.isVisible() or self.pet_away:
+        # 注意必须用 isHidden() 而不是 not isVisible()：窗口首次 show() 前 pet.isVisible() 为 False，
+        # 之前用 not pet.isVisible() 会把 pet_hit 隐藏掉，导致刚打开软件在「公开大厅」右键点不到宠物
+        if pet.isHidden() or self.pet_away:
             self.pet_hit.hide()
         else:
             cx = pet.x() + pet.W - pet.BOX + 55

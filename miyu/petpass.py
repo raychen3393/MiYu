@@ -14,6 +14,16 @@ from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from .arcade import (
+    DIFF_BY_ID,
+    begin_scaled_paint,
+    daily_seed_int,
+    install_arcade_window_tools,
+    make_daily_btn,
+    make_diff_buttons,
+    make_game_mute_btn,
+    stage_pos,
+)
 from .dialogs import Dialog
 from .fun import ACC_BY_ID, AURA_BY_ID, PetGrowth, SPECIAL_TRICK_BY_ID, TypingPet, _today
 from .pet3d import clay_brush, contour_pen
@@ -351,8 +361,21 @@ class PassDialog(Dialog):
         self.claim_all_btn.setText(f"一键领取 ({claimable})" if claimable else "暂无可领")
 
 
+SNACK_DIFF_CFG: dict[str, dict] = {
+    "normal":    {"spd_mul": 1.00, "bomb_w": 11, "bone_w": 5,  "spawn_mul": 1.00, "mul": 1.0},
+    "hard":      {"spd_mul": 1.22, "bomb_w": 16, "bone_w": 10, "spawn_mul": 0.86, "mul": 1.5},
+    "nightmare": {"spd_mul": 1.42, "bomb_w": 22, "bone_w": 15, "spawn_mul": 0.74, "mul": 2.0},
+}
+
+CLOUD_DIFF_CFG: dict[str, dict] = {
+    "normal":    {"mov_spd": 64.0,  "storm_lethal": False, "bird_rate": 0.0,  "mul": 1.0},
+    "hard":      {"mov_spd": 96.0,  "storm_lethal": True,  "bird_rate": 0.22, "mul": 1.5},
+    "nightmare": {"mov_spd": 132.0, "storm_lethal": True,  "bird_rate": 0.42, "mul": 2.0},
+}
+
+
 class _SnackStage(QWidget):
-    """3.8 升级版「2.5D 接零食大作战」:立体零食 + 磁铁/护盾/续时沙漏/彩虹蛋糕 + 最后 8 秒黄金零食雨冲刺。"""
+    """4.0 升级版「2.5D 接零食大作战 2.0」:空格/右键滑步冲刺 + 15连击泡泡盾 + 臭鱼骨/斜落黄金零食 + 3档难度。"""
     W, H = 480, 340
     ITEMS = [
         ("🐟", 10, 125.0, "snack"),
@@ -364,6 +387,7 @@ class _SnackStage(QWidget):
         ("🛡️", 0, 145.0, "shield"),
         ("⏳", 0, 150.0, "hourglass"),
         ("🎂", 60, 185.0, "cake"),
+        ("🦴", 0, 175.0, "bone"),
     ]
 
     def __init__(self, parent, growth: PetGrowth, species: str, on_finish, win=None) -> None:
@@ -383,16 +407,23 @@ class _SnackStage(QWidget):
         self.pet.set_species(species)
         self.pet.resize(TypingPet.W, TypingPet.H)
 
+        self.diff = "normal"
+        self.daily_mode = False
+        self._rng = random.Random()
         self.px = self.W / 2.0
         self.target_x = self.px
         self.keys: set[int] = set()
         self.running = False
+        self.paused = False
         self.score = 0
         self.combo = 0
         self.max_combo = 0
         self.left_s = 25.0
+        self.elapsed_s = 0.0
         self.magnet_s = 0.0
         self.fever_s = 0.0
+        self.dash_cd = 0.0
+        self.trails: list[dict] = []
         self.shield = False
         self.gold_rain = False
         self.drops: list[dict] = []
@@ -403,15 +434,24 @@ class _SnackStage(QWidget):
         self.timer.setInterval(20)
         self.timer.timeout.connect(self._step)
 
-    def start_game(self) -> None:
+    def start_game(self, diff: str | None = None, daily_mode: bool | None = None) -> None:
+        if diff is not None and diff in SNACK_DIFF_CFG:
+            self.diff = diff
+        if daily_mode is not None:
+            self.daily_mode = bool(daily_mode)
+        self._rng = random.Random(daily_seed_int(f"snack:{self.diff}")) if self.daily_mode else random.Random()
         self.score = 0
         self.combo = 0
         self.max_combo = 0
         self.left_s = 25.0
+        self.elapsed_s = 0.0
         self.magnet_s = 0.0
         self.fever_s = 0.0
+        self.dash_cd = 0.0
+        self.trails.clear()
         self.shield = False
         self.gold_rain = False
+        self.paused = False
         self.drops.clear()
         self.pops.clear()
         self.px = self.target_x = self.W / 2.0
@@ -421,12 +461,59 @@ class _SnackStage(QWidget):
         self.setFocus()
         self.update()
 
+    def pause_if_running(self) -> None:
+        if self.running and not self.paused:
+            self.paused = True
+            self.update()
+
+    def toggle_pause(self) -> None:
+        if not self.running:
+            return
+        self.paused = not self.paused
+        self._last = time.monotonic()
+        play_game_sfx(self.win, "click", 0.6)
+        self.update()
+
+    def trigger_dash(self, toward_x: float | None = None) -> bool:
+        """空格 / 右键：瞬间滑步冲刺，专抢另一头的黄金零食与续时沙漏！"""
+        if not self.running or self.paused or self.dash_cd > 0:
+            return False
+        if toward_x is not None and abs(toward_x - self.px) > 12:
+            d = 1.0 if toward_x > self.px else -1.0
+        elif Qt.Key.Key_Left in self.keys or Qt.Key.Key_A in self.keys:
+            d = -1.0
+        elif Qt.Key.Key_Right in self.keys or Qt.Key.Key_D in self.keys:
+            d = 1.0
+        else:
+            d = 1.0 if self.target_x >= self.px else -1.0
+        old_x = self.px
+        new_x = max(42.0, min(self.W - 42.0, self.px + d * 140.0))
+        for frac in (0.0, 0.35, 0.7):
+            self.trails.append({"x": old_x + (new_x - old_x) * frac, "life": 0.24 - frac * 0.06})
+        self.px = self.target_x = new_x
+        self.dash_cd = 0.85
+        self.pet.pose3d.impulse(0.24)
+        self.pops.append({"t": "💨 滑步!", "x": new_x, "y": self.H - 78, "life": 0.55, "col": "#74C0FC"})
+        play_game_sfx(self.win, "dash", 0.75)
+        self.update()
+        return True
+
     def mouseMoveEvent(self, e) -> None:
-        pos = e.position() if hasattr(e, "position") else e.pos()
-        self.target_x = max(42.0, min(self.W - 42.0, float(pos.x())))
+        px, _py = stage_pos(self, e)
+        self.target_x = max(42.0, min(self.W - 42.0, px))
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.MouseButton.RightButton:
+            px, _py = stage_pos(self, e)
+            self.trigger_dash(px)
 
     def keyPressEvent(self, e) -> None:
-        self.keys.add(e.key())
+        k = e.key()
+        self.keys.add(k)
+        if k == Qt.Key.Key_Space:
+            self.trigger_dash()
+        elif k == Qt.Key.Key_P:
+            self.toggle_pause()
 
     def keyReleaseEvent(self, e) -> None:
         self.keys.discard(e.key())
@@ -435,11 +522,18 @@ class _SnackStage(QWidget):
         now = time.monotonic()
         dt = min(0.05, max(0.005, now - self._last))
         self._last = now
-        if not self.running:
+        if not self.running or self.paused:
             return
+        dcfg = SNACK_DIFF_CFG[self.diff]
         self.left_s -= dt
+        self.elapsed_s += dt
         self.magnet_s = max(0.0, self.magnet_s - dt)
         self.fever_s = max(0.0, self.fever_s - dt)
+        self.dash_cd = max(0.0, self.dash_cd - dt)
+        for tr in self.trails:
+            tr["life"] -= dt
+        self.trails = [tr for tr in self.trails if tr["life"] > 0]
+
         if self.left_s <= 8.0 and not self.gold_rain:
             self.gold_rain = True
             self.pops.append({"t": "✨ 黄金零食雨!", "x": self.W / 2.0, "y": self.H * 0.36, "life": 1.4, "col": "#FFD43B"})
@@ -454,9 +548,9 @@ class _SnackStage(QWidget):
             return
 
         if Qt.Key.Key_Left in self.keys or Qt.Key.Key_A in self.keys:
-            self.target_x = max(42.0, self.target_x - 360 * dt)
+            self.target_x = max(42.0, self.target_x - 380 * dt)
         if Qt.Key.Key_Right in self.keys or Qt.Key.Key_D in self.keys:
-            self.target_x = min(self.W - 42.0, self.target_x + 360 * dt)
+            self.target_x = min(self.W - 42.0, self.target_x + 380 * dt)
         dx = self.target_x - self.px
         self.px += dx * min(1.0, dt * 16.0)
         self.pet.pose3d.yaw = max(-0.42, min(0.42, dx * 0.012))
@@ -464,32 +558,45 @@ class _SnackStage(QWidget):
 
         self._spawn_cd -= dt
         if self._spawn_cd <= 0:
+            late = self.elapsed_s >= 9.0
+            bw = dcfg["bomb_w"] + (5 if late else 0)
+            bone_w = dcfg["bone_w"] if late or self.diff != "normal" else 0
             if self.gold_rain:
-                self._spawn_cd = random.uniform(0.16, 0.30)
-                weights = (14, 18, 24, 18, 6, 4, 4, 4, 8)
+                self._spawn_cd = self._rng.uniform(0.16, 0.28) * dcfg["spawn_mul"]
+                weights = (14, 16, 22, 20, bw, 4, 4, 4, 8, bone_w)
             elif self.fever_s > 0:
-                self._spawn_cd = random.uniform(0.22, 0.40)
-                weights = (26, 22, 18, 11, 9, 4, 4, 3, 3)
+                self._spawn_cd = self._rng.uniform(0.22, 0.38) * dcfg["spawn_mul"]
+                weights = (26, 22, 18, 12, bw, 4, 4, 3, 3, bone_w)
             else:
-                self._spawn_cd = random.uniform(0.30, 0.52)
-                weights = (30, 22, 16, 8, 11, 4, 4, 3, 2)
-            emo, pts, spd, kind = random.choices(self.ITEMS, weights=weights)[0]
-            spd_mul = 1.15 if self.gold_rain else 1.0
-            self.drops.append({"e": emo, "pts": pts, "v": spd * spd_mul * random.uniform(0.9, 1.15),
-                               "kind": kind, "bomb": kind == "bomb",
-                               "x": random.uniform(32, self.W - 32), "y": -16.0})
+                self._spawn_cd = self._rng.uniform(0.29, 0.50) * dcfg["spawn_mul"]
+                weights = (30, 22, 16, 9, bw, 4, 4, 3, 2, bone_w)
+            emo, pts, spd, kind = self._rng.choices(self.ITEMS, weights=weights)[0]
+            ramp = 1.0 + min(0.45, self.elapsed_s * 0.018)
+            spd_mul = dcfg["spd_mul"] * ramp * (1.15 if self.gold_rain else 1.0)
+            # 高分黄金零食在高难/中后期飞速斜落
+            vx = 0.0
+            if kind in ("star", "cake") and (self.diff != "normal" or late):
+                vx = self._rng.choice((-1.0, 1.0)) * self._rng.uniform(75.0, 135.0)
+            self.drops.append({"e": emo, "pts": pts, "v": spd * spd_mul * self._rng.uniform(0.9, 1.15),
+                               "vx": vx, "kind": kind, "bomb": kind in ("bomb", "bone"),
+                               "x": self._rng.uniform(32, self.W - 32), "y": -16.0})
 
         kept = []
         catch_y = self.H - 54
         for it in self.drops:
             it["y"] += it["v"] * dt
+            if it.get("vx"):
+                it["x"] += it["vx"] * dt
+                if it["x"] < 24 or it["x"] > self.W - 24:
+                    it["vx"] = -it["vx"]
+                    it["x"] = max(24.0, min(self.W - 24.0, it["x"]))
             if self.magnet_s > 0 and not it["bomb"] and it["y"] > 40:
                 mx = self.px - it["x"]
                 my = catch_y - it["y"]
                 dist = math.hypot(mx, my)
                 if 1.0 < dist < 185.0:
-                    it["x"] += (mx / dist) * 280 * dt
-                    it["y"] += (my / dist) * 150 * dt
+                    it["x"] += (mx / dist) * 290 * dt
+                    it["y"] += (my / dist) * 155 * dt
             if abs(it["x"] - self.px) < 40 and catch_y - 24 <= it["y"] <= catch_y + 22:
                 kind = it["kind"]
                 if kind == "bomb":
@@ -497,7 +604,7 @@ class _SnackStage(QWidget):
                         self.shield = False
                         self.pops.append({"t": "🛡️ 格挡!", "x": it["x"], "y": it["y"], "life": 1.0, "col": "#339AF0"})
                         self.pet.pose3d.impulse(0.18)
-                        play_game_sfx(self.win, "build", 0.7)
+                        play_game_sfx(self.win, "shield", 0.7)
                     else:
                         self.score = max(0, self.score + it["pts"])
                         self.combo = 0
@@ -505,6 +612,18 @@ class _SnackStage(QWidget):
                         self.pops.append({"t": "💥 -15", "x": it["x"], "y": it["y"], "life": 0.9, "col": "#FF6B6B"})
                         self.pet.pose3d.impulse(-0.22)
                         play_game_sfx(self.win, "hurt", 0.75)
+                elif kind == "bone":
+                    if self.shield:
+                        self.shield = False
+                        self.pops.append({"t": "🛡️ 挡臭鱼骨!", "x": it["x"], "y": it["y"], "life": 1.0, "col": "#339AF0"})
+                        play_game_sfx(self.win, "shield", 0.7)
+                    else:
+                        self.left_s = max(0.5, self.left_s - 3.0)
+                        self.combo = 0
+                        self.fever_s = 0.0
+                        self.pops.append({"t": "🦴 -3.0s 断连击!", "x": it["x"], "y": it["y"], "life": 1.05, "col": "#ADB5BD"})
+                        self.pet.pose3d.impulse(-0.24)
+                        play_game_sfx(self.win, "hurt", 0.8)
                 elif kind == "magnet":
                     self.magnet_s = 5.5
                     self.pops.append({"t": "🧲 磁铁吸附!", "x": it["x"], "y": it["y"], "life": 1.1, "col": "#FF6B8A"})
@@ -514,7 +633,7 @@ class _SnackStage(QWidget):
                     self.shield = True
                     self.pops.append({"t": "🛡️ 护盾!", "x": it["x"], "y": it["y"], "life": 1.1, "col": "#339AF0"})
                     self.pet.pose3d.impulse(0.24)
-                    play_game_sfx(self.win, "build", 0.75)
+                    play_game_sfx(self.win, "shield", 0.75)
                 elif kind == "hourglass":
                     self.left_s = min(35.0, self.left_s + 4.0)
                     self.pops.append({"t": "⏳ +4.0s!", "x": it["x"], "y": it["y"], "life": 1.15, "col": "#20C997"})
@@ -524,20 +643,24 @@ class _SnackStage(QWidget):
                     self.combo += 1
                     self.max_combo = max(self.max_combo, self.combo)
                     self.fever_s = max(self.fever_s, 6.0)
-                    bonus = 120
+                    bonus = int(120 * dcfg["mul"])
                     self.score += bonus
                     self.pops.append({"t": f"🌈 +{bonus} FEVER!", "x": it["x"], "y": it["y"], "life": 1.25, "col": "#FF6B8A"})
                     self.pet.pose3d.impulse(0.30)
-                    play_game_sfx(self.win, "combo", 0.85)
+                    play_game_sfx(self.win, "fever", 0.85)
                 else:
                     self.combo += 1
                     self.max_combo = max(self.max_combo, self.combo)
+                    if self.combo > 0 and self.combo % 15 == 0:
+                        self.shield = True
+                        self.pops.append({"t": "🫧 15连击泡泡盾!", "x": self.px, "y": catch_y - 36, "life": 1.3, "col": "#339AF0"})
+                        play_game_sfx(self.win, "shield", 0.85)
                     if kind == "star" or (self.combo > 0 and self.combo % 8 == 0):
                         self.fever_s = max(self.fever_s, 5.0)
                     mult = 2 if (self.fever_s > 0 or self.gold_rain) else 1
                     if self.fever_s > 0 and self.gold_rain:
                         mult = 3
-                    bonus = (it["pts"] + (5 if self.combo >= 5 else 0)) * mult
+                    bonus = int((it["pts"] + (5 if self.combo >= 5 else 0)) * mult * dcfg["mul"])
                     self.score += bonus
                     col = "#FF922B" if mult >= 2 else "#FFD43B"
                     sfx = "coin" if kind == "star" else "pop"
@@ -556,12 +679,13 @@ class _SnackStage(QWidget):
         self.update()
 
     def _paint_drop(self, p: QPainter, it: dict) -> None:
-        """2.5D 黏土球面高光零食、炸弹与磁铁/护盾/沙漏/彩虹蛋糕道具。"""
+        """2.5D 黏土球面高光零食、炸弹、臭鱼骨与磁铁/护盾/沙漏/彩虹蛋糕道具。"""
         x, y, emo = it["x"], it["y"], it["e"]
         p.save()
         p.translate(x, y)
         p.setPen(Qt.PenStyle.NoPen)
-        glow_col = (QColor(255, 107, 107, 80) if it["bomb"] else
+        glow_col = (QColor(173, 181, 189, 85) if it["kind"] == "bone" else
+                    QColor(255, 107, 107, 80) if it["bomb"] else
                     QColor(51, 154, 240, 85) if it["kind"] == "shield" else
                     QColor(240, 101, 149, 85) if it["kind"] in ("magnet", "cake") else
                     QColor(32, 201, 151, 90) if it["kind"] == "hourglass" else
@@ -577,6 +701,14 @@ class _SnackStage(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#1D1D1F"))
             p.drawEllipse(QPointF(-6, -1.5), 1.4, 1.4)
+        elif emo == "🦴":
+            p.setPen(QPen(QColor("#495057"), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(-9, 0), QPointF(10, 0))
+            for bx in (-3, 1, 5):
+                p.drawLine(QPointF(bx, -5), QPointF(bx, 5))
+            p.setBrush(QColor("#DEE2E6"))
+            p.drawPolygon([QPointF(-12, 0), QPointF(-6, -5), QPointF(-6, 5)])
+            p.drawPolygon([QPointF(10, 0), QPointF(14, -4), QPointF(14, 4)])
         elif emo == "🍙":
             p.setBrush(clay_brush(0, 0, 11, 10, QColor("#FFFFFF")))
             p.drawRoundedRect(QRectF(-10, -9, 20, 18), 8, 8)
@@ -645,6 +777,7 @@ class _SnackStage(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        begin_scaled_paint(self, p)
         bg = QLinearGradient(0, 0, 0, self.H)
         if self.gold_rain:
             bg.setColorAt(0, QColor("#362618") if is_dark() else QColor("#FFF3BF"))
@@ -664,6 +797,15 @@ class _SnackStage(QWidget):
         p.drawRoundedRect(QRectF(8, self.H - 38, self.W - 16, 30), 12, 12)
         p.setBrush(QColor(0, 0, 0, 50 if is_dark() else 36))
         p.drawEllipse(QPointF(self.px, self.H - 22), 34, 8)
+
+        # 滑步残影
+        for tr in self.trails:
+            p.save()
+            p.setOpacity(max(0.0, min(0.45, tr["life"] * 2.0)))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#74C0FC"))
+            p.drawEllipse(QPointF(tr["x"], self.H - 46), 28, 22)
+            p.restore()
 
         for it in self.drops:
             self._paint_drop(p, it)
@@ -689,43 +831,68 @@ class _SnackStage(QWidget):
             c = QColor(pop["col"])
             c.setAlphaF(max(0.0, min(1.0, pop["life"])))
             p.setPen(c)
-            p.drawText(QRectF(pop["x"] - 64, pop["y"] - 12, 128, 24), pop["t"],
+            p.drawText(QRectF(pop["x"] - 72, pop["y"] - 12, 144, 24), pop["t"],
                        QTextOption(Qt.AlignmentFlag.AlignCenter))
 
         hud_f = QFont(self.font())
-        hud_f.setPointSizeF(10.5)
+        hud_f.setPointSizeF(10.0)
         hud_f.setBold(True)
         p.setFont(hud_f)
         p.setPen(QColor("#FFFFFF" if is_dark() else "#1D1D1F"))
         tags = ""
         if self.gold_rain:
-            tags += "  ✨黄金雨"
+            tags += " ✨黄金雨"
         if self.fever_s > 0:
-            tags += f"  🔥({self.fever_s:0.1f}s)"
+            tags += f" 🔥{self.fever_s:0.1f}s"
         if self.magnet_s > 0:
-            tags += f"  🧲({self.magnet_s:0.1f}s)"
+            tags += f" 🧲{self.magnet_s:0.1f}s"
         if self.shield:
-            tags += "  🛡️"
-        p.drawText(QRectF(14, 10, 360, 24), f"得分:{self.score}  连击:×{self.combo}{tags}")
-        p.drawText(QRectF(self.W - 110, 10, 96, 24), f"⏱ {self.left_s:0.1f}s",
+            tags += " 🛡️"
+        dash_txt = " 💨就绪" if self.dash_cd <= 0 else f" 💨{self.dash_cd:0.1f}s"
+        p.drawText(QRectF(12, 10, 365, 24), f"得分:{self.score} 连击:×{self.combo}{dash_txt}{tags}")
+        p.drawText(QRectF(self.W - 102, 10, 88, 24), f"⏱ {self.left_s:0.1f}s",
                    QTextOption(Qt.AlignmentFlag.AlignRight))
+
+        if self.paused:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(14, 18, 30, 160))
+            p.drawRoundedRect(QRectF(0, 0, self.W, self.H), 16, 16)
+            p.setPen(QColor("#FFFFFF"))
+            pf.setPointSizeF(16)
+            p.setFont(pf)
+            p.drawText(QRectF(0, self.H * 0.42, self.W, 34), "⏸ 已暂停 · 按 P 或点继续", QTextOption(Qt.AlignmentFlag.AlignCenter))
         p.end()
 
 
 class SnackCatchDialog(Dialog):
-    """宠物轻互动小游戏:移动宠物接住掉落的零食,赢取经验、心情与通行证积分!"""
+    """宠物轻互动小游戏 2.0:空格/右键滑步冲刺 + 15连击护盾 + 3档难度与每日同种!"""
 
     def __init__(self, win) -> None:
-        super().__init__(win, "接零食大作战")
+        super().__init__(win, "接零食大作战 2.0")
         self.win = win
         self.g: PetGrowth = win.pet_growth
-        self.setFixedWidth(530)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 18)
-        lay.setSpacing(10)
-        lay.addWidget(label("🎮 接零食大作战 (3.8 黄金雨版)", "dialogTitle", center=True))
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(8)
+
+        head = QHBoxLayout()
+        head.addWidget(label("🐟 接零食大作战 2.0", "dialogTitle"))
+        head.addStretch(1)
+        self.mute_btn = make_game_mute_btn(win, self)
+        head.addWidget(self.mute_btn)
+        lay.addLayout(head)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(4)
+        diff_lay, self.diff_btns = make_diff_buttons(self, self._switch_diff, "normal")
+        mode_row.addLayout(diff_lay)
+        self.daily_btn = make_daily_btn(self, self._toggle_daily, False)
+        mode_row.addWidget(self.daily_btn)
+        mode_row.addStretch(1)
+        lay.addLayout(mode_row)
+
         self.sub = label(
-            f"移动鼠标或 A/D 接零食、吃 ⏳沙漏续时 & 🎂彩虹蛋糕狂热，躲开 💣！历史最高:{self.g.snack_best} 分",
+            f"空格/右键「瞬间滑步冲刺」！连满 15 个自动送泡泡盾，躲开 💣 和扣时 🦴臭鱼骨！最高:{self.g.snack_best} 分",
             "hint", center=True, wrap=True,
         )
         lay.addWidget(self.sub)
@@ -734,13 +901,34 @@ class SnackCatchDialog(Dialog):
         lay.addWidget(self.stage, 0, Qt.AlignmentFlag.AlignHCenter)
 
         row = QHBoxLayout()
-        self.start_btn = button("开始游戏", "primary", self._start, 106)
+        self.start_btn = button("开始游戏", "primary", self._start)
         row.addWidget(self.start_btn)
-        self.share_btn = button("📤 晒战绩", "", self._share, 96)
+        self.pause_btn = button("⏸ 暂停", "", self._toggle_pause)
+        row.addWidget(self.pause_btn)
+        self.share_btn = button("📤 晒战绩", "", self._share)
         row.addWidget(self.share_btn)
         row.addStretch(1)
-        row.addWidget(button("关闭", "", self.accept, 84))
+        row.addWidget(button("关闭", "", self.accept))
         lay.addLayout(row)
+        self._arcade_tools = install_arcade_window_tools(self, self.stage, win, head)
+
+    def boss_pause(self) -> None:
+        self.stage.pause_if_running()
+        self.pause_btn.setText("▶️ 继续" if self.stage.paused else "⏸ 暂停")
+
+    def _toggle_pause(self) -> None:
+        self.stage.toggle_pause()
+        self.pause_btn.setText("▶️ 继续" if self.stage.paused else "⏸ 暂停")
+
+    def _switch_diff(self, diff: str) -> None:
+        self.stage.diff = diff
+        if self.stage.running:
+            self._start()
+
+    def _toggle_daily(self, on: bool) -> None:
+        self.stage.daily_mode = on
+        if self.stage.running:
+            self._start()
 
     def closeEvent(self, e) -> None:
         self.stage.running = False
@@ -760,19 +948,26 @@ class SnackCatchDialog(Dialog):
     def _start(self) -> None:
         self.start_btn.setEnabled(False)
         self.start_btn.setText("进行中…")
-        self.stage.start_game()
+        self.pause_btn.setText("⏸ 暂停")
+        self.stage.start_game(diff=self.stage.diff, daily_mode=self.stage.daily_mode)
 
     def _share(self) -> None:
         sc = max(self.stage.score, self.g.snack_best)
-        detail = f"最高连击 ×{self.stage.max_combo}" if self.stage.max_combo > 0 else "历史最高纪录"
+        d_tag = DIFF_BY_ID[self.stage.diff][1]
+        daily_tag = " · 每日同种" if self.stage.daily_mode else ""
+        detail = f"{d_tag}{daily_tag} · 连击×{self.stage.max_combo}" if self.stage.max_combo > 0 else f"{d_tag}{daily_tag}"
         if hasattr(self.win, "share_game_score") and self.win.share_game_score("snack", sc, detail):
             self.sub.setText("📤 战绩挑战卡已发送到当前聊天，看看谁手速更快！")
 
     def _on_finish(self, score: int) -> None:
-        gain, ups = self.g.record_snack_score(score)
+        mul = SNACK_DIFF_CFG[self.stage.diff]["mul"]
+        gain, ups = self.g.record_snack_score(score, diff_mul=mul)
         first = self.g.claim_daily_game_bonus()
-        extra = " · 🌟今日首胜+30通行证分!" if first else ""
-        self.sub.setText(f"本局得分 {score} 分!获得 +{gain} 经验、心情 +15，最高:{self.g.snack_best} 分{extra}")
+        acc = self.g.unlock_arcade_acc("cloud_wings") if score >= 600 else ""
+        extra = " · 🌟今日首胜+30积分!" if first else ""
+        if acc:
+            extra += f" · 🎁解锁限定装扮「🪽{acc}」!"
+        self.sub.setText(f"本局得分 {score} 分（{DIFF_BY_ID[self.stage.diff][3]}）! +{gain} 经验、心情 +15，最高:{self.g.snack_best} 分{extra}")
         self.start_btn.setEnabled(True)
         self.start_btn.setText("再来一局")
         if ups and hasattr(self.win, "_pet_level_up"):
@@ -793,439 +988,5 @@ def _lerp_color(a: QColor, b: QColor, t: float) -> QColor:
     )
 
 
-class _CloudJumpStage(QWidget):
-    """3.8 升级版「2.5D 云端跳跳乐」:碎裂云 + 喷气背包无敌冲天 + 随高度演变的日落/极光/星云天空。"""
-    W, H = 460, 400
-
-    def __init__(self, parent, growth: PetGrowth, species: str, on_finish, win=None) -> None:
-        super().__init__(parent)
-        self.growth = growth
-        self.species = species
-        self.on_finish = on_finish
-        self.win = win
-        self.setFixedSize(self.W, self.H)
-        self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.pet = TypingPet(None)
-        self.pet.bare = True
-        self.pet.centered = True
-        self.pet.visitor = True
-        self.pet.growth = growth
-        self.pet.set_species(species)
-        self.pet.resize(TypingPet.W, TypingPet.H)
-
-        self.px, self.py = self.W / 2.0, self.H - 70.0
-        self.target_x = self.px
-        self.vy = 0.0
-        self.keys: set[int] = set()
-        self.running = False
-        self.score = 0
-        self.height_pts = 0
-        self.star_pts = 0
-        self.jet_s = 0.0
-        self.clouds: list[dict] = []
-        self.stars: list[dict] = []
-        self.jetpacks: list[dict] = []
-        self.puffs: list[dict] = []
-        self.pops: list[dict] = []
-        self._bg_stars = [(random.uniform(12, self.W - 12), random.uniform(28, self.H - 40),
-                           random.uniform(1.0, 2.4), random.uniform(0, 6.28)) for _ in range(36)]
-        self._last = time.monotonic()
-        self.timer = QTimer(self)
-        self.timer.setInterval(20)
-        self.timer.timeout.connect(self._step)
-
-    GRAVITY = 900.0
-    JUMP_VY = -485.0
-    SPRING_VY = -700.0
-    STORM_VY = -425.0
-
-    def start_game(self) -> None:
-        self.score = self.height_pts = self.star_pts = 0
-        self.jet_s = 0.0
-        self.px = self.target_x = self.W / 2.0
-        self.py = self.H - 72.0
-        self.vy = self.JUMP_VY
-        self._last_cloud_x = self.W / 2.0
-        self._last_cloud_kind = "normal"
-        self.clouds = [{"x": self.W / 2.0, "y": self.H - 42.0, "w": 116.0, "kind": "normal", "vx": 0.0}]
-        self.stars.clear()
-        self.jetpacks.clear()
-        self.puffs.clear()
-        self.pops.clear()
-        y = self.H - 102.0
-        while y > -40:
-            self._spawn_cloud(y)
-            y -= random.uniform(50.0, 66.0)
-        self.running = True
-        self._last = time.monotonic()
-        self.timer.start()
-        self.setFocus()
-        self.update()
-
-    def _spawn_cloud(self, y: float) -> None:
-        if self._last_cloud_kind in ("storm", "fragile"):
-            kind = random.choices(("normal", "spring", "moving"), weights=(66, 18, 16))[0]
-        else:
-            kind = random.choices(("normal", "spring", "moving", "fragile", "storm"), weights=(52, 15, 14, 12, 7))[0]
-        lo = max(56.0, self._last_cloud_x - 175.0)
-        hi = min(self.W - 56.0, self._last_cloud_x + 175.0)
-        cx = random.uniform(lo, hi)
-        vx = random.choice((-62.0, 62.0)) if kind == "moving" else 0.0
-        self.clouds.append({"x": cx, "y": y, "w": 88.0 if kind not in ("storm", "fragile") else 78.0,
-                            "kind": kind, "vx": vx})
-        self._last_cloud_x = cx
-        self._last_cloud_kind = kind
-        if kind in ("normal", "moving") and random.random() < 0.055:
-            self.jetpacks.append({"x": cx, "y": y - 26.0})
-        elif kind != "storm" and random.random() < 0.38:
-            self.stars.append({"x": cx, "y": y - 28.0})
-
-    def _sky_zone(self) -> tuple[str, QColor, QColor, float]:
-        """按高度平滑切换 晴空蓝天 → 日落晚霞 → 极光夜空 → 深空星云。返回 (区名, 顶色, 底色, 星空透明度)。"""
-        h = self.height_pts
-        zones = [
-            (0, "🌤️ 晴空", QColor("#74C0FC"), QColor("#FFF0F6"), 0.0),
-            (380, "🌅 晚霞", QColor("#FF8787"), QColor("#FFE066"), 0.15),
-            (850, "🌌 极光", QColor("#1C2541"), QColor("#2EC4B6"), 0.78),
-            (1450, "🪐 星云", QColor("#0F0C29"), QColor("#5B247A"), 1.0),
-        ]
-        if is_dark() and h < 380:
-            return "🌙 夜空", QColor("#141933"), QColor("#2B244D"), 0.65
-        for i in range(len(zones) - 1):
-            h0, n0, t0, b0, s0 = zones[i]
-            h1, n1, t1, b1, s1 = zones[i + 1]
-            if h < h1:
-                u = (h - h0) / max(1, h1 - h0)
-                return (n0 if u < 0.5 else n1), _lerp_color(t0, t1, u), _lerp_color(b0, b1, u), s0 + (s1 - s0) * u
-        return zones[-1][1], zones[-1][2], zones[-1][3], zones[-1][4]
-
-    def mouseMoveEvent(self, e) -> None:
-        pos = e.position() if hasattr(e, "position") else e.pos()
-        self.target_x = max(20.0, min(self.W - 20.0, float(pos.x())))
-
-    def keyPressEvent(self, e) -> None:
-        self.keys.add(e.key())
-
-    def keyReleaseEvent(self, e) -> None:
-        self.keys.discard(e.key())
-
-    def _step(self) -> None:
-        now = time.monotonic()
-        dt = min(0.035, max(0.005, now - self._last))
-        self._last = now
-        if not self.running:
-            return
-        if Qt.Key.Key_Left in self.keys or Qt.Key.Key_A in self.keys:
-            self.target_x -= 420.0 * dt
-            if self.target_x < 10.0:
-                self.target_x = self.W - 12.0
-                self.px = self.target_x
-        if Qt.Key.Key_Right in self.keys or Qt.Key.Key_D in self.keys:
-            self.target_x += 420.0 * dt
-            if self.target_x > self.W - 10.0:
-                self.target_x = 12.0
-                self.px = self.target_x
-        dx = self.target_x - self.px
-        self.px += dx * min(1.0, dt * 18.0)
-        self.pet.pose3d.yaw = max(-0.42, min(0.42, dx * 0.012))
-        self.pet.pose3d.step(now, sleeping=False)
-
-        for c in self.clouds:
-            if c["vx"]:
-                c["x"] += c["vx"] * dt
-                if c["x"] < 52 or c["x"] > self.W - 52:
-                    c["vx"] = -c["vx"]
-                    c["x"] = max(52.0, min(self.W - 52.0, c["x"]))
-
-        prev_y = self.py
-        if self.jet_s > 0:
-            self.jet_s = max(0.0, self.jet_s - dt)
-            self.vy = -760.0
-            self.py += self.vy * dt
-            cols = ("#FF6B6B", "#FFD43B", "#51CF66", "#74C0FC", "#CC5DE8")
-            self.puffs.append({"x": self.px + random.uniform(-10, 10), "y": self.py + 8,
-                               "vx": random.uniform(-25, 25), "vy": random.uniform(60, 120),
-                               "r": random.uniform(4, 7), "col": random.choice(cols), "life": 0.38})
-        else:
-            self.vy += self.GRAVITY * dt
-            self.py += self.vy * dt
-
-        if self.vy > 0 and self.jet_s <= 0:
-            hit_c = None
-            for c in self.clouds:
-                if abs(self.px - c["x"]) <= c["w"] * 0.5 + 14.0 and prev_y <= c["y"] + 12.0 and self.py >= c["y"] - 8.0:
-                    hit_c = c
-                    break
-            if hit_c is not None:
-                self.py = hit_c["y"] - 4.0
-                if hit_c["kind"] == "storm":
-                    self.vy = self.STORM_VY
-                    self.star_pts = max(0, self.star_pts - 15)
-                    self.pops.append({"t": "⚡ -15", "x": hit_c["x"], "y": hit_c["y"] - 14, "life": 0.9, "col": "#FF6B6B"})
-                    self.pet.pose3d.impulse(-0.22)
-                    play_game_sfx(self.win, "hurt", 0.7)
-                elif hit_c["kind"] == "spring":
-                    self.vy = self.SPRING_VY
-                    self.pops.append({"t": "🚀 超级弹射!", "x": hit_c["x"], "y": hit_c["y"] - 14, "life": 1.0, "col": "#FFD43B"})
-                    self.pet.pose3d.impulse(0.32)
-                    play_game_sfx(self.win, "boost", 0.7)
-                elif hit_c["kind"] == "fragile":
-                    self.vy = self.JUMP_VY
-                    self.pops.append({"t": "💨 碎云!", "x": hit_c["x"], "y": hit_c["y"] - 12, "life": 0.75, "col": "#E5DBFF"})
-                    self.pet.pose3d.impulse(0.20)
-                    for _ in range(8):
-                        self.puffs.append({"x": hit_c["x"] + random.uniform(-24, 24), "y": hit_c["y"],
-                                           "vx": random.uniform(-60, 60), "vy": random.uniform(-20, 70),
-                                           "r": random.uniform(4, 8), "col": "#E5DBFF", "life": 0.45})
-                    self.clouds.remove(hit_c)
-                    play_game_sfx(self.win, "pop", 0.7)
-                else:
-                    self.vy = self.JUMP_VY
-                    self.pet.pose3d.impulse(0.18)
-                    play_game_sfx(self.win, "jump", 0.55)
-
-        # 吃喷气背包
-        kept_jets = []
-        for jp in self.jetpacks:
-            if math.hypot(self.px - jp["x"], (self.py - 18) - jp["y"]) < 36:
-                self.jet_s = 1.65
-                self.pops.append({"t": "🪽 喷气冲天!", "x": jp["x"], "y": jp["y"] - 10, "life": 1.2, "col": "#FFD43B"})
-                self.pet.pose3d.impulse(0.34)
-                play_game_sfx(self.win, "boost", 0.85)
-                continue
-            kept_jets.append(jp)
-        self.jetpacks = kept_jets
-
-        # 吃星星(喷气状态吸附范围翻倍)
-        star_rad = 68 if self.jet_s > 0 else 32
-        kept_stars = []
-        for s in self.stars:
-            if math.hypot(self.px - s["x"], (self.py - 18) - s["y"]) < star_rad:
-                self.star_pts += 25
-                self.pops.append({"t": "⭐ +25", "x": s["x"], "y": s["y"], "life": 0.9, "col": "#FFD43B"})
-                play_game_sfx(self.win, "coin", 0.65)
-                continue
-            kept_stars.append(s)
-        self.stars = kept_stars
-
-        # 镜头上移
-        if self.py < self.H * 0.44:
-            shift = self.H * 0.44 - self.py
-            self.py = self.H * 0.44
-            self.height_pts += int(shift * 0.35)
-            for c in self.clouds:
-                c["y"] += shift
-            for s in self.stars:
-                s["y"] += shift
-            for jp in self.jetpacks:
-                jp["y"] += shift
-            for pf in self.puffs:
-                pf["y"] += shift
-            for pop in self.pops:
-                pop["y"] += shift
-            self.clouds = [c for c in self.clouds if c["y"] < self.H + 30]
-            self.stars = [s for s in self.stars if s["y"] < self.H + 30]
-            self.jetpacks = [jp for jp in self.jetpacks if jp["y"] < self.H + 30]
-            top_y = min((c["y"] for c in self.clouds), default=0.0)
-            while top_y > -30:
-                top_y -= random.uniform(50.0, 66.0)
-                self._spawn_cloud(top_y)
-
-        self.score = self.height_pts + self.star_pts
-        for pf in self.puffs:
-            pf["x"] += pf["vx"] * dt
-            pf["y"] += pf["vy"] * dt
-            pf["life"] -= dt
-        self.puffs = [pf for pf in self.puffs if pf["life"] > 0]
-        for pop in self.pops:
-            pop["y"] -= 28 * dt
-            pop["life"] -= dt
-        self.pops = [pop for pop in self.pops if pop["life"] > 0]
-
-        if self.py > self.H + 45:
-            self.running = False
-            self.timer.stop()
-            play_game_sfx(self.win, "lose", 0.7)
-            self.update()
-            self.on_finish(self.score)
-            return
-        self.update()
-
-    def _paint_cloud(self, p: QPainter, c: dict) -> None:
-        x, y, w, kind = c["x"], c["y"], c["w"], c["kind"]
-        col = (QColor("#FFD43B") if kind == "spring" else
-               QColor("#495057") if kind == "storm" else
-               QColor("#E5DBFF") if kind == "fragile" else
-               QColor("#A5D8FF") if kind == "moving" else QColor("#FFFFFF"))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 38))
-        p.drawEllipse(QPointF(x, y + 8), w * 0.46, 7.5)
-        pen = contour_pen(col, 1.3)
-        if kind == "fragile":
-            pen.setStyle(Qt.PenStyle.DashLine)
-        p.setPen(pen)
-        p.setBrush(clay_brush(x, y, w * 0.5, 13, col))
-        p.drawRoundedRect(QRectF(x - w / 2, y - 8, w, 17), 9, 9)
-        p.drawEllipse(QPointF(x - w * 0.22, y - 7), 15, 11)
-        p.drawEllipse(QPointF(x + w * 0.16, y - 8), 17, 12)
-        if kind == "spring":
-            p.setPen(QPen(QColor("#E8590C"), 2.0))
-            p.drawLine(QPointF(x - 10, y - 10), QPointF(x + 10, y - 10))
-        elif kind == "storm":
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#FFD43B"))
-            p.drawPolygon([QPointF(x - 2, y + 6), QPointF(x + 4, y + 6), QPointF(x - 1, y + 16), QPointF(x - 5, y + 11)])
-
-    def paintEvent(self, _e) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        zone_name, c_top, c_bot, star_alpha = self._sky_zone()
-        bg = QLinearGradient(0, 0, 0, self.H)
-        bg.setColorAt(0, c_top)
-        bg.setColorAt(1, c_bot)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(bg))
-        p.drawRoundedRect(QRectF(0, 0, self.W, self.H), 16, 16)
-
-        if star_alpha > 0.02:
-            now = time.monotonic()
-            for sx, sy, sr, ph in self._bg_stars:
-                a = int(255 * star_alpha * (0.45 + 0.55 * math.sin(now * 2.6 + ph)))
-                p.setBrush(QColor(255, 250, 220, max(10, min(255, a))))
-                p.drawEllipse(QPointF(sx, sy), sr, sr)
-
-        for c in self.clouds:
-            self._paint_cloud(p, c)
-
-        # 2.5D 喷气背包道具
-        for jp in self.jetpacks:
-            p.save()
-            p.translate(jp["x"], jp["y"])
-            p.setPen(QPen(QColor("#4A3B32"), 1.3))
-            p.setBrush(clay_brush(0, 0, 9, 12, QColor("#FF6B6B")))
-            p.drawRoundedRect(QRectF(-7, -11, 14, 20), 6, 6)
-            p.setBrush(QColor("#74C0FC"))
-            p.drawEllipse(QPointF(0, -3), 4, 4)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#FFD43B"))
-            p.drawPolygon([QPointF(-5, 9), QPointF(5, 9), QPointF(0, 16)])
-            p.restore()
-
-        for s in self.stars:
-            p.save()
-            p.translate(s["x"], s["y"])
-            p.setPen(QPen(QColor("#4A3B32"), 1.3))
-            p.setBrush(clay_brush(0, 0, 10, 10, QColor("#FFD43B")))
-            pts = [QPointF(math.cos(math.radians(-90 + i * 36)) * (10.5 if i % 2 == 0 else 4.8),
-                           math.sin(math.radians(-90 + i * 36)) * (10.5 if i % 2 == 0 else 4.8)) for i in range(10)]
-            p.drawPolygon(pts)
-            p.restore()
-
-        # 碎云与喷气尾焰粒子
-        for pf in self.puffs:
-            c = QColor(pf["col"])
-            c.setAlphaF(max(0.0, min(1.0, pf["life"] * 2.2)))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(c)
-            p.drawEllipse(QPointF(pf["x"], pf["y"]), pf["r"], pf["r"])
-
-        p.save()
-        p.translate(self.px - TypingPet.W / 2, self.py - TypingPet.EDGE)
-        self.pet._paint_pet(p, time.monotonic(), "happy" if (self.vy < -260 or self.jet_s > 0) else "idle")
-        p.restore()
-
-        pf_font = QFont(self.font())
-        pf_font.setPointSizeF(10.5)
-        pf_font.setBold(True)
-        p.setFont(pf_font)
-        for pop in self.pops:
-            c = QColor(pop["col"])
-            c.setAlphaF(max(0.0, min(1.0, pop["life"])))
-            p.setPen(c)
-            p.drawText(QRectF(pop["x"] - 56, pop["y"] - 12, 112, 24), pop["t"],
-                       QTextOption(Qt.AlignmentFlag.AlignCenter))
-
-        light_hud = star_alpha > 0.45 or is_dark()
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(14, 18, 32, 130) if light_hud else QColor(255, 255, 255, 175))
-        p.drawRoundedRect(QRectF(8, 6, self.W - 16, 26), 13, 13)
-        p.setPen(QColor("#FFFFFF" if light_hud else "#1D1D1F"))
-        jet_tag = f"  🪽冲天 {self.jet_s:0.1f}s" if self.jet_s > 0 else ""
-        p.drawText(QRectF(18, 7, 310, 24), f"{zone_name}  高度:{self.height_pts}  ⭐:{self.star_pts}{jet_tag}")
-        p.drawText(QRectF(self.W - 130, 7, 112, 24), f"总分:{self.score}", QTextOption(Qt.AlignmentFlag.AlignRight))
-        p.end()
-
-
-class CloudJumpDialog(Dialog):
-    """3.8 升级版 2.5D 萌宠小游戏窗口:云端跳跳乐。"""
-
-    def __init__(self, win) -> None:
-        super().__init__(win, "云端跳跳乐")
-        self.win = win
-        self.g: PetGrowth = win.pet_growth
-        self.setFixedWidth(510)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 18)
-        lay.setSpacing(10)
-        lay.addWidget(label("☁️ 2.5D 云端跳跳乐 (3.8 变天冲刺版)", "dialogTitle", center=True))
-        self.sub = label(
-            f"A/D 或鼠标移动踩云冲向星云！吃 🪽喷气背包 无敌冲天，小心 💨碎云与雷云！最高:{self.g.cloud_best} 分",
-            "hint", center=True, wrap=True,
-        )
-        lay.addWidget(self.sub)
-
-        self.stage = _CloudJumpStage(self, self.g, win.fun.get("pet") or "cat", self._on_finish, win=win)
-        lay.addWidget(self.stage, 0, Qt.AlignmentFlag.AlignHCenter)
-
-        row = QHBoxLayout()
-        self.start_btn = button("开始起跳", "primary", self._start, 106)
-        row.addWidget(self.start_btn)
-        self.share_btn = button("📤 晒战绩", "", self._share, 96)
-        row.addWidget(self.share_btn)
-        row.addStretch(1)
-        row.addWidget(button("关闭", "", self.accept, 84))
-        lay.addLayout(row)
-
-    def _stop(self) -> None:
-        self.stage.running = False
-        self.stage.timer.stop()
-
-    def closeEvent(self, e) -> None:
-        self._stop()
-        super().closeEvent(e)
-
-    def reject(self) -> None:
-        self._stop()
-        super().reject()
-
-    def accept(self) -> None:
-        self._stop()
-        super().accept()
-
-    def _start(self) -> None:
-        self.start_btn.setEnabled(False)
-        self.start_btn.setText("跳跃中…")
-        self.stage.start_game()
-
-    def _share(self) -> None:
-        sc = max(self.stage.score, self.g.cloud_best)
-        zone = self.stage._sky_zone()[0] if self.stage.height_pts > 0 else "云端冲刺"
-        if hasattr(self.win, "share_game_score") and self.win.share_game_score("cloud", sc, f"飞抵 {zone}"):
-            self.sub.setText("📤 战绩挑战卡已发送到当前聊天，快看看谁跳得更高！")
-
-    def _on_finish(self, score: int) -> None:
-        gain, ups = self.g.record_cloud_score(score)
-        first = self.g.claim_daily_game_bonus()
-        extra = " · 🌟今日首胜+30通行证分!" if first else ""
-        self.sub.setText(f"本局得分 {score} 分!获得 +{gain} 经验、心情 +16，最高:{self.g.cloud_best} 分{extra}")
-        self.start_btn.setEnabled(True)
-        self.start_btn.setText("再跳一局")
-        if ups and hasattr(self.win, "_pet_level_up"):
-            self.win._pet_level_up()
-        if hasattr(self.win, "pr_broadcast"):
-            self.win.pr_broadcast()
-        if hasattr(self.win, "pet"):
-            self.win.pet.celebrate()
-            self.win.pet.say(f"在云端跳了 {score} 分! ☁️", 2.8)
+# 4.2 升级版《☁️ 云端跳跳乐 3.0》已解耦至 miyu/cloud_core.py + miyu/cloud/，此处保持向后兼容导出
+from .cloud.cloud_view import CloudJumpDialog, _CloudJumpStage  # noqa: E402, F401

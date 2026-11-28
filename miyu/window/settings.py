@@ -116,7 +116,7 @@ def build_specs(w) -> list[Spec]:
     aura_base = locked("aura", BUBBLE_AURAS)
     aura_opts = lambda: [("", "关闭边缘特效", True)] + aura_base()               # noqa: E731
     effects = [("balloons", "🎈 生日快乐"), ("confetti", "🎉 恭喜"), ("fireworks", "🎆 新年快乐"), ("hearts", "❤️ 爱你"),
-               ("snow", "❄️ 下雪"), ("rain", "🌧 下雨"), ("stars", "🌙 晚安"), ("flames", "💪 加油"), ("laugh", "😂 哈哈哈")]
+               ("snow", "❄️ 下雪"), ("rain", "🌧 下雨"), ("stars", "🌙 晚安"), ("flames", "💪 加油")]
 
     def pick_locked(kind, setter):                       # 双保险:没解锁的就算被选中也不生效
         def f(v):
@@ -146,9 +146,6 @@ def build_specs(w) -> list[Spec]:
              options=[("选择图片…", w.choose_avatar), ("用宠物", w.use_pet_avatar), ("恢复默认", lambda: w.set_avatar(None))]),
         Spec("account", "可见性", "在公开大厅中显示我", "关掉后只有同暗号的人能发现你(隐身)", "switch",
              get=lambda: w.act_lobby.isChecked(), set=toggle_act(w.act_lobby), keys="隐身 大厅"),
-        Spec("account", "跨网联机", "🌐 跨网联机（EasyTier 异地组网）", "", "button",
-             get=w.easytier_status_line, action="配置…", set=w.show_easytier_dialog,
-             keys="跨网 异地 组网 easytier 外网 远程 联机 虚拟局域网"),
         Spec("account", "登录", "记住登录", "下次打开直接进入,还是同一个身份", "switch",
              get=lambda: w.act_remember.isChecked(), set=toggle_act(w.act_remember), enabled=has_store,
              keys="自动登录 账户"),
@@ -202,7 +199,7 @@ def build_specs(w) -> list[Spec]:
         Spec("chat", "发送", "拖进来的文件先确认再发送", "默认松手就直接发出去", "switch",
              get=lambda: w.act_drop_confirm.isChecked(), set=toggle_act(w.act_drop_confirm), keys="拖拽 图片 视频"),
         Spec("chat", "发送", "清空表情包", "收藏的表情图片", action="清空…", set=w.clear_stickers, danger=True),
-        Spec("chat", "特效", "聊天特效", "关键词全屏特效、表情雨(双方都能看到)", "switch",
+        Spec("chat", "特效", "聊天特效", "关键词全屏特效(双方都能看到)", "switch",
              get=lambda: bool(w.fun["effects"]), set=lambda on: w.set_fun("effects", on), keys="烟花 彩带"),
         Spec("chat", "特效", "我的进群特效", "进群、打开软件进大厅时大家看到的登场效果(选了马上预览一次)", "choice",
              get=lambda: w.enter_fx, set=w.set_enter_fx, options=FX_CHOICES,
@@ -260,6 +257,18 @@ def build_specs(w) -> list[Spec]:
              options=[("", "关闭")] + list(S.AMBIENT), keys="雨声 篝火 海浪"),
         Spec("notify", "白噪音", "音量", "", "choice", get=lambda: round(w.ambient_volume, 1),
              set=w.set_ambient_volume, options=[(0.2, "小"), (0.4, "中"), (0.7, "大")]),
+        Spec("notify", "萌宠小农场", "被偷菜消息推送", "好友来农场顺走果实或采露珠时在聊天区推送系统消息", "switch",
+             get=lambda: bool(w.fun.get("farm_notify_stolen", True)),
+             set=lambda on: w.set_fun("farm_notify_stolen", on), keys="农场 偷菜 提醒 通知"),
+        Spec("notify", "萌宠小农场", "被帮浇水消息推送", "好友来农场帮你浇水加速成长时在聊天区推送系统消息", "switch",
+             get=lambda: bool(w.fun.get("farm_notify_watered", True)),
+             set=lambda on: w.set_fun("farm_notify_watered", on), keys="农场 帮浇 浇水 提醒 通知"),
+        Spec("notify", "萌宠小农场", "看门宠抓贼推送", "守护宠抓住小偷并没收赔偿金币时在聊天区推送系统消息", "switch",
+             get=lambda: bool(w.fun.get("farm_notify_catch", True)),
+             set=lambda on: w.set_fun("farm_notify_catch", on), keys="农场 抓贼 看家 守护宠"),
+        Spec("notify", "萌宠小农场", "巨型与变异播报", "种出巨型/彩虹/双生/发光作物或合作订单达成时在聊天区播报", "switch",
+             get=lambda: bool(w.fun.get("farm_notify_giant", True)),
+             set=lambda on: w.set_fun("farm_notify_giant", on), keys="农场 巨型 变异 合作 播报"),
         # ---------------------------------------------------------------- 宠物
         Spec("pet", "宠物", "打字宠物", "支持 2.5D 鼠标视线转头与按住捏脸", "choice", get=lambda: w.fun["pet"] or "",
              set=lambda v: w.set_fun("pet", v or None),
@@ -272,8 +281,19 @@ def build_specs(w) -> list[Spec]:
              set=w.show_pet_pass, keys="签到 通行证 奖励 领奖"),
         Spec("pet", "宠物", "合成大萌宠", "2.5D 物理合成大西瓜玩法,冲击「至臻金豚王」排行榜", action="开始玩…",
              set=w.show_merge_game, keys="小游戏 合成 大西瓜 萌宠"),
+        Spec("pet", "宠物", "🌱 萌宠小农场", "2.5D 黏土实时种菜、租地、局域网偷菜、商店与每周赛季", action="打开…",
+             set=w.show_farm_game, keys="小游戏 农场 种菜 偷菜 商店 赛季"),
         Spec("pet", "宠物", "接零食大作战", "25 秒轻互动小游戏,赢取宠物经验、心情与通行证积分", action="开始玩…",
              set=w.show_snack_game, keys="小游戏 接零食 互动"),
+        Spec("pet", "游乐厅", "游乐厅特效强度", "控制塔防、合成、跳跳乐等小游戏的粒子、伤害数字与慢动作演出", "choice",
+             get=lambda: str(w.fun.get("arcade_vfx") or "full"),
+             set=lambda v: w.set_fun("arcade_vfx", v),
+             options=[("full", "完整特效"), ("simple", "简洁模式"), ("off", "关闭特效")],
+             keys="小游戏 特效 强度 省电 游乐厅"),
+        Spec("pet", "游乐厅", "游乐厅轻微屏幕震动", "Boss 击杀与大招释放时的轻微震动反馈（默认很弱）", "switch",
+             get=lambda: bool(w.fun.get("arcade_shake", True)),
+             set=lambda on: w.set_fun("arcade_shake", on),
+             keys="小游戏 震动 屏幕 游乐厅"),
         Spec("pet", "宠物", "专注番茄钟与喝水提醒", "萌宠戴眼镜伴学 + 灵动岛倒计时 + 定时喝水久坐提醒", action="开启…",
              set=w.show_focus_dialog, keys="番茄钟 专注 喝水 久坐 倒计时"),
         Spec("pet", "宠物", "萌宠双人合拍大头贴", "与好友/群宠生成 2.5D 拍立得贴纸合影 PNG 并一键发送", action="拍照…",
@@ -335,7 +355,7 @@ def build_specs(w) -> list[Spec]:
              keys="清理 占用 便携"),
         Spec("data", "诊断", "诊断信息和出错记录", "启动自检的结果、最近的出错", action="查看…",
              set=w.show_diagnostics, keys="出错 错误 自检"),
-        Spec("data", "卸载", "卸载密语", "启动独立轻量卸载程序（可选保留或彻底清空本地聊天记录与跨网内核）", action="卸载…",
+        Spec("data", "卸载", "卸载密语", "启动独立轻量卸载程序（可选保留或彻底清空本地聊天记录）", action="卸载…",
              set=w.launch_uninstaller, danger=True, close_first=True, keys="卸载 删除 移除 uninstall"),
     ]
 

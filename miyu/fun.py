@@ -168,6 +168,33 @@ ACCESSORIES = [
     ("bear_hood", "毛绒熊耳帽", 999, "head"),
     ("plaid_scarf", "格子围巾", 999, "neck"),
     ("honey_jar", "蜂蜜罐", 999, "hand"),
+    # 4.0 萌宠游乐厅 2.0 专属限定装扮(达成小游戏里程碑自动解锁,戴上后局域网群友都能看到)
+    ("carrot_hat", "萝卜头套", 999, "head"),
+    ("sun_shades", "向日葵墨镜", 999, "face"),
+    ("capy_crown", "金豚王冠", 999, "head"),
+    ("cloud_wings", "云端小翅膀", 999, "body"),
+    # 4.2 萌宠游乐厅 3.0 保卫战里程碑装扮(纯外观奖励，零属性加成)
+    ("td_crown", "守卫金冠", 999, "head"),
+    ("syn_halo", "羁绊星环", 999, "top"),
+    ("owl_goggles", "哨兵夜视镜", 999, "face"),
+    # 4.2 大战捣蛋怪 3.0 里程碑装扮(纯外观奖励，零属性加成)
+    ("owl_lantern", "萤火提灯", 999, "hand"),
+    ("pvz_helmet", "坚果头盔", 999, "head"),
+    ("trouble_crown", "捣蛋霸主冠", 999, "head"),
+    # 4.2 合成大萌宠 3.0 里程碑装扮(纯外观奖励，零属性加成)
+    ("cosmic_halo", "宇宙光环", 999, "top"),
+    ("diamond_capy", "钻豚徽章", 999, "ear"),
+    # 4.2 云端跳跳乐 3.0 生涯里程碑装扮(纯外观奖励，保留 cloud_wings 单局>=900 解锁规则不变)
+    ("nebula_cloak", "星云披风", 999, "body"),
+    ("sky_crown", "天穹星冠", 999, "head"),
+    # 4.1 萌宠小农场限定装扮(农场里程碑/商店/赛季解锁)
+    ("straw_hat", "稻草人草帽", 999, "head"),
+    ("wheat_pin", "丰收麦穗", 999, "ear"),
+    ("sun_wreath", "太阳花环", 999, "head"),
+    ("farm_basket", "小菜篮", 999, "hand"),
+    ("bee_pack", "蜜蜂小背包", 999, "body"),
+    ("lucky_clover", "幸运四叶草", 999, "top"),
+    ("harvest_ribbon", "丰收丝带", 999, "neck"),
     # 3.6 真 3D 盲盒潮玩新装扮(含 Lv.1/2/4/8 立刻可穿套装 + 扭蛋限定梦幻套装)
     ("bunny_hood", "软萌兔耳帽", 1, "head"),
     ("duck_float", "小鸭泳圈", 1, "body"),
@@ -516,6 +543,71 @@ class PetGrowth:
         self.pvz_best = _int("pvz_best")
         self.pvz_waves = _int("pvz_waves")
         self.game_first_day = str(d.get("game_first_day", ""))[:12]
+        raw_td_save = d.get("td_save")
+        self.td_save: dict | None = dict(raw_td_save) if isinstance(raw_td_save, dict) and raw_td_save.get("wave") else None
+        raw_td_syn = d.get("td_synergies")
+        self.td_synergies: set[str] = {str(x) for x in raw_td_syn if isinstance(x, str)} if isinstance(raw_td_syn, (list, set)) else set()
+        raw_td_mon = d.get("td_monsters")
+        self.td_monsters: set[str] = {str(x) for x in raw_td_mon if isinstance(x, str)} if isinstance(raw_td_mon, (list, set)) else set()
+        raw_td_ach = d.get("td_achievements")
+        self.td_achievements: set[str] = {str(x) for x in raw_td_ach if isinstance(x, str)} if isinstance(raw_td_ach, (list, set)) else set()
+        self.td_challenges_done = _int("td_challenges_done")
+        raw_pvz_save = d.get("pvz_save")
+        self.pvz_save: dict | None = dict(raw_pvz_save) if isinstance(raw_pvz_save, dict) and raw_pvz_save.get("wave") else None
+        raw_pvz_mon = d.get("pvz_monsters")
+        self.pvz_monsters: set[str] = {str(x) for x in raw_pvz_mon if isinstance(x, str)} if isinstance(raw_pvz_mon, (list, set)) else set()
+        raw_pvz_ach = d.get("pvz_achievements")
+        self.pvz_achievements: set[str] = {str(x) for x in raw_pvz_ach if isinstance(x, str)} if isinstance(raw_pvz_ach, (list, set)) else set()
+        raw_pvz_nm = d.get("pvz_nm_scenes")
+        self.pvz_nm_scenes: set[str] = {str(x) for x in raw_pvz_nm if isinstance(x, str)} if isinstance(raw_pvz_nm, (list, set)) else set()
+        self.pvz_challenges_done = _int("pvz_challenges_done")
+        self.pvz_defends_won = _int("pvz_defends_won")
+        raw_mg_cnt = d.get("merge_counts")
+        self.merge_counts: dict[str, int] = (
+            {str(k): max(0, int(v)) for k, v in raw_mg_cnt.items() if isinstance(v, (int, float))}
+            if isinstance(raw_mg_cnt, dict) else {}
+        )
+        raw_mg_sh = d.get("merge_shinies")
+        self.merge_shinies: set[int] = (
+            {int(x) for x in raw_mg_sh if isinstance(x, int) and 0 <= x <= 12}
+            if isinstance(raw_mg_sh, (list, set)) else set()
+        )
+        self.merge_cosmic = _int("merge_cosmic")
+        raw_mg_cb = d.get("merge_container_bests")
+        self.merge_container_bests: dict[str, int] = (
+            {str(k): max(0, int(v)) for k, v in raw_mg_cb.items() if isinstance(v, (int, float))}
+            if isinstance(raw_mg_cb, dict) else {}
+        )
+        raw_mg_pz = d.get("merge_puzzles")
+        self.merge_puzzles: dict[str, int] = (
+            {str(k): max(0, min(3, int(v))) for k, v in raw_mg_pz.items() if isinstance(v, (int, float))}
+            if isinstance(raw_mg_pz, dict) else {}
+        )
+        raw_mg_ach = d.get("merge_achievements")
+        self.merge_achievements: set[str] = (
+            {str(x) for x in raw_mg_ach if isinstance(x, str)}
+            if isinstance(raw_mg_ach, (list, set)) else set()
+        )
+        self.cloud_career_alt = _int("cloud_career_alt")
+        self.cloud_best_alt = _int("cloud_best_alt")
+        raw_cl_w = d.get("cloud_wonders")
+        self.cloud_wonders: set[str] = (
+            {str(x) for x in raw_cl_w if isinstance(x, str)}
+            if isinstance(raw_cl_w, (list, set)) else set()
+        )
+        raw_cl_tw = d.get("cloud_tower")
+        self.cloud_tower: dict[str, int] = (
+            {str(k): max(0, min(3, int(v))) for k, v in raw_cl_tw.items() if isinstance(v, (int, float))}
+            if isinstance(raw_cl_tw, dict) else {}
+        )
+        raw_cl_q = d.get("cloud_quests_done")
+        self.cloud_quests_done: dict[str, list[str]] = (
+            {str(k)[:12]: [str(x) for x in v if isinstance(x, str)][:5]
+             for k, v in list(raw_cl_q.items())[-7:] if isinstance(v, list)}
+            if isinstance(raw_cl_q, dict) else {}
+        )
+        cs_raw = d.get("cloud_skin")
+        self.cloud_skin = cs_raw if cs_raw in ("classic", "cotton", "aurora") else "classic"
         # 3.7 穿搭预设方案(最多 6 套:槽位 "1"~"6")
         self.presets: dict[str, dict] = {}
         raw_p = d.get("presets")
@@ -906,48 +998,63 @@ class PetGrowth:
                 out.append((0, tid, name, dur))
         return out
 
-    def record_snack_score(self, score: int, today: str | None = None) -> tuple[int, int]:
+    def unlock_arcade_acc(self, aid: str) -> str:
+        """4.0 解锁萌宠游乐厅专属限定装扮(幂等)。首次解锁返回装扮中文名，已拥有返回空串。"""
+        a = ACC_BY_ID.get(aid)
+        if a is None:
+            return ""
+        key = f"acc:{aid}"
+        if key in self.owned:
+            return ""
+        self.owned.add(key)
+        self.pending.append((f"游乐厅限定装扮「{a[1]}」", 0))
+        return a[1]
+
+    def record_snack_score(self, score: int, today: str | None = None, diff_mul: float = 1.0) -> tuple[int, int]:
         """记录「接零食小游戏」分数,返回 (获得经验, 升了几级)。每天最多从该游戏获得 240 经验。"""
         self._roll_day(today)
         score = max(0, int(score))
+        mul = max(1.0, min(2.5, float(diff_mul)))
         if score > self.snack_best:
             self.snack_best = score
         used = int(self.daily.get("snack_xp", 0))
-        gain = min(max(0, 240 - used), max(15, score // 2)) if score > 0 else 0
+        gain = min(max(0, 240 - used), int(round(max(15, score // 2) * mul))) if score > 0 else 0
         self.daily["snack_xp"] = used + gain
-        self.pass_pts += min(25, max(5, score // 8))
+        self.pass_pts += min(50, int(round(min(25, max(5, score // 8)) * mul)))
         self.joy = clamp(self.joy + 15)
         before = self.level
         self.xp += gain
         self._check(today)
         return gain, self.level - before
 
-    def record_cloud_score(self, score: int, today: str | None = None) -> tuple[int, int]:
+    def record_cloud_score(self, score: int, today: str | None = None, diff_mul: float = 1.0) -> tuple[int, int]:
         """记录「云端跳跳乐」分数,返回 (获得经验, 升了几级)。每天最多从该游戏获得 260 经验。"""
         self._roll_day(today)
         score = max(0, int(score))
+        mul = max(1.0, min(2.5, float(diff_mul)))
         if score > self.cloud_best:
             self.cloud_best = score
         used = int(self.daily.get("cloud_xp", 0))
-        gain = min(max(0, 260 - used), max(18, score // 2)) if score > 0 else 0
+        gain = min(max(0, 260 - used), int(round(max(18, score // 2) * mul))) if score > 0 else 0
         self.daily["cloud_xp"] = used + gain
-        self.pass_pts += min(30, max(6, score // 7))
+        self.pass_pts += min(60, int(round(min(30, max(6, score // 7)) * mul)))
         self.joy = clamp(self.joy + 16)
         before = self.level
         self.xp += gain
         self._check(today)
         return gain, self.level - before
 
-    def record_merge_score(self, score: int, today: str | None = None) -> tuple[int, int]:
+    def record_merge_score(self, score: int, today: str | None = None, diff_mul: float = 1.0) -> tuple[int, int]:
         """记录「合成大萌宠」分数,返回 (获得经验, 升了几级)。每天最多从该游戏获得 260 经验。"""
         self._roll_day(today)
         score = max(0, int(score))
+        mul = max(1.0, min(2.5, float(diff_mul)))
         if score > self.merge_best:
             self.merge_best = score
         used = int(self.daily.get("merge_xp", 0))
-        gain = min(max(0, 260 - used), max(20, score // 3)) if score > 0 else 0
+        gain = min(max(0, 260 - used), int(round(max(20, score // 3) * mul))) if score > 0 else 0
         self.daily["merge_xp"] = used + gain
-        self.pass_pts += min(32, max(6, score // 10))
+        self.pass_pts += min(64, int(round(min(32, max(6, score // 10)) * mul)))
         self.joy = clamp(self.joy + 16)
         before = self.level
         self.xp += gain
@@ -965,38 +1072,42 @@ class PetGrowth:
         self._check(day)
         return True
 
-    def record_td_score(self, score: int, waves: int = 0, today: str | None = None) -> tuple[int, int]:
+    def record_td_score(self, score: int, waves: int = 0, today: str | None = None,
+                        diff_mul: float = 1.0) -> tuple[int, int]:
         """记录「萌宠保卫战(保卫萝卜风)」成绩,返回 (获得经验, 升了几级)。每天上限 300 经验。"""
         self._roll_day(today)
         score = max(0, int(score))
         waves = max(0, int(waves))
+        mul = max(1.0, min(2.5, float(diff_mul)))
         if score > self.td_best:
             self.td_best = score
         if waves > self.td_waves:
             self.td_waves = waves
         used = int(self.daily.get("td_xp", 0))
-        gain = min(max(0, 300 - used), max(25, score // 12)) if score > 0 else 0
+        gain = min(max(0, 300 - used), int(round(max(25, score // 12) * mul))) if score > 0 else 0
         self.daily["td_xp"] = used + gain
-        self.pass_pts += min(40, max(10, score // 45))
+        self.pass_pts += min(80, int(round(min(40, max(10, score // 45)) * mul)))
         self.joy = clamp(self.joy + 18)
         before = self.level
         self.xp += gain
         self._check(today)
         return gain, self.level - before
 
-    def record_pvz_score(self, score: int, waves: int = 0, today: str | None = None) -> tuple[int, int]:
+    def record_pvz_score(self, score: int, waves: int = 0, today: str | None = None,
+                         diff_mul: float = 1.0) -> tuple[int, int]:
         """记录「萌宠大战捣蛋怪(植物大战僵尸风)」成绩,返回 (获得经验, 升了几级)。每天上限 300 经验。"""
         self._roll_day(today)
         score = max(0, int(score))
         waves = max(0, int(waves))
+        mul = max(1.0, min(2.5, float(diff_mul)))
         if score > self.pvz_best:
             self.pvz_best = score
         if waves > self.pvz_waves:
             self.pvz_waves = waves
         used = int(self.daily.get("pvz_xp", 0))
-        gain = min(max(0, 300 - used), max(25, score // 12)) if score > 0 else 0
+        gain = min(max(0, 300 - used), int(round(max(25, score // 12) * mul))) if score > 0 else 0
         self.daily["pvz_xp"] = used + gain
-        self.pass_pts += min(40, max(10, score // 45))
+        self.pass_pts += min(80, int(round(min(40, max(10, score // 45)) * mul)))
         self.joy = clamp(self.joy + 18)
         before = self.level
         self.xp += gain
@@ -1119,7 +1230,29 @@ class PetGrowth:
                 "snack_best": self.snack_best, "cloud_best": self.cloud_best, "merge_best": self.merge_best,
                 "td_best": self.td_best, "td_waves": self.td_waves,
                 "pvz_best": self.pvz_best, "pvz_waves": self.pvz_waves,
-                "game_first_day": self.game_first_day,
+                "game_first_day": self.game_first_day, "td_save": dict(self.td_save) if self.td_save else None,
+                "td_synergies": sorted(self.td_synergies),
+                "td_monsters": sorted(self.td_monsters),
+                "td_achievements": sorted(self.td_achievements),
+                "td_challenges_done": self.td_challenges_done,
+                "pvz_save": dict(self.pvz_save) if self.pvz_save else None,
+                "pvz_monsters": sorted(self.pvz_monsters),
+                "pvz_achievements": sorted(self.pvz_achievements),
+                "pvz_nm_scenes": sorted(self.pvz_nm_scenes),
+                "pvz_challenges_done": self.pvz_challenges_done,
+                "pvz_defends_won": self.pvz_defends_won,
+                "merge_counts": dict(self.merge_counts),
+                "merge_shinies": sorted(self.merge_shinies),
+                "merge_cosmic": self.merge_cosmic,
+                "merge_container_bests": dict(self.merge_container_bests),
+                "merge_puzzles": dict(self.merge_puzzles),
+                "merge_achievements": sorted(self.merge_achievements),
+                "cloud_career_alt": self.cloud_career_alt,
+                "cloud_best_alt": self.cloud_best_alt,
+                "cloud_wonders": sorted(self.cloud_wonders),
+                "cloud_tower": dict(self.cloud_tower),
+                "cloud_quests_done": dict(self.cloud_quests_done),
+                "cloud_skin": self.cloud_skin,
                 "presets": {k: dict(v) for k, v in self.presets.items()},
                 "aura": self.aura, "material": self.material, "render3d": self.render3d,
                 "custom_lines": list(self.custom_lines), "off_work": self.off_work}
@@ -1277,7 +1410,7 @@ _LAUGH = re.compile(r"(哈){6,}|(h){6,}", re.IGNORECASE)        # 「哈哈哈�
 
 
 def detect_effect(text: str):
-    """根据消息内容返回特效名;单发表情返回 ("emoji", 表情);没有就返回 None。"""
+    """根据消息内容返回关键词全屏特效名;没有就返回 None（已关闭单发表情雨与哈哈哈表情雨）。"""
     t = (text or "").strip()
     if not t or len(t) > 300:
         return None
@@ -1285,11 +1418,6 @@ def detect_effect(text: str):
     for name, words in EFFECT_RULES:
         if any(w in low for w in words):
             return name
-    if _LAUGH.search(t):
-        return "laugh"
-    if len(t) <= 12 and not _WORDY.search(t) and any(ord(ch) > 0x2190 for ch in t):
-        token = t.split()[0]
-        return ("emoji", token if len(token) <= 4 else token[0])
     return None
 
 
@@ -2420,6 +2548,32 @@ class TypingPet(QWidget):
             p.setBrush(QColor("#FFF3BF"))
             for sx, sy in ((-35, cy + 10), (35, cy + 10), (-39, cy + 18), (39, cy + 18)):
                 p.drawEllipse(QPointF(cx + sx, sy), 1.8, 1.8)
+        if "cloud_wings" in wear:                               # 4.0 游乐厅限定:云端小翅膀(蓬松云朵羽翼)
+            col = self._dye("body", "#E7F5FF")
+            flap = math.sin(t * 3.8) * 3.2
+            p.setPen(QPen(QColor("#74C0FC"), 1.4))
+            p.setBrush(clay_brush(cx, cy, 46, 20, col))
+            for s in (-1, 1):
+                for bx, by, rx, ry in ((28, -4 + flap, 13, 9), (38, 2 + flap * 0.8, 11, 8), (24, 7 + flap * 0.5, 10, 7)):
+                    p.drawEllipse(QPointF(cx + s * bx, cy + by), rx, ry)
+            p.setPen(Qt.PenStyle.NoPen)
+        if "nebula_cloak" in wear:                              # 4.2 云端跳跳乐3.0限定:星云披风(生涯60km)
+            col = self._dye("body", "#7048E8")
+            cloak = QPainterPath(QPointF(cx - 26, cy - 2))
+            cloak.cubicTo(cx - 42, cy + 8, cx - 45, cy + 19, cx - 47, self.EDGE + 2)
+            cloak.lineTo(cx + 47, self.EDGE + 2)
+            cloak.cubicTo(cx + 45, cy + 19, cx + 42, cy + 8, cx + 26, cy - 2)
+            cloak.closeSubpath()
+            p.setPen(QPen(QColor("#F783AC"), 1.6))
+            p.setBrush(clay_brush(cx, cy + 6, 44, 24, col))
+            p.drawPath(cloak)
+            p.setPen(Qt.PenStyle.NoPen)
+            for idx_n, (sx, sy, sc) in enumerate(((-36, cy + 9, "#FFD43B"), (36, cy + 9, "#66D9E8"), (-40, cy + 17, "#F783AC"), (40, cy + 17, "#FFD43B"))):
+                p.setBrush(QColor(sc))
+                p.drawEllipse(QPointF(cx + sx, sy), 2.0, 2.0)
+            p.setBrush(QColor("#FFD43B"))
+            for s in (-1, 1):
+                p.drawEllipse(QPointF(cx + s * 42, cy - 6 + flap), 2.1, 2.1)
 
     def _paint_body_wear(self, p: QPainter, cx: float, wear: set, out: QPen) -> None:
         """身体衣服图层(画在头部下方、颈饰与爪子后面,并做桌边裁切)。"""
@@ -2715,6 +2869,261 @@ class TypingPet(QWidget):
             for s in (-1, 1):
                 p.drawEllipse(QPointF(cx + s * 10.5, ey), 6.2, 6.2)
             p.drawLine(QPointF(cx - 4.3, ey), QPointF(cx + 4.3, ey))
+        if "carrot_hat" in wear:                                # 4.0 游乐厅限定:萝卜头套(橙色黏土+翠绿叶苗)
+            col = self._dye("head", "#FF922B")
+            p.setPen(thin)
+            p.setBrush(clay_brush(cx, top - 6, 22, 14, col))
+            p.drawChord(QRectF(cx - 22, top - 16, 44, 28), 0, 180 * 16)
+            p.setPen(QPen(QColor("#2B8A3E"), 1.2))
+            p.setBrush(QColor("#51CF66"))
+            for ang in (-24, 0, 24):
+                p.save()
+                p.translate(cx, top - 16)
+                p.rotate(ang)
+                p.drawEllipse(QPointF(0, -6.5), 3.4, 7.2)
+                p.restore()
+        if "capy_crown" in wear:                                # 4.0 游乐厅限定:金豚王冠(鎏金王冠+蜜橘宝石)
+            col = self._dye("head", "#FFD43B")
+            p.setPen(QPen(QColor("#D98200"), 1.3))
+            p.setBrush(clay_brush(cx, top - 9, 20, 13, col))
+            cr = QPainterPath(QPointF(cx - 17, top + 1))
+            cr.lineTo(cx - 20, top - 15)
+            cr.lineTo(cx - 8, top - 8)
+            cr.lineTo(cx, top - 21)
+            cr.lineTo(cx + 8, top - 8)
+            cr.lineTo(cx + 20, top - 15)
+            cr.lineTo(cx + 17, top + 1)
+            cr.closeSubpath()
+            p.drawPath(cr)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FF922B"))
+            p.drawEllipse(QPointF(cx, top - 9), 4.0, 3.6)
+            p.setBrush(QColor("#51CF66"))
+            p.drawEllipse(QPointF(cx, top - 13.2), 2.0, 1.3)
+        if "sun_shades" in wear:                                # 4.0 游乐厅限定:向日葵墨镜(花瓣镜框+酷黑镜片)
+            col = self._dye("face", "#FCC419")
+            for s in (-1, 1):
+                lx = cx + s * 11
+                p.setPen(QPen(QColor("#D98200"), 0.8))
+                p.setBrush(col)
+                for i in range(8):
+                    a = i / 8 * math.tau
+                    p.drawEllipse(QPointF(lx + math.cos(a) * 6.8, ey + math.sin(a) * 6.8), 2.5, 2.5)
+                p.setPen(QPen(QColor("#FFF3BF"), 1.2))
+                p.setBrush(QColor(30, 34, 46, 220))
+                p.drawEllipse(QPointF(lx, ey), 5.6, 5.6)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(255, 255, 255, 160))
+                p.drawEllipse(QPointF(lx - 1.8, ey - 1.8), 1.6, 1.2)
+            p.setPen(QPen(col.darker(120), 1.8))
+            p.drawLine(QPointF(cx - 5.2, ey), QPointF(cx + 5.2, ey))
+        if "straw_hat" in wear:                                 # 4.1 小农场限定:稻草人草帽(编织草帽+红丝带+小叶苗)
+            col = self._dye("head", "#F2C96B")
+            edge = col.darker(145)
+            p.setPen(QPen(edge, 1.3))
+            p.setBrush(clay_brush(cx, top - 1, 30, 8, col))
+            p.drawEllipse(QPointF(cx, top + 0.5), 31, 7.5)
+            p.setBrush(clay_brush(cx, top - 10, 18, 12, col.lighter(104)))
+            p.drawChord(QRectF(cx - 19, top - 19, 38, 28), 0, 180 * 16)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FA5252"))
+            p.drawRoundedRect(QRectF(cx - 18.5, top - 6.5, 37, 4.2), 2.0, 2.0)
+            p.setBrush(QColor("#51CF66"))
+            p.save()
+            p.translate(cx + 15, top - 6.5)
+            p.rotate(26)
+            p.drawEllipse(QPointF(0, -4.5), 2.4, 5.2)
+            p.restore()
+        if "wheat_pin" in wear:                                 # 4.1 小农场限定:丰收麦穗(耳侧金黄饱满麦穗)
+            col = self._dye("ear", "#FFD43B")
+            edge = col.darker(140)
+            bx, by = cx + 19, top + 3
+            p.save()
+            p.translate(bx, by)
+            p.rotate(28 + math.sin(t * 2.4) * 4.0)
+            p.setPen(QPen(edge, 1.5))
+            p.drawLine(QPointF(0, 7), QPointF(0, -11))
+            p.setPen(QPen(edge, 0.8))
+            p.setBrush(col)
+            for gy in (-9, -5, -1, 3):
+                p.drawEllipse(QPointF(-2.6, gy), 2.2, 3.2)
+                p.drawEllipse(QPointF(2.6, gy), 2.2, 3.2)
+            p.drawEllipse(QPointF(0, -12.5), 2.0, 3.0)
+            p.restore()
+        if "sun_wreath" in wear:                                # 4.1 农场商店:太阳花环(金色花环+小向日葵)
+            col = self._dye("head", "#FCC419")
+            p.setPen(QPen(QColor("#2F9E44"), 3.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, top - 3), 22, 6.5)
+            for fx, fy in ((cx - 17, top - 4), (cx - 6, top - 8), (cx + 6, top - 8), (cx + 17, top - 4)):
+                p.setPen(QPen(col.darker(130), 0.7))
+                p.setBrush(col)
+                for i in range(6):
+                    a = i / 6.0 * math.tau
+                    p.drawEllipse(QPointF(fx + math.cos(a) * 3.2, fy + math.sin(a) * 3.2), 1.9, 1.9)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#5C3D2E"))
+                p.drawEllipse(QPointF(fx, fy), 2.1, 2.1)
+        if "farm_basket" in wear:                               # 4.1 农场商店:小菜篮(编织篮+萝卜嫩叶)
+            col = self._dye("hand", "#D4A373")
+            bx, by = cx + 24, ey + 15
+            p.setPen(QPen(col.darker(140), 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawArc(QRectF(bx - 8, by - 14, 16, 16), 0, 180 * 16)
+            p.setBrush(QColor("#FF922B"))
+            p.drawEllipse(QPointF(bx - 3, by - 5), 4.0, 3.4)
+            p.setBrush(QColor("#51CF66"))
+            p.drawEllipse(QPointF(bx + 3, by - 6), 4.2, 3.2)
+            p.setBrush(clay_brush(bx, by, 10, 7, col))
+            p.drawChord(QRectF(bx - 10, by - 8, 20, 16), 180 * 16, 180 * 16)
+        if "bee_pack" in wear:                                  # 4.1 农场商店:蜜蜂小背包(双翅+黄黑条纹)
+            col = self._dye("body", "#FFD43B")
+            flap = math.sin(t * 9.0) * 3.0
+            for s in (-1, 1):
+                p.setPen(QPen(QColor("#74C0FC"), 1.0))
+                p.setBrush(QColor(231, 245, 255, 200))
+                p.drawEllipse(QPointF(cx + s * 22, ey + 5 + flap * 0.4), 7.5, 4.5)
+            p.setPen(QPen(QColor("#2B2D42"), 1.2))
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(cx - 14, ey + 11, 28, 13), 6, 6)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#2B2D42"))
+            p.drawRect(QRectF(cx - 12, ey + 15, 24, 2.6))
+            p.drawRect(QRectF(cx - 11, ey + 20, 22, 2.2))
+        if "lucky_clover" in wear:                              # 4.1 农场商店:悬浮幸运四叶草
+            col = self._dye("top", "#40C057")
+            hy = top - 23 + math.sin(t * 2.8) * 2.6
+            p.setPen(QPen(col.darker(135), 1.0))
+            p.setBrush(clay_brush(cx, hy, 9, 9, col))
+            for ox, oy in ((-4.2, -3.5), (4.2, -3.5), (-4.2, 3.5), (4.2, 3.5)):
+                p.drawEllipse(QPointF(cx + ox, hy + oy), 4.6, 4.6)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FFF3BF"))
+            p.drawEllipse(QPointF(cx, hy), 2.2, 2.2)
+        if "harvest_ribbon" in wear:                            # 4.1 农场赛季前3限定:丰收丝带
+            col = self._dye("neck", "#FF6B6B")
+            ny = ey + 13
+            p.setPen(QPen(col.darker(135), 1.1))
+            p.setBrush(clay_brush(cx, ny, 14, 5, col))
+            p.drawPolygon(QPolygonF([QPointF(cx, ny), QPointF(cx - 12, ny - 5), QPointF(cx - 11, ny + 5)]))
+            p.drawPolygon(QPolygonF([QPointF(cx, ny), QPointF(cx + 12, ny - 5), QPointF(cx + 11, ny + 5)]))
+            p.setBrush(QColor("#FFD43B"))
+            p.drawEllipse(QPointF(cx, ny), 3.6, 3.4)
+        if "td_crown" in wear:                                  # 4.2 保卫战3.0限定:守卫金冠(无尽50波)
+            col = self._dye("head", "#FFD43B")
+            p.setPen(QPen(QColor("#C87D00"), 1.3))
+            p.setBrush(clay_brush(cx, top - 11, 18, 12, col))
+            p.drawPolygon(QPolygonF([
+                QPointF(cx - 16, top - 1), QPointF(cx - 18, top - 16), QPointF(cx - 8, top - 9),
+                QPointF(cx, top - 20), QPointF(cx + 8, top - 9), QPointF(cx + 18, top - 16),
+                QPointF(cx + 16, top - 1),
+            ]))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FF6B6B"))
+            p.drawEllipse(QPointF(cx, top - 8), 3.0, 3.0)
+            p.setBrush(QColor("#4DABF7"))
+            p.drawEllipse(QPointF(cx - 10, top - 6.5), 2.2, 2.2)
+            p.drawEllipse(QPointF(cx + 10, top - 6.5), 2.2, 2.2)
+        if "syn_halo" in wear:                                  # 4.2 保卫战3.0限定:羁绊星环(点亮8组羁绊)
+            col = self._dye("top", "#74C0FC")
+            hy = top - 22 + math.sin(t * 3.0) * 2.4
+            p.setPen(QPen(col, 2.2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, hy), 20.0, 6.2)
+            dots = ("#66D9E8", "#FF922B", "#F783AC", "#20C997", "#FFD43B", "#5C7CFA", "#F59F00", "#74C0FC")
+            p.setPen(Qt.PenStyle.NoPen)
+            for idx_d, dc in enumerate(dots):
+                ang = t * 1.6 + idx_d * (math.tau / len(dots))
+                dx = cx + math.cos(ang) * 20.0
+                dy = hy + math.sin(ang) * 6.2
+                p.setBrush(QColor(dc))
+                p.drawEllipse(QPointF(dx, dy), 2.4, 2.4)
+        if "owl_goggles" in wear:                               # 4.2 保卫战3.0限定:哨兵夜视镜(噩梦/3次挑战)
+            col = self._dye("face", "#20C997")
+            p.setPen(QPen(QColor("#2B2D42"), 2.0))
+            p.drawLine(QPointF(cx - 21, ey - 1), QPointF(cx + 21, ey - 1))
+            for s in (-1, 1):
+                lx = cx + s * 10.5
+                p.setPen(QPen(QColor("#343A40"), 2.0))
+                p.setBrush(clay_brush(lx, ey, 7.0, 7.0, col))
+                p.drawEllipse(QPointF(lx, ey), 6.8, 6.8)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(255, 255, 255, 165))
+                p.drawEllipse(QPointF(lx - 2.0, ey - 2.0), 2.1, 1.8)
+        if "pvz_helmet" in wear:                                # 4.2 大战捣蛋怪3.0限定:坚果头盔
+            col = self._dye("head", "#D99B66")
+            p.setPen(QPen(col.darker(150), 1.4))
+            p.setBrush(clay_brush(cx, top - 7, 23, 14, col))
+            p.drawChord(QRectF(cx - 23, top - 18, 46, 30), 0, 180 * 16)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FFD43B"))
+            p.drawRoundedRect(QRectF(cx - 5, top - 15, 10, 6), 2, 2)
+        if "trouble_crown" in wear:                             # 4.2 大战捣蛋怪3.0限定:捣蛋霸主冠
+            col = self._dye("head", "#AE3EC9")
+            p.setPen(QPen(QColor("#5F3DC4"), 1.3))
+            p.setBrush(clay_brush(cx, top - 11, 18, 12, col))
+            p.drawPolygon(QPolygonF([
+                QPointF(cx - 15, top - 1), QPointF(cx - 17, top - 16), QPointF(cx - 7, top - 9),
+                QPointF(cx, top - 20), QPointF(cx + 7, top - 9), QPointF(cx + 17, top - 16), QPointF(cx + 15, top - 1),
+            ]))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FFD43B"))
+            p.drawEllipse(QPointF(cx, top - 8), 3.2, 3.2)
+        if "owl_lantern" in wear:                               # 4.2 大战捣蛋怪3.0限定:萤火提灯(手持)
+            lx, ly = cx + 24, ey + 10 + math.sin(t * 3.0) * 1.6
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(99, 230, 190, 85))
+            p.drawEllipse(QPointF(lx, ly), 12, 12)
+            p.setPen(QPen(QColor("#2B8A3E"), 1.2))
+            p.setBrush(clay_brush(lx, ly, 6.5, 8, QColor("#63E6BE")))
+            p.drawRoundedRect(QRectF(lx - 6, ly - 7, 12, 14), 5, 5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FFF9DB"))
+            p.drawEllipse(QPointF(lx, ly), 3.0, 3.2)
+        if "cosmic_halo" in wear:                               # 4.2 合成大萌宠3.0限定:宇宙光环(头顶星云双环)
+            col = self._dye("top", "#FFD43B")
+            hy = top - 23 + math.sin(t * 2.6) * 2.2
+            p.save()
+            p.translate(cx, hy)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor("#9775FA"), 2.4))
+            p.drawEllipse(QPointF(0, 0), 21.0, 6.5)
+            p.rotate(math.sin(t * 1.8) * 10.0)
+            p.setPen(QPen(col, 1.8))
+            p.drawEllipse(QPointF(0, 0), 16.0, 4.8)
+            p.setPen(Qt.PenStyle.NoPen)
+            for idx_s, sc_col in enumerate(("#FFD43B", "#66D9E8", "#F783AC", "#FFFFFF")):
+                ang = t * 2.2 + idx_s * (math.tau / 4.0)
+                p.setBrush(QColor(sc_col))
+                p.drawEllipse(QPointF(math.cos(ang) * 20.5, math.sin(ang) * 6.2), 2.3, 2.3)
+            p.restore()
+        if "diamond_capy" in wear:                              # 4.2 合成大萌宠3.0限定:钻豚徽章(耳边菱钻)
+            col = self._dye("ear", "#66D9E8")
+            bx, by = cx + 21, top + 3
+            p.setPen(QPen(QColor("#1098AD"), 1.2))
+            p.setBrush(clay_brush(bx, by, 7.0, 7.0, col))
+            p.drawPolygon(QPolygonF([
+                QPointF(bx, by - 7.5), QPointF(bx + 6.5, by), QPointF(bx, by + 7.5), QPointF(bx - 6.5, by),
+            ]))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FFD43B"))
+            p.drawEllipse(QPointF(bx, by), 2.4, 2.2)
+            p.setBrush(QColor(255, 255, 255, 210))
+            p.drawEllipse(QPointF(bx - 2.0, by - 2.6), 1.6, 1.3)
+        if "sky_crown" in wear:                                 # 4.2 云端跳跳乐3.0限定:天穹星冠(生涯100km)
+            col = self._dye("head", "#74C0FC")
+            p.setPen(QPen(QColor("#364FC7"), 1.3))
+            p.setBrush(clay_brush(cx, top - 11, 18, 12, col))
+            p.drawPolygon(QPolygonF([
+                QPointF(cx - 15, top - 1), QPointF(cx - 17, top - 16), QPointF(cx - 7, top - 9),
+                QPointF(cx, top - 21), QPointF(cx + 7, top - 9), QPointF(cx + 17, top - 16), QPointF(cx + 15, top - 1),
+            ]))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#FFD43B"))
+            p.drawEllipse(QPointF(cx, top - 11), 3.2, 3.2)
+            p.setBrush(QColor("#F783AC"))
+            p.drawEllipse(QPointF(cx - 9, top - 6.5), 2.1, 2.1)
+            p.drawEllipse(QPointF(cx + 9, top - 6.5), 2.1, 2.1)
         if "pixel_shades" in wear:                              # 像素酷墨镜(通行证/签到限定,支持染色)
             col = self._dye("face", "#111318")
             p.setPen(Qt.PenStyle.NoPen)
@@ -4344,10 +4753,8 @@ class EffectLayer(QWidget):
             ang = math.radians(random.uniform(145, 160))
             self._add(_P(x0, random.uniform(-20, h * 0.25), math.cos(ang) * sp, -math.sin(ang) * sp * -1,
                          1.4, 2.2, "#FFFFFF", "meteor"))
-        elif name == "laugh":
-            self._emoji_rain("😂")
-        elif name == "emoji":
-            self._emoji_rain(glyph or "✨")
+        elif name in ("laugh", "emoji"):
+            return  # 已关闭表情雨特效
         self._kick()
 
     def _emoji_rain(self, glyph: str) -> None:

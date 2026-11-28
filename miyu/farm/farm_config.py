@@ -1,0 +1,516 @@
+"""
+「🌱 萌宠小农场 2.0」集中数值配置（严格零 Qt 依赖）。
+复用 miyu.arcade_common.determinism.seed_u64（禁止 Python 内置 hash()），
+所有共享内容（每日天象、行情、每周限定作物、节日作物、合作订单）均为日期/ISO 周的纯函数。
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import random
+from dataclasses import dataclass
+
+from ..arcade_common.determinism import seed_u64
+
+SAVE_VERSION = 2
+
+# ---------------------------------------------------------------- 农场等级与核心参数
+FARM_MAX_LEVEL = 40
+START_GOLD = 220                        # 初始金币（足够种满 9 块普通土快熟作物并留余量）
+BANKRUPTCY_THRESHOLD = 25               # 低于此值且无存活作物/空仓库时，Lv.1 快熟种子免费救济
+NORMAL_HARVEST_QTY = 10                 # 普通收获固定 10 份
+GIANT_VALUE_MULT = 10                   # 巨型售价 = 10 × 普通总价（即 100 份）
+MUTATION_CHANCE_OF_GIANT = 0.05         # 巨型中有 5% 升级为稀有变异
+MUTATION_VALUE_MULT = 3                 # 稀有变异售价 = 3 × 巨型（即 300 份）
+MUTATION_FORMS: tuple[str, ...] = ("rainbow", "twin", "glow")
+ALL_CODEX_FORMS: tuple[str, ...] = ("normal", "giant", "rainbow", "twin", "glow")
+
+FORM_NAMES: dict[str, str] = {
+    "normal": "普通",
+    "giant": "巨型",
+    "rainbow": "彩虹变异",
+    "twin": "双生变异",
+    "glow": "发光变异",
+}
+
+RARITIES: tuple[tuple[str, str, str, int], ...] = (
+    ("common", "普通", "#868E96", 0),
+    ("uncommon", "优良", "#40C057", 1),
+    ("rare", "稀有", "#339AF0", 2),
+    ("epic", "史诗", "#9775FA", 3),
+    ("legendary", "传说", "#F59F00", 4),
+)
+RARITY_BY_ID: dict[str, tuple[str, str, str, int]] = {r[0]: r for r in RARITIES}
+
+# 6 档时长与收益效率系数: (id, 中文名, 金币系数 k, 经验系数 j, 适合时机)
+DURATION_TIERS: tuple[tuple[str, str, float, float, str], ...] = (
+    ("quick",     "⚡快熟", 0.55, 1.15, "30秒~2分钟 · 新手上手/冲经验"),
+    ("short",     "⏱短时", 0.85, 1.08, "3~8分钟 · 回个消息的间隙"),
+    ("standard",  "🌟标准", 1.00, 1.00, "10~20分钟 · 平时摸鱼主力(每分钟金币最高)"),
+    ("long",      "📘长时", 0.94, 0.94, "25~40分钟 · 开会/专注工作"),
+    ("idle",      "☕挂机", 0.84, 0.80, "40~60分钟 · 午休时段"),
+    ("overnight", "🌙过夜", 0.25, 0.30, "8小时 · 下班前种、明早收"),
+)
+TIER_BY_ID: dict[str, tuple[str, str, float, float, str]] = {t[0]: t for t in DURATION_TIERS}
+
+# 地块数量按等级解锁: 9 块 (3×3) → 16 块 (4×4)
+PLOT_UNLOCK_LEVELS: tuple[int, ...] = (
+    1, 1, 1, 1, 1, 1, 1, 1, 1,
+    4, 8, 12, 16, 22, 28, 34,
+)
+MAX_PLOTS = len(PLOT_UNLOCK_LEVELS)
+
+
+def plots_for_level(level: int) -> int:
+    lv = max(1, min(FARM_MAX_LEVEL, int(level)))
+    return sum(1 for req in PLOT_UNLOCK_LEVELS if lv >= req)
+
+
+def xp_for_next_level(level: int) -> int:
+    """从 level 升到 level + 1 所需经验（经 5 画像 farm_sim 校准：15~30 分钟看一眼约 5~7 周满级）。"""
+    lv = int(level)
+    if lv < 1 or lv >= FARM_MAX_LEVEL:
+        return 0
+    return int(round(35 + 106.0 * ((lv - 1) ** 1.95)))
+
+
+def total_xp_for_level(level: int) -> int:
+    lv = max(1, min(FARM_MAX_LEVEL, int(level)))
+    return sum(xp_for_next_level(i) for i in range(1, lv))
+
+
+# 熟练度 Lv.0 ~ Lv.10 累计收获次数门槛（巨型/变异计 3 次）
+MASTERY_THRESHOLDS: tuple[int, ...] = (0, 5, 15, 30, 55, 90, 135, 190, 260, 350, 460)
+MASTERY_MAX_LEVEL = len(MASTERY_THRESHOLDS) - 1
+MASTERY_TIME_REDUCTION_PER_LV = 0.01    # 每级成长时间 -1%（上限 -10%）
+MASTERY_PRICE_BONUS_PER_LV = 0.01       # 每级售价 +1%（上限 +10%）
+
+# 图鉴解锁一次性奖励
+CODEX_FIRST_GIANT_GOLD = 500
+CODEX_FIRST_MUTATION_GOLD = 2_000
+CODEX_COMPLETE_CROP_GOLD = 15_000
+CODEX_COMPLETE_CROP_TICKETS = 2
+
+# ---------------------------------------------------------------- 加速手段与总下限（第四节）
+WATER_SELF_BONUS = 0.10                 # 免费浇水：剩余时间 -10%（每阶段限 1 次，共 3 阶段）
+WATER_FRIEND_BONUS = 0.05               # 好友帮浇：剩余时间 -5%（每块地每茬最多 2 次，同好友限 1 次）
+MAX_FRIEND_WATER_PER_PLOT = 2
+FRIEND_WATER_XP = 5                     # 帮好友浇水单次经验
+FRIEND_WATER_XP_DAILY_CAP = 120         # 每日帮浇经验上限
+
+FERT_NORMAL_BONUS = 0.25                # 普通化肥：剩余时间 -25%
+FERT_NORMAL_MULT = 0.30                 # 普通化肥价格 = 种子价 × 0.30
+FERT_SUPER_BONUS = 0.50                 # 高级化肥：剩余时间 -50%
+FERT_SUPER_MULT = 0.80                  # 高级化肥价格 = 种子价 × 0.80
+FERT_SUPER_UNLOCK_LV = 15               # Lv.15 解锁高级化肥
+
+MIN_DURATION_FLOOR_RATIO = 0.40         # 无论怎么叠加加速，成熟时刻绝不早于 播种 + 40% × 基础时长
+
+# ---------------------------------------------------------------- 协议、动态保护期与偷菜参数
+P2P_PROTOCOL_VERSION = 1
+RATE_LIMIT_WINDOW_S = 10.0
+RATE_LIMIT_MAX_SNAP = 10
+RATE_LIMIT_MAX_STEAL = 14
+RATE_LIMIT_MAX_WATER = 14
+RATE_LIMIT_MAX_PRES = 12
+
+PROTECT_MIN_SECS = 15.0                 # 动态保护期下限 15 秒
+PROTECT_MAX_SECS = 120.0                # 动态保护期上限 2 分钟
+PROTECT_RATIO = 0.10                    # 动态保护期 = 基础时长 × 10%
+PROTECT_SECS = 120                      # 兼容常量（最大保护期）
+
+MAX_STOLEN_PER_PLOT = 5                 # 每块地每茬最多被偷 5 份（主人保底 50%）/ 巨型露珠最多被采 5 次
+MAX_STEAL_PER_PLOT_PER_THIEF = 2        # 每人每块地每茬最多偷 2 份 / 采 2 次露珠（分 2 次请求，每次 1 份）
+MAX_STEAL_PER_HOST_DAILY = 20           # 每人每天偷同一主人上限 20 次
+MAX_STEAL_DAILY_TOTAL = 40              # 每人每天偷菜总次数上限 40 次（偷菜者本机计数）
+STEAL_XP_DAILY_CAP = 200                # 每日偷菜经验上限
+STEAL_XP_REWARD = 6
+DEW_XP_REWARD = 8
+CLOCK_BACKWARD_TOLERANCE = 120.0
+CLOCK_FORWARD_TOLERANCE = 300.0
+
+
+def guard_catch_prob(pet_level: int) -> float:
+    """萌宠看家抓贼概率 = min(35%, 5% + 宠物等级 × 0.3%)。"""
+    lv = max(1, int(pet_level))
+    return min(0.35, 0.05 + lv * 0.003)
+
+
+def guard_fine_amount(crop_id: str) -> int:
+    cr = CROP_BY_ID.get(crop_id)
+    if cr is None:
+        return 20
+    return max(12, min(450, cr.unit_price * 2))
+
+
+# ---------------------------------------------------------------- 5 档土地与租金（含土地加速）
+@dataclass(frozen=True)
+class SoilSpec:
+    id: str
+    name: str
+    unlock_lv: int
+    rent_mult: float                    # 每茬租金 = 种子价 × rent_mult（播种时一次性预付）
+    survival: float                     # 基础存活率
+    giant_rate: float                   # 存活后基础巨型率
+    speed_bonus: float                  # 土地自带基础时长缩减（0% ~ 20%）
+    max_rarity_rank: int
+    top_hex: str
+    side_hex: str
+    accent_hex: str
+    desc: str
+
+
+SOILS: tuple[SoilSpec, ...] = (
+    SoilSpec("normal",    "普通土地", 1,  0.0, 0.75, 0.00, 0.00, 1, "#D8B37B", "#AD8552", "#8F6A3B",
+             "免费使用 · 仅限普通/优良非过夜作物"),
+    SoilSpec("fertile",   "沃土",     5,  0.5, 0.85, 0.05, 0.05, 2, "#C4744F", "#945033", "#E09A74",
+             "租金 0.5× 种子价 · 加速 -5% · 解锁稀有/过夜与 5% 巨型"),
+    SoilSpec("black",     "黑土",     12, 1.2, 0.92, 0.10, 0.10, 3, "#5B483E", "#3B2D26", "#876F61",
+             "租金 1.2× 种子价 · 加速 -10% · 解锁史诗作物与 10% 巨型"),
+    SoilSpec("gold",      "金壤",     20, 2.5, 0.96, 0.18, 0.15, 4, "#E9B949", "#B8861E", "#FFF3BF",
+             "租金 2.5× 种子价 · 加速 -15% · 解锁传说作物与 18% 巨型"),
+    SoilSpec("starlight", "星辉土",   30, 4.0, 0.99, 0.28, 0.20, 4, "#5E5CE6", "#3B399E", "#D0BFFF",
+             "租金 4.0× 种子价 · 加速 -20% · 99% 存活 + 28% 超高巨型率"),
+)
+SOIL_BY_ID: dict[str, SoilSpec] = {s.id: s for s in SOILS}
+SOIL_ORDER: tuple[str, ...] = tuple(s.id for s in SOILS)
+SOIL_RANK: dict[str, int] = {s.id: i for i, s in enumerate(SOILS)}
+
+
+# ---------------------------------------------------------------- 作物定义（16 基础 + 2 过夜 + 6 周轮换 + 5 节日）
+@dataclass(frozen=True)
+class CropSpec:
+    id: str
+    name: str
+    ico: str
+    rarity: str                         # common / uncommon / rare / epic / legendary
+    unlock_lv: int
+    min_soil: str                       # 最低土地要求 ID
+    tier: str                           # quick / short / standard / long / idle / overnight
+    grow_secs: int                      # 基础成长时长（秒）
+    seed_price: int                     # 种子价（保证为 5 的倍数，普通 10 份总价精确 = 2 × seed_price）
+    unit_price: int                     # 每份单价（= seed_price * 2 // 10）
+    xp: int                             # 收获基础经验
+    body_hex: str
+    leaf_hex: str
+    shape: str                          # root / leafy / berry / round / ear / cluster / star / flower
+    pool: str = "base"                  # base / overnight / weekly / festival
+    fest_key: str = ""                  # spring / lantern / dragon / midautumn / xmas
+
+
+def _mk_crop(
+    cid: str, name: str, ico: str, rarity: str, unlock_lv: int, min_soil: str,
+    tier: str, mins: float, v_per_min: float, x_per_min: float,
+    body_hex: str, leaf_hex: str, shape: str, *, pool: str = "base", fest_key: str = "",
+) -> CropSpec:
+    """按等级基准 v(L)/x(L) × 时长 T × 档位系数 (k, j) 精确生成作物属性。"""
+    _, _, k, j, _ = TIER_BY_ID[tier]
+    raw_seed = max(10.0, v_per_min * mins * k)
+    seed_price = max(10, int(round(raw_seed / 5.0)) * 5)
+    unit_price = (seed_price * 2) // NORMAL_HARVEST_QTY
+    xp = max(1, int(round(x_per_min * mins * j)))
+    return CropSpec(
+        id=cid, name=name, ico=ico, rarity=rarity, unlock_lv=unlock_lv, min_soil=min_soil,
+        tier=tier, grow_secs=max(30, int(round(mins * 60.0))),
+        seed_price=seed_price, unit_price=unit_price, xp=xp,
+        body_hex=body_hex, leaf_hex=leaf_hex, shape=shape, pool=pool, fest_key=fest_key,
+    )
+
+
+# 8 个解锁等级段（Lv.1 / 5 / 10 / 15 / 20 / 25 / 30 / 35），每段 2 款（Lv.1 两款全快熟，其余每段 1 短 ≤20m + 1 长 ≥25m）
+BASE_CROPS: tuple[CropSpec, ...] = (
+    # Tier 1: Lv.1 普通(白) — 双快熟（30 秒 & 2 分钟），打开 1 分钟内完成首次收获
+    _mk_crop("radish",      "脆白萝卜",   "🌱", "common",    1,  "normal",  "quick",    0.5,  4.8, 1.9, "#F8F9FA", "#51CF66", "root"),
+    _mk_crop("bokchoy",     "嫩小白菜",   "🥬", "common",    1,  "normal",  "quick",    2.0,  4.8, 1.9, "#A9E34B", "#2F9E44", "leafy"),
+    # Tier 2: Lv.5 普通(白) — 短时 6m + 长时 25m
+    _mk_crop("carrot",      "甜脆胡萝卜", "🥕", "common",    5,  "normal",  "short",    6.0,  5.5, 2.2, "#FF922B", "#40C057", "root"),
+    _mk_crop("turnip",      "蜜香洋葱",   "🧅", "common",    5,  "normal",  "long",    25.0,  5.5, 2.2, "#E599F7", "#51CF66", "round"),
+    # Tier 3: Lv.10 优良(绿) — 标准 15m + 长时 35m
+    _mk_crop("tomato",      "樱桃番茄",   "🍅", "uncommon", 10,  "normal",  "standard", 15.0,  6.2, 2.5, "#FA5252", "#40C057", "round"),
+    _mk_crop("corn",        "奶油甜玉米", "🌽", "uncommon", 10,  "normal",  "long",    35.0,  6.2, 2.5, "#FFD43B", "#51CF66", "ear"),
+    # Tier 4: Lv.15 稀有(蓝) — 标准 16m + 长时 36m
+    _mk_crop("strawberry",  "奶香草莓",   "🍓", "rare",     15,  "fertile", "standard", 16.0,  7.0, 2.9, "#FF6B8A", "#40C057", "berry"),
+    _mk_crop("blueberry",   "雾蓝莓果",   "🫐", "rare",     15,  "fertile", "long",    36.0,  7.0, 2.9, "#4DABF7", "#2B8A3E", "cluster"),
+    # Tier 5: Lv.20 稀有(蓝) — 标准 18m + 挂机 45m
+    _mk_crop("cherry",      "绯红车厘子", "🍒", "rare",     20,  "fertile", "standard", 18.0,  7.8, 3.3, "#E03131", "#40C057", "cluster"),
+    _mk_crop("pumpkin",     "蜜糖南瓜",   "🎃", "rare",     20,  "fertile", "idle",    45.0,  7.8, 3.3, "#FD7E14", "#2F9E44", "round"),
+    # Tier 6: Lv.25 史诗(紫) — 标准 20m + 长时 37m
+    _mk_crop("grape",       "紫晶葡萄",   "🍇", "epic",     25,  "black",   "standard", 20.0,  8.6, 3.7, "#9775FA", "#37B24D", "cluster"),
+    _mk_crop("melon",       "翡翠甜瓜",   "🍈", "epic",     25,  "black",   "long",    37.0,  8.6, 3.7, "#63E6BE", "#2B8A3E", "round"),
+    # Tier 7: Lv.30 史诗(紫) — 标准 20m + 长时 37m
+    _mk_crop("fig",         "琥珀无花果", "🫒", "epic",     30,  "black",   "standard", 20.0,  9.5, 4.2, "#9C36B5", "#51CF66", "berry"),
+    _mk_crop("dragonfruit", "霞光火龙果", "🐉", "epic",     30,  "black",   "long",     37.0,  9.5, 4.2, "#F06595", "#69DB7C", "round"),
+    # Tier 8: Lv.35 传说(金) — 标准 20m + 挂机 60m
+    _mk_crop("peach",       "琉璃仙桃",   "🍑", "legendary", 35, "gold",    "standard", 20.0, 10.5, 4.7, "#FFA8A8", "#51CF66", "round"),
+    _mk_crop("starfruit",   "星辉杨桃",   "⭐", "legendary", 35, "gold",    "idle",    60.0, 10.5, 4.7, "#FFE066", "#74C0FC", "star"),
+)
+
+# 过夜作物 2 种（Lv.10 与 Lv.25 解锁，8 小时，最低要求沃土）
+OVERNIGHT_CROPS: tuple[CropSpec, ...] = (
+    _mk_crop("moonbean",  "月光魔豆", "🫘", "uncommon", 10, "fertile", "overnight", 480.0, 6.2, 2.5, "#74C0FC", "#38D9A9", "cluster", pool="overnight"),
+    _mk_crop("starbloom", "梦境星兰", "🌌", "epic",     25, "fertile", "overnight", 480.0, 8.6, 3.7, "#B197FC", "#FFE066", "flower",  pool="overnight"),
+)
+
+WEEKLY_POOL_CROPS: tuple[CropSpec, ...] = (
+    _mk_crop("mint",      "冰爽薄荷",   "🌿", "uncommon",   5,  "normal",  "short",    6.0, 5.8, 2.3, "#38D9A9", "#0CA678", "leafy",  pool="weekly"),
+    _mk_crop("sunflower", "蜜语向日葵", "🌻", "rare",      10,  "fertile", "standard", 15.0, 6.5, 2.6, "#FCC419", "#5C3D2E", "flower", pool="weekly"),
+    _mk_crop("lavender",  "薰衣草束",   "🪻", "rare",      15,  "fertile", "standard", 18.0, 7.2, 3.0, "#B197FC", "#40C057", "flower", pool="weekly"),
+    _mk_crop("rose",      "绒光玫瑰",   "🌹", "epic",      20,  "black",   "long",    30.0, 8.0, 3.4, "#F06595", "#2F9E44", "flower", pool="weekly"),
+    _mk_crop("truffle",   "森林松露",   "🍄", "epic",      25,  "black",   "idle",    45.0, 8.8, 3.8, "#A67C52", "#5C3D2E", "round",  pool="weekly"),
+    _mk_crop("lotus",     "冰心雪莲",   "🪷", "legendary", 30,  "gold",    "idle",    50.0, 9.8, 4.3, "#E5DBFF", "#74C0FC", "flower", pool="weekly"),
+)
+
+FESTIVAL_CROPS: tuple[CropSpec, ...] = (
+    _mk_crop("kumquat",   "年糕金桔",   "🏮", "rare",       1, "fertile", "standard", 15.0, 6.8, 2.7, "#FF922B", "#2F9E44", "round",   pool="festival", fest_key="spring"),
+    _mk_crop("tangyuan",  "糯米汤圆果", "🍡", "rare",       1, "fertile", "short",     8.0, 6.5, 2.6, "#FFF0F6", "#FF8787", "cluster", pool="festival", fest_key="lantern"),
+    _mk_crop("zongzi",    "粽香糯米",   "🍙", "rare",       5, "fertile", "standard", 16.0, 7.0, 2.9, "#40C057", "#2B8A3E", "root",    pool="festival", fest_key="dragon"),
+    _mk_crop("moonmelon", "桂花月饼瓜", "🥮", "epic",       5, "black",   "long",     25.0, 8.2, 3.5, "#F08C00", "#FFD43B", "round",   pool="festival", fest_key="midautumn"),
+    _mk_crop("pinecone",  "糖霜松果",   "🎄", "legendary", 10, "gold",    "long",     30.0, 9.2, 4.0, "#2F9E44", "#FA5252", "star",    pool="festival", fest_key="xmas"),
+)
+
+PERMANENT_CROPS: tuple[CropSpec, ...] = BASE_CROPS + OVERNIGHT_CROPS
+ALL_CROPS: tuple[CropSpec, ...] = PERMANENT_CROPS + WEEKLY_POOL_CROPS + FESTIVAL_CROPS
+CROP_BY_ID: dict[str, CropSpec] = {c.id: c for c in ALL_CROPS}
+
+# 2026~2035 年农历节日精准公历日期表（正月初一春节 / 正月十五元宵 / 五月初五端午 / 八月十五中秋）
+# 开放窗口：节日当天前 3 天 ~ 后 7 天（春节延长至前 5 天 ~ 后 10 天）
+LUNAR_FESTIVAL_DATES: dict[int, dict[str, tuple[int, int]]] = {
+    2026: {"spring": (2, 17), "lantern": (3, 3),  "dragon": (6, 19), "midautumn": (9, 25)},
+    2027: {"spring": (2, 6),  "lantern": (2, 20), "dragon": (6, 9),  "midautumn": (9, 15)},
+    2028: {"spring": (1, 26), "lantern": (2, 9),  "dragon": (5, 28), "midautumn": (10, 3)},
+    2029: {"spring": (2, 13), "lantern": (2, 27), "dragon": (6, 16), "midautumn": (9, 22)},
+    2030: {"spring": (2, 3),  "lantern": (2, 17), "dragon": (6, 5),  "midautumn": (9, 12)},
+    2031: {"spring": (1, 23), "lantern": (2, 6),  "dragon": (6, 24), "midautumn": (10, 1)},
+    2032: {"spring": (2, 11), "lantern": (2, 25), "dragon": (6, 12), "midautumn": (9, 19)},
+    2033: {"spring": (1, 31), "lantern": (2, 14), "dragon": (6, 1),  "midautumn": (9, 8)},
+    2034: {"spring": (2, 19), "lantern": (3, 5),  "dragon": (6, 20), "midautumn": (9, 27)},
+    2035: {"spring": (2, 8),  "lantern": (2, 22), "dragon": (6, 10), "midautumn": (9, 16)},
+}
+
+
+def protect_secs_for(crop_id: str) -> float:
+    """动态防偷保护期 = 基础时长 × 20%，最短 30 秒，最长 5 分钟（300 秒）。"""
+    cr = CROP_BY_ID.get(crop_id)
+    if cr is None:
+        return PROTECT_MIN_SECS
+    return max(PROTECT_MIN_SECS, min(PROTECT_MAX_SECS, cr.grow_secs * PROTECT_RATIO))
+
+
+def fertilizer_cost(crop_id: str, kind: str) -> int:
+    cr = CROP_BY_ID[crop_id]
+    if kind == "normal":
+        return max(5, int(round(cr.seed_price * FERT_NORMAL_MULT)))
+    if kind == "super":
+        return max(10, int(round(cr.seed_price * FERT_SUPER_MULT)))
+    return 0
+
+
+# ---------------------------------------------------------------- 长期金币消耗配置
+FARM_DECORS: tuple[dict, ...] = (
+    {"id": "fence_wood",   "name": "原木栅栏",   "ico": "🪵", "price": 6_000,   "slot": "fence"},
+    {"id": "path_stone",   "name": "石板小路",   "ico": "🪨", "price": 12_000,  "slot": "path"},
+    {"id": "scarecrow",    "name": "呆萌稻草人", "ico": "🧸", "price": 20_000,  "slot": "prop"},
+    {"id": "cottage",      "name": "田园小屋",   "ico": "🏡", "price": 45_000,  "slot": "house"},
+    {"id": "waterwheel",   "name": "花园水车",   "ico": "🎡", "price": 80_000,  "slot": "prop"},
+    {"id": "fountain",     "name": "喷泉花坛",   "ico": "⛲", "price": 135_000, "slot": "house"},
+    {"id": "gold_mill",    "name": "黄金风车",   "ico": "🌬️", "price": 210_000, "slot": "house"},
+    {"id": "star_house",   "name": "星空温室",   "ico": "🌌", "price": 320_000, "slot": "house"},
+)
+
+PET_SHOP_ITEMS: tuple[dict, ...] = (
+    {"id": "farm_treat",   "name": "农场特制宠粮", "ico": "🥫", "price": 2_000,  "kind": "care",     "limit": ("day", 2),
+     "desc": "立即给萌宠 +30 饱食度、+18 心情、+20 经验（每日限 2）"},
+    {"id": "farm_dye",     "name": "田园染色瓶",   "ico": "🎨", "price": 3_500,  "kind": "dye",      "limit": ("day", 3),
+     "desc": "为宠物当前部位染上田园限定色或自选色（每日限 3）"},
+    {"id": "gacha_ticket", "name": "扭蛋券",       "ico": "🎫", "price": 12_000, "kind": "ticket",   "limit": ("week", 3),
+     "desc": "兑换 1 张宠物扭蛋券（每周限 3 张，不破坏扭蛋平衡）"},
+    {"id": "pass_bundle",  "name": "通行证积分包", "ico": "⭐", "price": 8_000,  "kind": "pass",     "limit": ("week", 2),
+     "desc": "兑换 +50 萌宠通行证积分（每周限 2 份）"},
+    {"id": "acc_wreath",   "name": "太阳花环",     "ico": "🌻", "price": 25_000, "kind": "acc",      "acc_id": "sun_wreath",   "limit": ("once", 1),
+     "desc": "农场商店限定头饰 · 永久解锁宠物衣橱装扮"},
+    {"id": "acc_basket",   "name": "小菜篮",       "ico": "🧺", "price": 38_000, "kind": "acc",      "acc_id": "farm_basket",  "limit": ("once", 1),
+     "desc": "农场商店限定手持 · 永久解锁宠物衣橱装扮"},
+    {"id": "acc_bee",      "name": "蜜蜂小背包",   "ico": "🐝", "price": 55_000, "kind": "acc",      "acc_id": "bee_pack",     "limit": ("once", 1),
+     "desc": "农场商店限定背饰 · 永久解锁宠物衣橱装扮"},
+    {"id": "acc_clover",   "name": "幸运四叶草",   "ico": "🍀", "price": 75_000, "kind": "acc",      "acc_id": "lucky_clover", "limit": ("once", 1),
+     "desc": "农场商店限定头顶挂件 · 永久解锁宠物衣橱装扮"},
+    {"id": "season_bless", "name": "星辉赛季礼盒", "ico": "🌟", "price": 18_000, "kind": "prestige", "limit": ("none", 0),
+     "desc": "满级长期荣誉消耗 · 递增定价（封顶 80,000），提升星辉荣誉 +1 并给宠物 +10 心情"},
+)
+PET_SHOP_BY_ID: dict[str, dict] = {x["id"]: x for x in PET_SHOP_ITEMS}
+
+FARM_DYE_PALETTE: tuple[tuple[str, str], ...] = (
+    ("#F2C96B", "麦穗金"),
+    ("#69DB7C", "嫩芽绿"),
+    ("#FF922B", "南瓜橘"),
+    ("#FF6B8A", "草莓粉"),
+    ("#4DABF7", "晴空蓝"),
+    ("#AE3EC9", "浆果紫"),
+)
+
+# ---------------------------------------------------------------- 每周赛季 5 大榜单（含热心园丁榜）
+SEASON_BOARDS: tuple[tuple[str, str, str, str], ...] = (
+    ("gold",  "💰 资产增长榜", "本周净赚金币",   "🌾 丰收大亨"),
+    ("giant", "✨ 巨型榜",     "本周巨型与变异", "✨ 巨物传说"),
+    ("steal", "🕵️ 偷菜王",     "本周偷菜/采露珠", "🕵️ 妙手农侠"),
+    ("guard", "🐾 看门王",     "本周宠物抓贼",   "🐾 铁面神犬"),
+    ("water", "💧 热心园丁榜", "本周帮好友浇水", "💧 甘霖园丁"),
+)
+SEASON_BOARD_BY_ID: dict[str, tuple[str, str, str, str]] = {b[0]: b for b in SEASON_BOARDS}
+SEASON_TOP3_ACC_ID = "harvest_ribbon"
+
+# 办公室每周合作订单（含贡献前 3 名额外加奖）
+COOP_REWARD_GOLD = 15_000
+COOP_REWARD_TICKETS = 2
+COOP_REWARD_PASS_PTS = 80
+COOP_TOP3_BONUS_GOLD = 5_000
+COOP_CONTRIB_BONUS_MULT = 1.15
+
+# 13 项农场专属成就
+FARM_ACHIEVEMENTS: tuple[tuple[str, str, str, str, int, str, int], ...] = (
+    ("first_harvest",  "🌱", "初次丰收",   "成功收获第 1 茬作物",           200,    "harvested",      1),
+    ("harvest_100",    "🌾", "勤劳农夫",   "累计收获 100 茬作物",           3_000,  "harvested",      100),
+    ("first_giant",    "✨", "巨物初现",   "种出第 1 株巨型作物",           1_000,  "giants",         1),
+    ("giant_25",       "🏆", "巨型大师",   "累计种出 25 株巨型作物",        8_000,  "giants",         25),
+    ("first_mutation", "🌈", "奇迹变异",   "种出第 1 株稀有变异作物",       3_000,  "mutations",      1),
+    ("codex_1",        "📖", "图鉴专家",   "集齐任意 1 种作物的全部 5 形态", 5_000,  "codex_done",     1),
+    ("steal_20",       "🕵️", "深夜访客",   "累计成功偷菜或采露珠 20 次",     2_500,  "steal_ok",       20),
+    ("water_15",       "💧", "甘霖使者",   "累计帮在线好友浇水 15 次",       2_500,  "water_help_ok",  15),
+    ("catch_10",       "🐾", "忠犬守田",   "守护萌宠累计抓获小偷 10 次",     3_000,  "caught_thieves", 10),
+    ("coop_1",         "🤝", "团队之星",   "参与完成 1 次每周合作订单",      5_000,  "orders_done",    1),
+    ("decor_4",        "🏡", "田园设计师", "拥有至少 4 件农田可见装饰",      6_000,  "decor_cnt",      4),
+    ("farm_lv40",      "👑", "满级农场主", "农场等级达到满级 Lv.40",         25_000, "level",          40),
+    ("prestige_5",     "🌟", "星辉传人",   "星辉荣誉等级达到 +5",            15_000, "prestige",       5),
+)
+FARM_ACH_BY_ID: dict[str, tuple[str, str, str, str, int, str, int]] = {a[0]: a for a in FARM_ACHIEVEMENTS}
+
+# ---------------------------------------------------------------- 每日天象（含艳阳天 -15% 时长）
+WEATHER_SPECS: tuple[dict, ...] = (
+    {"id": "sunny",   "name": "🌤️ 晴空万里", "weight": 35, "giant_bonus": 0.0,  "normal_surv_delta": 0.0,   "speed_bonus": 0.0,
+     "desc": "风和日丽，一切按常规生长"},
+    {"id": "bright",  "name": "☀️ 艳阳天",   "weight": 25, "giant_bonus": 0.0,  "normal_surv_delta": 0.0,   "speed_bonus": 0.15,
+     "desc": "今日播种的作物基础成长时长 -15%！冲等级好时机"},
+    {"id": "dew",     "name": "💧 甘露日",   "weight": 25, "giant_bonus": 0.03, "normal_surv_delta": 0.0,   "speed_bonus": 0.0,
+     "desc": "全员巨型率 +3%！租好地冲巨型变异绝佳时机"},
+    {"id": "drought", "name": "🏜️ 旱灾日",   "weight": 15, "giant_bonus": 0.0,  "normal_surv_delta": -0.10, "speed_bonus": 0.0,
+     "desc": "普通土地枯死率 +10%（75%→65%），租沃土及以上不受影响"},
+)
+WEATHER_BY_ID: dict[str, dict] = {w["id"]: w for w in WEATHER_SPECS}
+
+
+def _seed_int(tag: str) -> int:
+    """复用 arcade_common.determinism.seed_u64（SHA-256），绝不依赖 Python 内置 hash()。"""
+    return seed_u64("miyu-farm-v2", tag)
+
+
+def parse_day(day: str | None = None) -> _dt.date:
+    if day:
+        return _dt.date.fromisoformat(day)
+    return _dt.date.today()
+
+
+def iso_week_key(day: str | None = None) -> str:
+    d = parse_day(day)
+    y, w, _ = d.isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def weekly_crop_ids(day: str | None = None) -> tuple[str, str]:
+    """按 ISO 周数纯函数轮换 2 种本周限定作物（跨进程零偏差）。"""
+    wk = iso_week_key(day)
+    rng = random.Random(_seed_int(f"{wk}:weekly"))
+    picks = rng.sample([c.id for c in WEEKLY_POOL_CROPS], 2)
+    return picks[0], picks[1]
+
+
+def active_festival_crop_ids(day: str | None = None) -> list[str]:
+    """按 2026~2035 农历节日精准公历表 + 圣诞节窗口开放节日限定作物。"""
+    d = parse_day(day)
+    out: list[str] = []
+    # 圣诞节（公历 12/18 ~ 12/31）
+    if d.month == 12 and 18 <= d.day <= 31:
+        out.append("pinecone")
+    # 农历节日查表（支持跨年边界，顺带检查 yr-1 / yr / yr+1）
+    fest_to_crop = {"spring": "kumquat", "lantern": "tangyuan", "dragon": "zongzi", "midautumn": "moonmelon"}
+    for yr in (d.year - 1, d.year, d.year + 1):
+        tbl = LUNAR_FESTIVAL_DATES.get(yr)
+        if not tbl:
+            continue
+        for fkey, (m, dd) in tbl.items():
+            target = _dt.date(yr, m, dd)
+            pre = 5 if fkey == "spring" else 3
+            post = 10 if fkey == "spring" else 7
+            if target - _dt.timedelta(days=pre) <= d <= target + _dt.timedelta(days=post):
+                cid = fest_to_crop[fkey]
+                if cid not in out:
+                    out.append(cid)
+    return out
+
+
+def available_crop_ids(day: str | None = None) -> list[str]:
+    return [c.id for c in PERMANENT_CROPS] + list(weekly_crop_ids(day)) + active_festival_crop_ids(day)
+
+
+def daily_forecast(day: str | None = None) -> dict:
+    """每日天象（4 种天气 + 3 涨 2 跌行情），纯函数生成，跨进程/跨主机完全一致。"""
+    d_str = parse_day(day).isoformat()
+    rng = random.Random(_seed_int(f"{d_str}:forecast"))
+    weights = [w["weight"] for w in WEATHER_SPECS]
+    weather = rng.choices(WEATHER_SPECS, weights=weights, k=1)[0]
+
+    pool = available_crop_ids(d_str)
+    picked = rng.sample(pool, min(5, len(pool)))
+    market: dict[str, float] = {}
+    for cid in picked[:3]:
+        market[cid] = round(1.0 + rng.randint(20, 50) / 100.0, 2)
+    for cid in picked[3:5]:
+        market[cid] = round(1.0 - rng.randint(10, 30) / 100.0, 2)
+
+    return {
+        "day": d_str,
+        "week": iso_week_key(d_str),
+        "weather_id": weather["id"],
+        "weather_name": weather["name"],
+        "weather_desc": weather["desc"],
+        "giant_bonus": weather["giant_bonus"],
+        "normal_surv_delta": weather["normal_surv_delta"],
+        "speed_bonus": weather["speed_bonus"],
+        "market": market,
+        "weekly_crops": list(weekly_crop_ids(d_str)),
+        "festival_crops": active_festival_crop_ids(d_str),
+    }
+
+
+def weekly_coop_order(day: str | None = None) -> dict:
+    """按 ISO 周数纯函数生成本周办公室合作订单（3 项不同等级段作物目标）。"""
+    wk = iso_week_key(day)
+    rng = random.Random(_seed_int(f"{wk}:coop"))
+    t1 = [c.id for c in BASE_CROPS if c.unlock_lv <= 10]
+    t2 = [c.id for c in BASE_CROPS if 10 < c.unlock_lv <= 20]
+    t3 = [c.id for c in BASE_CROPS if 20 < c.unlock_lv <= 35]
+    items = [
+        {"crop": rng.choice(t1), "target": 120},
+        {"crop": rng.choice(t2), "target": 80},
+        {"crop": rng.choice(t3), "target": 50},
+    ]
+    return {
+        "week": wk,
+        "title": f"{wk} 办公室丰收大单",
+        "items": items,
+        "reward_gold": COOP_REWARD_GOLD,
+        "reward_tickets": COOP_REWARD_TICKETS,
+        "reward_pass_pts": COOP_REWARD_PASS_PTS,
+        "top3_bonus_gold": COOP_TOP3_BONUS_GOLD,
+    }
+
+
+def expected_profit_per_plot(crop_id: str, soil_id: str, *, giant_bonus: float = 0.0,
+                             normal_surv_delta: float = 0.0, fert_kind: str = "") -> float:
+    """理论期望利润 EV = 存活率 × 普通收获价值 × (1 + 10 × 巨型率) - 种子价 - 租金 - 化肥费。"""
+    crop = CROP_BY_ID[crop_id]
+    soil = SOIL_BY_ID[soil_id]
+    surv = max(0.05, min(1.0, soil.survival + (normal_surv_delta if soil.id == "normal" else 0.0)))
+    g_rate = max(0.0, min(1.0, soil.giant_rate + giant_bonus))
+    v0 = crop.unit_price * NORMAL_HARVEST_QTY
+    rent = crop.seed_price * soil.rent_mult
+    fert = fertilizer_cost(crop_id, fert_kind) if fert_kind else 0
+    return surv * v0 * (1.0 + 10.0 * g_rate) - crop.seed_price - rent - fert

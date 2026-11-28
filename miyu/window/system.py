@@ -282,7 +282,7 @@ class SystemMixin:
     def _tick_system(self, now: float) -> None:
         if self._own_checked and self.own_release is None:
             self.offer_own_release()
-        # 3.9.8: 跨网高延迟下双端同时建连可能顶掉首条 ver 事件,对尚未报版本的在线好友定时补发(每 12 秒)
+        # 双端同时建连可能顶掉首条 ver 事件,对尚未报版本的在线好友定时补发(每 12 秒)
         if self._save_tick % 12 == 0:
             for pid, p in list(self.peers.items()):
                 if not p.get("online"):

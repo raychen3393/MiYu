@@ -40,7 +40,8 @@ class Dialog(QDialog):
         if not getattr(self, "_shown_once", False):          # 3.7: 第一次弹出时 150ms 轻弹淡入 + 微幅上滑
             self._shown_once = True
             from . import motion
-            motion.fade_window(self, 150)
+            if not getattr(self, "_no_fade", False):
+                motion.fade_window(self, 150)
             if motion.ENABLED and not getattr(self, "_no_slide", False):
                 try:
                     from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation

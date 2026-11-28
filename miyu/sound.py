@@ -564,6 +564,52 @@ def game_sfx_pcm(kind: str) -> list[float]:
                     tt = t - st
                     v += math.sin(2 * math.pi * freq * tt) * math.exp(-tt * 10) * 0.5
             out.append(v)
+    elif kind == "freeze":                          # 冰封脆响
+        n = int(RATE * 0.16)
+        for i in range(n):
+            t = i / RATE
+            f = 1320.0 - 380.0 * (t / 0.16)
+            out.append((math.sin(2 * math.pi * f * t) + 0.4 * math.sin(2 * math.pi * f * 2.1 * t)) * math.exp(-t * 20) * 0.65)
+    elif kind == "shatter":                         # 破冰清脆声
+        n = int(RATE * 0.14)
+        for i in range(n):
+            t = i / RATE
+            v = (math.sin(2 * math.pi * 1760.0 * t) + 0.5 * math.sin(2 * math.pi * 2340.0 * t)) * math.exp(-t * 28) * 0.6
+            if t > 0.03:
+                tt = t - 0.03
+                v += math.sin(2 * math.pi * 1480.0 * tt) * math.exp(-tt * 34) * 0.5
+            out.append(v)
+    elif kind == "dash":                            # 滑步冲刺嗖声
+        n = int(RATE * 0.11)
+        for i in range(n):
+            t = i / RATE
+            f = 320.0 + 780.0 * (t / 0.11)
+            out.append(math.sin(2 * math.pi * f * t) * math.exp(-t * 24) * 0.65)
+    elif kind == "shield":                          # 泡泡护盾叮咚
+        n = int(RATE * 0.19)
+        for i in range(n):
+            t = i / RATE
+            v = math.sin(2 * math.pi * 660.0 * t) * math.exp(-t * 22) * 0.55
+            if t > 0.055:
+                tt = t - 0.055
+                v += math.sin(2 * math.pi * 990.0 * tt) * math.exp(-tt * 18) * 0.65
+            out.append(v)
+    elif kind == "fever":                           # 狂热上行琶音
+        n = int(RATE * 0.28)
+        for i in range(n):
+            t = i / RATE
+            v = 0.0
+            for st, freq in ((0.0, 587.33), (0.06, 739.99), (0.12, 880.0), (0.18, 1174.66)):
+                if t >= st:
+                    tt = t - st
+                    v += math.sin(2 * math.pi * freq * tt) * math.exp(-tt * 15) * 0.45
+            out.append(v)
+    elif kind == "magnet":                          # 磁力吸走金属声
+        n = int(RATE * 0.15)
+        for i in range(n):
+            t = i / RATE
+            f = 420.0 + 960.0 * ((t / 0.15) ** 1.6)
+            out.append((math.sin(2 * math.pi * f * t) + 0.3 * math.sin(2 * math.pi * f * 1.5 * t)) * math.exp(-t * 18) * 0.6)
     else:                                           # click 默认轻点
         n = int(RATE * 0.045)
         for i in range(n):
@@ -577,10 +623,13 @@ def game_sfx_pcm(kind: str) -> list[float]:
 
 
 def play_game_sfx(win, kind: str, gain: float = 0.8) -> bool:
-    """播放小游戏合成音效:遵循主窗口声音总开关,使用低延迟混音器且绝不阻塞界面。"""
+    """播放小游戏合成音效:遵循主窗口声音总开关与游乐厅独立静音开关,使用低延迟混音器且绝不阻塞界面。"""
     if win is None:
         return False
     if not getattr(win, "sound_on", True):
+        return False
+    fun_cfg = getattr(win, "fun", None)
+    if getattr(win, "game_muted", False) or (isinstance(fun_cfg, dict) and fun_cfg.get("game_muted")):
         return False
     ks = getattr(win, "keysound", None)
     if ks is None:

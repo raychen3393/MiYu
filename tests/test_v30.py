@@ -20,7 +20,7 @@ from miyu.window import pet as win_pet, records as win_records  # noqa: E402
 
 class V30BugfixAndSecurityTests(unittest.TestCase):
     def test_version_and_changelog_synced(self):
-        self.assertEqual(version.VERSION, "3.9.8")
+        self.assertEqual(version.VERSION, "4.2.4")
         self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
 
     def test_password_change_preserves_all_encrypted_blobs(self):
@@ -351,9 +351,9 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
             self.assertGreater(len(pcm), 500)
         # 5. 双塔防与游乐厅核心数据结构 & 建塔/种植物逻辑
         self.assertEqual(len(pettd.TD_MAPS), 3)
-        self.assertEqual(len(pettd.TD_TOWERS), 5)
-        self.assertEqual(len(petpvz.PVZ_PLANTS), 6)
-        self.assertEqual(len(arcade.ARCADE_GAMES), 5)
+        self.assertEqual(len(pettd.TD_TOWERS), 8)
+        self.assertEqual(len(petpvz.PVZ_PLANTS), 14)
+        self.assertEqual(len(arcade.ARCADE_GAMES), 6)
         td_stage = pettd._TDStage(None, g, "cat")
         td_stage.stop()
         td_stage.running = True
@@ -375,7 +375,7 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
         self.assertTrue(mg_stage.use_shake())
         self.assertEqual(mg_stage.shake_left, 0)
         self.assertTrue(mg_stage.use_swap())
-        self.assertEqual(mg_stage.swap_left, 0)
+        self.assertEqual(mg_stage.swap_left, 1)
 
     def test_v382_single_instance_and_recovery(self):
         import sqlite3
@@ -436,86 +436,8 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
             self.assertTrue(os.path.exists(db_path))
             self.assertFalse(any(".broken-" in fn for fn in os.listdir(tmp)))
 
-    def test_v390_easytier(self):
-        import json
-        import tempfile
-        import zipfile
-        from miyu import core, easytier as ET
-        # 1. 跨网邀请口令编码/解码、旧失效节点自动迁移与中文 TOML 渲染
-        code = ET.encode_invite("买了否冷", "Secret99", ["tcp://public.easytier.cn:11010"])
-        self.assertTrue(code.startswith(ET.INVITE_PREFIX))
-        dec = ET.decode_invite(code)
-        self.assertEqual(dec["network_name"], "买了否冷")
-        self.assertEqual(dec["network_secret"], "Secret99")
-        self.assertNotIn("tcp://public.easytier.cn:11010", dec["peers"])
-        self.assertEqual(dec["peers"], ET.DEFAULT_PEERS[:4])
-        self.assertIsNone(ET.decode_invite("invalid-text"))
-        migrated = ET.clean_config({"network_name": "买了否冷", "network_secret": "1234",
-                                    "peers": ["tcp://public.easytier.cn:11010", "tcp://public.easytier.top:11010"]})
-        self.assertEqual(migrated["peers"], ET.DEFAULT_PEERS)
-        toml_txt = ET.render_toml(migrated)
-        self.assertIn('network_name = "买了否冷"', toml_txt)
-        self.assertIn("dhcp = true", toml_txt)
-        # 1b. connector 通道状态解析(JSON 枚举与文本格式)
-        cj = json.dumps([
-            {"url": {"url": "tcp://et.sumnight.top:11010"}, "status": 0},
-            {"url": {"url": "tcp://183.230.36.171:11010"}, "status": 2},
-        ])
-        cs = ET.parse_connectors_output(cj)
-        self.assertEqual([(c["url"], c["status"]) for c in cs], [
-            ("tcp://et.sumnight.top:11010", "Connected"),
-            ("tcp://183.230.36.171:11010", "Connecting"),
-        ])
-        # 2. 解析 easytier-cli JSON 与表格两种输出格式
-        j_out = json.dumps([
-            {"ipv4": "10.126.126.1/24", "hostname": "ME", "cost": "Local", "lat_ms": "-"},
-            {"ipv4": "10.126.126.2/24", "hostname": "FriendPC", "cost": "p2p", "lat_ms": "18.5", "tunnel_proto": "udp"},
-        ])
-        lip, peers = ET.parse_peers_output(j_out)
-        self.assertEqual(lip, "10.126.126.1")
-        self.assertEqual(len(peers), 1)
-        self.assertEqual(peers[0]["ipv4"], "10.126.126.2")
-        self.assertEqual(peers[0]["cost"], "p2p")
-        tbl = (
-            "| ipv4 | hostname | cost | lat_ms | loss_rate |\n"
-            "| 10.126.126.1/24 | ME | Local | - | - |\n"
-            "| 10.126.126.5/24 | Buddy | relay | 62.0 | 0% |\n"
-        )
-        lip2, peers2 = ET.parse_peers_output(tbl)
-        self.assertEqual(lip2, "10.126.126.1")
-        self.assertEqual(peers2[0]["ipv4"], "10.126.126.5")
-        # 3. Zip Slip 安全导入测试
-        with tempfile.TemporaryDirectory() as tmp:
-            zp = os.path.join(tmp, "et.zip")
-            with zipfile.ZipFile(zp, "w") as zf:
-                zf.writestr("../../evil.txt", "nope")
-                zf.writestr(f"easytier-windows-x86_64/{ET.CORE_EXE}", b"MZcore")
-                zf.writestr(f"easytier-windows-x86_64/{ET.CLI_EXE}", b"MZcli")
-                zf.writestr("easytier-windows-x86_64/wintun.dll", b"MZtun")
-            dst = os.path.join(tmp, "et")
-            ok, _msg = ET.import_local_zip(zp, dst)
-            self.assertTrue(ok)
-            self.assertTrue(os.path.isfile(os.path.join(dst, ET.CORE_EXE)))
-            self.assertFalse(os.path.exists(os.path.join(tmp, "evil.txt")))
-        # 4. Core mesh_targets 允许入站与单播发现 + 启动参数构造
-        c = core.Core()
-        c.mesh_targets = {("10.126.126.8", core.DEFAULT_UDP_PORT)}
-        self.assertTrue(c._ip_allowed("10.126.126.8"))
-        mgr = ET.EasyTierManager(".")
-        argv = mgr.build_args("C:/tmp/cfg.toml", 15999)
-        self.assertEqual(argv, ["-c", "C:/tmp/cfg.toml", "--rpc-portal", "127.0.0.1:15999"])
-        # 5. 内置 Uninstall.exe 自动释放与内置 EasyTier 压缩包自动解压
-        from miyu import app as app_mod
-        with tempfile.TemporaryDirectory() as tmp2:
-            if app_mod.bundled_asset("Uninstall.exe"):
-                u_dst = app_mod.sync_uninstaller(tmp2)
-                self.assertTrue(u_dst and os.path.isfile(u_dst))
-                self.assertEqual(app_mod.sync_uninstaller(tmp2), u_dst)
-            if ET.bundled_easytier_zip():
-                et_out = ET.ensure_bundled_easytier(tmp2)
-                self.assertTrue(et_out and os.path.isfile(os.path.join(et_out, ET.CORE_EXE)))
-
     def test_v395_frameless_resize_math(self):
+        from miyu import app as app_mod
         from miyu.gui import MainWindow
         # 右下角自由拉伸
         self.assertEqual(
@@ -532,13 +454,13 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
             MainWindow._compute_resize_box(100, 100, 1000, 500, 200, 10, "rb", 400, 200, keep_ratio=True),
             (100, 100, 1200, 600),
         )
-        # 3.9.7: 跨网联机启动自动重连判定(未配置/未开启/密码不足均不自动拉起)
-        from miyu import easytier as ET
-        self.assertFalse(ET.should_auto_start({}))
-        self.assertFalse(ET.should_auto_start({"network_name": "买了否冷", "network_secret": "1234", "auto_start": False}))
-        self.assertFalse(ET.should_auto_start({"network_name": "买了否冷", "network_secret": "123", "auto_start": True}))
-        self.assertTrue(ET.should_auto_start({"network_name": "买了否冷", "network_secret": "1234", "auto_start": True}))
-        # 3.9.8: 跨网高延迟丢包后定时补发 ver 版本通告
+        # 内置 Uninstall.exe 自动释放验证
+        with tempfile.TemporaryDirectory() as tmp2:
+            if app_mod.bundled_asset("Uninstall.exe"):
+                u_dst = app_mod.sync_uninstaller(tmp2)
+                self.assertTrue(u_dst and os.path.isfile(u_dst))
+                self.assertEqual(app_mod.sync_uninstaller(tmp2), u_dst)
+        # 双端同时建连丢包后定时补发 ver 版本通告
         from miyu.window import system as sys_mod
 
         class _FakeSys(sys_mod.SystemMixin):
@@ -563,175 +485,158 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
         fs._tick_system(0.0)
         self.assertEqual(sorted(fs.sent), ["p1", "p2"])
 
-    def test_v394_easytier_guard(self):
-        """3.9.4:EasyTier 内核提权前的 SHA-256 白名单校验、受保护目录启动脚本、官方包下载核对。"""
-        import base64
-        import hashlib
-        import io
-        import sys
-        import tempfile
-        import zipfile
-        from miyu import easytier as ET, etguard as G
+    def test_v400_arcade_2(self):
+        """4.0.0 萌宠游乐厅 2.0：3档难度 / 每日同种 / 独立静音 / 4限定装扮 / 5款小游戏新机制。"""
+        from miyu import arcade, petmerge, petpass, petpvz, pettd, sound
 
-        def mkzip(path, files, dup=False):
-            with zipfile.ZipFile(path, "w") as zf:
-                for name, data in files.items():
-                    zf.writestr(f"easytier-windows-x86_64/{name}", data)
-                if dup:
-                    zf.writestr(f"other/{G.CORE}", b"MZevil")
+        # 1. 每日同种确定性种子 & 独立静音
+        s1 = arcade.daily_seed_int("td", "2026-11-27")
+        s2 = arcade.daily_seed_int("td", "2026-11-27")
+        s3 = arcade.daily_seed_int("pvz", "2026-11-27")
+        self.assertEqual(s1, s2)
+        self.assertNotEqual(s1, s3)
 
-        core_h = hashlib.sha256(b"MZcore").hexdigest()
-        tun_h = hashlib.sha256(b"MZtun").hexdigest()
-        # 1. 白名单清洗:只认 4 个内核文件名 + 64 位十六进制,去重、限量,邀请口令里不带
-        raw = [G.entry(G.CORE, core_h), "EASYTIER-CORE.EXE:" + core_h.upper(), "evil.exe:" + core_h,
-               "wintun.dll:1234", 42, "wintun.dll:" + tun_h]
-        self.assertEqual(G.clean_trusted(raw), [G.entry(G.CORE, core_h), G.entry("wintun.dll", tun_h)])
-        self.assertEqual(G.clean_trusted("nope"), [])
-        self.assertEqual(len(G.clean_trusted([G.entry(G.CORE, f"{i:064x}") for i in range(100)])), G.MAX_TRUSTED)
-        cfg = ET.clean_config({"network_name": "a", "network_secret": "1234", "trusted": raw})
-        self.assertEqual(len(cfg["trusted"]), 2)
-        self.assertNotIn("trusted", ET.decode_invite(ET.encode_invite("a", "1234")))
-        self.assertTrue(G.short(core_h).startswith(core_h[:8].upper()))
+        class _FakeWin:
+            sound_on = True
+            game_muted = False
+            fun = {"game_muted": False, "pet": "cat"}
 
-        with tempfile.TemporaryDirectory() as tmp:
-            # 2. 压缩包指纹;同名内核出现两次直接拒绝
-            zp = os.path.join(tmp, "et.zip")
-            mkzip(zp, {G.CORE: b"MZcore", "wintun.dll": b"MZtun", "readme.txt": b"x"})
-            self.assertEqual(G.zip_kernel_hashes(zp), {G.CORE: core_h, "wintun.dll": tun_h})
-            dz = os.path.join(tmp, "dup.zip")
-            mkzip(dz, {G.CORE: b"MZcore"}, dup=True)
-            with self.assertRaises(ValueError):
-                G.zip_kernel_hashes(dz)
-            ok, msg = ET.import_local_zip(dz, os.path.join(tmp, "dup"))
-            self.assertFalse(ok)
-            # 3. 目录校验:文件都在白名单里才通过;改一个字节就不通过
-            good = os.path.join(tmp, "good")
-            self.assertTrue(ET.import_local_zip(zp, good)[0])
-            trusted = {n: set() for n in G.KERNEL_FILES}
-            trusted[G.CORE].add(core_h)
-            trusted["wintun.dll"].add(tun_h)
-            ok, hashes, files, bad = G.check_kernel(good, trusted)
-            self.assertTrue(ok, bad)
-            self.assertEqual(set(files), {G.CORE, "wintun.dll"})
-            # 名字和指纹绑定:wintun.dll 的指纹不能拿来冒充 easytier-core.exe
-            swapped = {n: set() for n in G.KERNEL_FILES}
-            swapped[G.CORE].add(tun_h)
-            swapped["wintun.dll"].add(core_h)
-            self.assertFalse(G.check_kernel(good, swapped)[0])
-            badd = os.path.join(tmp, "bad")
-            mkzip(os.path.join(tmp, "bad.zip"), {G.CORE: b"MZcorf", "wintun.dll": b"MZtun"})
-            self.assertTrue(ET.import_local_zip(os.path.join(tmp, "bad.zip"), badd)[0])
-            ok, _h, _f, bad = G.check_kernel(badd, trusted)
-            self.assertFalse(ok)
-            self.assertEqual(bad, [G.CORE])
-            self.assertFalse(G.check_kernel(os.path.join(tmp, "missing"), trusted)[0])
-            # 白名单里没有的多余文件(比如上一版残留的 packet.dll)也不放行;重新导入会清掉残留
-            with open(os.path.join(good, "packet.dll"), "wb") as f:
-                f.write(b"MZold")
-            self.assertFalse(G.check_kernel(good, trusted)[0])
-            self.assertTrue(ET.import_local_zip(zp, good)[0])
-            self.assertFalse(os.path.exists(os.path.join(good, "packet.dll")))
-            self.assertTrue(G.check_kernel(good, trusted)[0])
-            # 4. 压缩包评估:官方原包 / 全在白名单 / 未知
-            self.assertEqual(G.assess_zip(zp, trusted)[0], "pinned")
-            self.assertEqual(G.assess_zip(os.path.join(tmp, "bad.zip"), trusted)[0], "unknown")
-            orig_official = G.OFFICIAL_ZIP_SHA256
-            G.OFFICIAL_ZIP_SHA256 = G.sha256_file(os.path.join(tmp, "bad.zip"))
-            try:
-                self.assertEqual(G.assess_zip(os.path.join(tmp, "bad.zip"), {})[0], "official")
-            finally:
-                G.OFFICIAL_ZIP_SHA256 = orig_official
-            # 5. 查找内核:优先返回校验通过的那个
-            orig_find, orig_bundle = ET.find_easytier_dirs, ET.bundled_easytier_zip
-            ET.find_easytier_dirs = lambda d: [badd, good]
-            ET.bundled_easytier_zip = lambda: None
-            try:
-                self.assertEqual(ET.ensure_bundled_easytier(tmp, trusted), good)
-                self.assertEqual(ET.ensure_bundled_easytier(tmp, {n: set() for n in G.KERNEL_FILES}), badd)
-                # 6. Windows 上内核没通过校验:不提权、不启动,把指纹交给界面去问用户
-                ET.find_easytier_dirs = lambda d: [badd]
-                mgr = ET.EasyTierManager(tmp)
-                orig_plat, orig_pins = sys.platform, G._builtin_cache
-                sys.platform, G._builtin_cache = "win32", {}
-                try:
-                    ok, msg = mgr.start({"network_name": "房间", "network_secret": "12345678"})
-                finally:
-                    sys.platform, G._builtin_cache = orig_plat, orig_pins
-                self.assertFalse(ok)
-                self.assertFalse(mgr.running)
-                self.assertEqual(mgr.state, "untrusted")
-                self.assertIn(G.entry(G.CORE, hashlib.sha256(b"MZcorf").hexdigest()), mgr.pending_trust)
-                self.assertEqual(mgr.pending_dir, badd)
-                self.assertFalse(any(fn.startswith(".launch_") for fn in os.listdir(tmp)))
-            finally:
-                ET.find_easytier_dirs, ET.bundled_easytier_zip = orig_find, orig_bundle
+            class _KS:
+                def __init__(self):
+                    self.cnt = 0
 
-            # 7. 下载:整包指纹不是官方值就丢弃;是官方值才解压并返回指纹
-            with open(zp, "rb") as _zf:
-                payload = _zf.read()
+                def play_pcm(self, _pcm, _gain):
+                    self.cnt += 1
+                    return True
 
-            class _Resp(io.BytesIO):
-                headers = {"Content-Length": str(len(payload))}
+            def __init__(self):
+                self.keysound = self._KS()
 
-                def __enter__(self):
-                    return self
+        fw = _FakeWin()
+        self.assertTrue(sound.play_game_sfx(fw, "shatter", 0.7))
+        self.assertEqual(fw.keysound.cnt, 1)
+        self.assertTrue(arcade.toggle_game_mute(fw))
+        self.assertFalse(sound.play_game_sfx(fw, "dash", 0.7))
+        self.assertEqual(fw.keysound.cnt, 1)
+        self.assertFalse(arcade.toggle_game_mute(fw))
+        self.assertTrue(sound.play_game_sfx(fw, "fever", 0.7))
+        self.assertEqual(fw.keysound.cnt, 2)
 
-                def __exit__(self, *a):
-                    return False
+        # 2. 4 款游乐厅限定装扮 + 难度倍率 + 无尽存档持久化
+        g = fun.PetGrowth()
+        for aid in ("carrot_hat", "sun_shades", "capy_crown", "cloud_wings"):
+            self.assertIn(aid, fun.ACC_BY_ID)
+            self.assertFalse(g.is_unlocked(aid))
+            name = g.unlock_arcade_acc(aid)
+            self.assertTrue(bool(name))
+            self.assertTrue(g.is_unlocked(aid))
+            self.assertEqual(g.unlock_arcade_acc(aid), "")  # 幂等
+        g_norm = fun.PetGrowth()
+        g_nm = fun.PetGrowth()
+        xp_n, _ = g_norm.record_td_score(360, 5, today="2026-11-27", diff_mul=1.0)
+        xp_nm, _ = g_nm.record_td_score(360, 5, today="2026-11-27", diff_mul=2.0)
+        self.assertGreater(xp_nm, xp_n)
+        self.assertGreater(g_nm.pass_pts, g_norm.pass_pts)
 
-            orig_open = ET.urllib.request.urlopen
-            ET.urllib.request.urlopen = lambda *a, **k: _Resp(payload)
-            try:
-                ok, msg, entries = ET.download_official_easytier(os.path.join(tmp, "dl1"))
-                self.assertFalse(ok)
-                self.assertEqual(entries, [])
-                self.assertFalse(os.path.exists(os.path.join(tmp, "dl1", G.CORE)))
-                G.OFFICIAL_ZIP_SHA256 = hashlib.sha256(payload).hexdigest()
-                ok, msg, entries = ET.download_official_easytier(os.path.join(tmp, "dl2"))
-                self.assertTrue(ok, msg)
-                self.assertIn(G.entry(G.CORE, core_h), entries)
-                self.assertTrue(os.path.isfile(os.path.join(tmp, "dl2", G.CORE)))
-            finally:
-                ET.urllib.request.urlopen = orig_open
-                G.OFFICIAL_ZIP_SHA256 = orig_official
+        # 3. 萌宠保卫战 2.0：3档难度 / 羁绊 / 冰封Boss点击破冰 / 无尽存档读档
+        st_td = pettd._TDStage(None, g, "cat", win=fw)
+        st_td.load_map(0, endless=True, diff="nightmare", daily_mode=True)
+        self.assertEqual(st_td.hearts, 3)
+        self.assertEqual(st_td.gold, 200)
+        st_td.gold = 999
+        # 找两格相邻空地建造 🐧冰霜企鹅 + 🐕雷电柴犬 验证超导连锁羁绊
+        free = [(c, r) for r in range(pettd.ROWS) for c in range(pettd.COLS)
+                if (c, r) not in st_td.path_tiles and (c, r) not in st_td.obstacles]
+        pair = next(((a, b) for a in free for b in free if a != b and max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= 1))
+        self.assertTrue(st_td.build_at(pair[0], "penguin"))
+        self.assertTrue(st_td.build_at(pair[1], "shiba"))
+        self.assertIn("superconduct", st_td.towers[pair[0]]["synergies"])
+        self.assertIn("superconduct", st_td.towers[pair[1]]["synergies"])
+        # Boss 冰封炮塔 → 点击破冰
+        st_td.towers[pair[0]]["frozen_t"] = 8.0
+        self.assertTrue(st_td.unfreeze_tower(pair[0]))
+        self.assertEqual(st_td.towers[pair[0]]["frozen_t"], 0.0)
+        # 无尽存档 → PetGrowth 序列化 → 读档恢复
+        st_td.wave = 7
+        st_td.score = 4321
+        snap = st_td.export_endless_state()
+        self.assertIsNotNone(snap)
+        g.td_save = snap
+        g2 = fun.PetGrowth(g.to_dict())
+        self.assertIsNotNone(g2.td_save)
+        st_td2 = pettd._TDStage(None, g2, "cat", win=fw)
+        self.assertTrue(st_td2.load_endless_state(g2.td_save))
+        self.assertEqual(st_td2.score, 4321)
+        self.assertEqual(len(st_td2.towers), 2)
+        st_td.stop()
+        st_td2.stop()
+        # 精英怪波次校验
+        w5 = pettd._build_wave(5, "nightmare")
+        kinds_w5 = {e["kind"] for e in w5}
+        self.assertTrue({"ghost", "turtle", "boss"}.issubset(kinds_w5))
 
-        # 8. 管理员启动脚本:先复制到受保护目录、再校验复制出来的文件、最后才运行;密码不以明文出现
-        hashes = {G.CORE: core_h, "wintun.dll": tun_h}
-        files = {G.CORE: "easytier-core.exe", "wintun.dll": "WinTun.dll"}
-        cfg_bytes = ET.render_toml({"network_name": "买了否冷", "network_secret": "TopSecret99"}).encode("utf-8")
-        script = G.build_launch_script(r"C:\Users\o'neil\AppData\Local\MiYu\easytier", files, hashes,
-                                       nonce="a1b2c3d4e5f6", stop_file=r"C:\Users\x\.stop_a1b2c3d4e5f6",
-                                       parent_pid=4321, cfg_bytes=cfg_bytes, rpc_port=15999)
-        self.assertNotIn("TopSecret99", script)
-        self.assertIn(base64.b64encode(cfg_bytes).decode("ascii"), script)
-        self.assertIn("o''neil", script)                       # 单引号正确转义
-        self.assertIn(f"'WinTun.dll'='{tun_h}'", script)
-        self.assertIn(G.PROTECTED_DIRNAME, script)
-        i_copy, i_hash, i_cfg, i_run = (script.index("Copy-Item"), script.index("Get-FileHash"),
-                                        script.index("WriteAllBytes"), script.index("Start-Process"))
-        self.assertTrue(i_copy < i_hash < i_cfg < i_run)
-        self.assertLess(script.index("/inheritance:r"), i_cfg)  # 先收紧权限再写密码
-        self.assertIn("127.0.0.1:15999", script)
-        self.assertIn("$parentPid = 4321", script)
-        self.assertNotIn("Remove-Item -LiteralPath $stopf", script)  # 管理员进程不碰用户目录里的文件
-        self.assertNotIn("Set-Content -LiteralPath $stopf", script)
-        self.assertEqual(G.kernel_tag(hashes), G.kernel_tag(dict(reversed(list(hashes.items())))))
-        with self.assertRaises(ValueError):
-            G.build_launch_script("C:/x", {"wintun.dll": "wintun.dll"}, {"wintun.dll": tun_h}, nonce="abcdef",
-                                  stop_file="s", parent_pid=1, cfg_bytes=b"", rpc_port=1)
-        with self.assertRaises(ValueError):
-            G.build_launch_script("C:/x", files, hashes, nonce="a'; calc #", stop_file="s",
-                                  parent_pid=1, cfg_bytes=b"", rpc_port=1)
-        # 9. 提权命令:内存里核对脚本哈希后才执行;PowerShell 用绝对路径
-        sb = script.encode("utf-8")
-        cmd = base64.b64decode(G.bootstrap_command(r"C:\tmp\.launch_a1.ps1", sb)).decode("utf-16-le")
-        self.assertIn(hashlib.sha256(sb).hexdigest(), cmd)
-        self.assertIn(r"C:\tmp\.launch_a1.ps1", cmd)
-        self.assertIn("ScriptBlock]::Create", cmd)
-        self.assertIn("-EncodedCommand", G.powershell_args("QQ=="))
-        if sys.platform == "win32":
-            self.assertTrue(os.path.isabs(G.powershell_exe()))
-        self.assertTrue(G.powershell_exe().lower().endswith(os.path.join("windowspowershell", "v1.0", "powershell.exe")))
+        # 4. 萌宠大战捣蛋怪 2.0：8植物 / 0推车噩梦 / 辣椒猫清整行 / 磁力小熊吸盔 / 新怪
+        self.assertIn("chili", petpvz.PVZ_BY_ID)
+        self.assertIn("magnet", petpvz.PVZ_BY_ID)
+        st_pvz = petpvz._PvZStage(None, win=fw)
+        st_pvz.reset(endless=False, diff="nightmare", daily_mode=True)
+        self.assertTrue(all(m["used"] for m in st_pvz.mowers))  # 噩梦 0 台推车
+        st_pvz.sun = 500
+        self.assertTrue(st_pvz.plant_at(2, 2, "magnet"))
+        mx, my = petpvz._cell_center(3, 2)
+        z_fb = {"kind": "football", "hp": 300, "max_hp": 300, "spd": 31.0, "pts": 70,
+                "vaulted": False, "has_metal": True, "summoned": False,
+                "lane": 2, "x": mx, "y": my, "slow_t": 0.0, "eat_cd": 0.0, "wob": 0.0, "vault_t": 0.0}
+        st_pvz.zombies.append(z_fb)
+        self.assertTrue(st_pvz._trigger_magnet(st_pvz.plants[(2, 2)]))
+        self.assertFalse(z_fb["has_metal"])
+        self.assertLess(z_fb["hp"], 300)
+        st_pvz._trigger_chili({"lane": 2})
+        self.assertLessEqual(z_fb["hp"], 0)
+        w5_pvz = petpvz._build_pvz_wave(5, "hard")
+        self.assertTrue(any(z["kind"] in ("football", "magician", "boss") for z in w5_pvz))
+        st_pvz.stop()
+
+        # 5. 合成大萌宠 2.0：精准落点 / 未来2球 / 狂热微缩8% / 冰冻球解冻
+        st_mg = petmerge._MergePetStage(None, win=fw)
+        st_mg.reset(diff="hard", daily_mode=True)
+        self.assertGreater(st_mg._danger_y(), 88.0)
+        self.assertIsInstance(st_mg.next2_tier, int)
+        b_floor = petmerge._MergeBall(200.0, st_mg.BOTTOM - 30.0, 2, frozen=True)
+        st_mg.balls.append(b_floor)
+        ly = st_mg.compute_landing_y(200.0, 20.0)
+        self.assertLess(ly, st_mg.BOTTOM - 20.0)
+        self.assertEqual(st_mg.thaw_nearby(200.0, b_floor.y, 25.0), 1)
+        self.assertFalse(b_floor.frozen)
+        st_mg.fever_s = 5.0
+        self.assertAlmostEqual(st_mg._shrink_factor(), 0.92)
+        st_mg.stop()
+
+        # 6. 接零食 2.0（滑步冲刺 + 臭鱼骨）& 云端跳跳乐 2.0（左右穿屏 + 磁铁/干扰鸟）
+        st_sn = petpass._SnackStage(None, g, "cat", lambda _s: None, win=fw)
+        st_sn.start_game(diff="hard", daily_mode=True)
+        x0 = st_sn.px
+        self.assertTrue(st_sn.trigger_dash(x0 + 180.0))
+        self.assertGreater(st_sn.px, x0)
+        self.assertTrue(any(it[3] == "bone" for it in st_sn.ITEMS))
+        st_sn.running = False
+        st_sn.timer.stop()
+
+        st_cl = petpass._CloudJumpStage(None, g, "cat", lambda _s: None, win=fw)
+        st_cl.start_game(diff="nightmare", daily_mode=True)
+        st_cl.px = -5.0
+        st_cl._wrap_x()
+        self.assertGreater(st_cl.px, st_cl.W - 20.0)
+        st_cl.running = False
+        st_cl.timer.stop()
+
+        # 7. v4.0.1: 进群特效冷却 2 分钟 & 彻底清理跨网联机残留
+        from miyu.window import enter as win_enter
+        self.assertEqual(win_enter.SHOW_EVERY, 120.0)
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for dead in ("miyu/easytier.py", "miyu/etguard.py", "miyu/_etpin.py", "assets/easytier_bundle.zip"):
+            self.assertFalse(os.path.exists(os.path.join(root_dir, dead)), f"should be removed: {dead}")
+        self.assertFalse(hasattr(core.Core(), "mesh_targets"))
 
 
 if __name__ == "__main__":

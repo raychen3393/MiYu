@@ -612,8 +612,8 @@ class GamesMixin:
             m.addAction("⚫  五子棋", lambda: self.start_game("gomoku"))
             m.addAction("✊  猜拳", lambda: self.start_game("rps"))
         m.addAction("🎨  一起画", self.start_board)
-        m.addAction("🌐  跨网联机(EasyTier 异地组网)…", self.show_easytier_dialog)
-        m.addAction("🎮  萌宠游乐厅(双塔防 / 5 款小游戏)…", self.show_arcade_hub)
+        m.addAction("🎮  萌宠游乐厅(6 款小游戏 / 萌宠小农场)…", self.show_arcade_hub)
+        m.addAction("🌱  萌宠小农场(实时种菜 / 巨型变异)…", self.show_farm_game)
         m.addAction("🥕  萌宠保卫战(保卫萝卜风塔防)…", self.show_td_game)
         m.addAction("🌻  萌宠大战捣蛋怪(植物大战僵尸风)…", self.show_pvz_game)
         m.addAction("🏆  五子棋大厅(排行榜对战)…", lambda: self.open_gomoku())
@@ -658,10 +658,10 @@ class GamesMixin:
         fun_tiles.append(("⚡", "快捷常用语", "摸鱼一键回复短语", self.open_quick_phrases))
         fun_tiles.append(("🍅", "专注番茄钟", "萌宠伴学 + 喝水提醒", self.show_focus_dialog))
         fun_tiles.append(("⏰", "定时提醒", "喝水/开会倒计时提醒", self.open_reminder_dialog))
-        fun_tiles.append(("🌐", "跨网联机", "EasyTier 异地加密组网", self.show_easytier_dialog))
 
         party_tiles: list[tuple[str, str, str, object]] = [
-            ("🎮", "萌宠游乐厅", "5款2.5D小游戏统一大厅", self.show_arcade_hub),
+            ("🎮", "萌宠游乐厅", "6款2.5D小游戏统一大厅", self.show_arcade_hub),
+            ("🌱", "萌宠小农场", "实时养成种菜/巨型变异", self.show_farm_game),
             ("🥕", "萌宠保卫战", "保卫萝卜风3图塔防", self.show_td_game),
             ("🌻", "萌宠大战捣蛋怪", "植物大战僵尸5路草坪", self.show_pvz_game),
             ("🍉", "合成大萌宠", "3大道具 + COMBO倍率", self.show_merge_game),
@@ -1118,8 +1118,17 @@ class GamesMixin:
             return self.board_state(m)
         return {"fresh": fresh}
 
-    def share_game_score(self, game_key: str, score: int, detail: str = "") -> bool:
-        """3.8 一键把小游戏战绩以「挑战卡」发送到当前聊天会话,群友点按钮即可直接开战。"""
+    def share_game_score(
+        self,
+        game_key: str,
+        score: int,
+        detail: str = "",
+        *,
+        replay_blob: str = "",
+        seed: str = "",
+        mode_cfg: dict | None = None,
+    ) -> bool:
+        """3.8/3.0 一键把小游戏战绩以「挑战卡」发送到当前聊天会话；附带紧凑回放包时支持先看回放再挑战同种。"""
         conv = self.current
         if conv is None or conv.kind == "self" or not self.input.isEnabled():
             info(self, "无法晒战绩", "请先切到一个可发送消息的群聊或私聊会话再晒战绩哦。")
@@ -1131,6 +1140,7 @@ class GamesMixin:
             "merge": ("🍉", "合成大萌宠"),
             "snack": ("🐟", "接零食大作战"),
             "cloud": ("☁️", "云端跳跳乐"),
+            "farm": ("🌱", "萌宠小农场"),
         }
         ico, title = meta.get(game_key, ("🎮", "萌宠小游戏"))
         card = {
@@ -1143,20 +1153,111 @@ class GamesMixin:
             "lv": g.level,
             "wear": list(g.wear)[:8],
         }
-        txt = f"{ico} 我在「{title}」拿了 {int(score):,} 分" + (f"（{detail}）" if detail else "") + "，谁来挑战？"
+        if replay_blob and len(replay_blob) <= 48_000:
+            card["rep"] = replay_blob
+        if seed:
+            card["seed"] = str(seed)[:128]
+        if isinstance(mode_cfg, dict) and mode_cfg:
+            card["cfg"] = dict(mode_cfg)
+        if game_key == "farm":
+            txt = f"{ico} 我的「{title}」已攒下 {int(score):,} 金币" + (f"（{detail}）" if detail else "") + "，快来开垦比拼！"
+        else:
+            txt = f"{ico} 我在「{title}」拿了 {int(score):,} 分" + (f"（{detail}）" if detail else "") + "，谁来挑战？"
         return self._send_card(conv, card, txt) is not None
 
-    def launch_arcade_game(self, game_key: str) -> None:
-        """按游戏键启动对应单人小游戏。"""
+    def share_td_map(self, map_spec: dict) -> bool:
+        """把 12×7 保卫战自制地图作为「地图卡」发送到当前聊天会话。"""
+        conv = self.current
+        if conv is None or conv.kind == "self" or not self.input.isEnabled():
+            info(self, "无法发送地图卡", "请先切到一个可发送消息的群聊或私聊会话再分享地图哦。")
+            return False
+        from ..td.td_config import validate_custom_map
+        ok, err, norm = validate_custom_map(map_spec)
+        if not ok or norm is None:
+            info(self, "地图校验未通过", err or "地图格式无效")
+            return False
+        slim = {
+            "v": 1, "id": norm["id"], "name": norm["name"], "theme": norm["theme"],
+            "waypoints": norm["waypoints"], "obstacles": norm["obstacles"], "path_len": norm["path_len"],
+        }
+        card = {
+            "type": "td_map",
+            "pv": 1,
+            "author": str(getattr(self, "me", {}).get("nick") or "好友")[:16],
+            "map": slim,
+        }
+        txt = f"🗺️ 我制作了一张《萌宠保卫战 3.0》新地图「{norm['name']}」（路径 {norm['path_len']} 格），快来挑战！"
+        return self._send_card(conv, card, txt) is not None
+
+    def share_pvz_defense(self, def_spec: dict) -> bool:
+        """把「我是捣蛋怪」1200 阳光防守布阵作为防守卡发送到当前聊天会话。"""
+        conv = self.current
+        if conv is None or conv.kind == "self" or not self.input.isEnabled():
+            info(self, "无法发送防守卡", "请先切到一个可发送消息的群聊或私聊会话再分享防守布阵哦。")
+            return False
+        from ..pvz.pvz_config import validate_pvz_defense
+        ok, err, norm = validate_pvz_defense(def_spec)
+        if not ok or norm is None:
+            info(self, "布阵校验未通过", err or "布阵无效")
+            return False
+        card = {
+            "type": "pvz_def",
+            "pv": 1,
+            "author": str(getattr(self, "me", {}).get("nick") or "好友")[:16],
+            "def": norm,
+        }
+        txt = f"😈 我布下了《萌宠大战捣蛋怪 3.0》防守阵型「{norm['name']}」（{len(norm['plants'])} 株防线），谁来当捣蛋怪攻破我？"
+        return self._send_card(conv, card, txt) is not None
+
+    def launch_arcade_game(self, game_key: str, **kwargs) -> None:
+        """按游戏键启动对应单人小游戏（支持传入挑战种子/自定义地图等可选参数）。"""
         fn = {
             "td": getattr(self, "show_td_game", None),
             "pvz": getattr(self, "show_pvz_game", None),
             "merge": getattr(self, "show_merge_game", None),
             "snack": getattr(self, "show_snack_game", None),
             "cloud": getattr(self, "show_cloud_game", None),
+            "farm": getattr(self, "show_farm_game", None),
         }.get(str(game_key))
         if callable(fn):
+            if kwargs:
+                try:
+                    fn(**kwargs)
+                    return
+                except TypeError:
+                    pass
             fn()
+
+    def _watch_score_card_replay(self, card: dict) -> None:
+        from ..arcade_common.replay import ReplayData
+        blob = str(card.get("rep") or "")
+        rep = ReplayData.decode_compact(blob) if blob else None
+        if rep is None:
+            info(self, "无法播放回放", "该战绩卡未携带有效回放数据。")
+            return
+        gk = str(card.get("g") or rep.game)
+        note = f"· {card.get('pn', '好友')} ({int(card.get('s', rep.score)):,} 分)"
+        if gk == "td":
+            from ..td.td_dialogs import TDReplayDialog
+            TDReplayDialog(self, rep, title_note=note, win=self).exec()
+        elif gk == "pvz":
+            try:
+                from ..pvz.pvz_dialogs import PvZReplayDialog
+                PvZReplayDialog(self, rep, title_note=note, win=self).exec()
+            except Exception:
+                info(self, "回放", "该游戏的回放播放器暂未安装。")
+        elif gk == "merge":
+            try:
+                from ..merge.merge_dialogs import MergeReplayDialog
+                MergeReplayDialog(self, rep, title_note=note, win=self).exec()
+            except Exception:
+                info(self, "回放", "该游戏的回放播放器暂未安装。")
+        elif gk == "cloud":
+            try:
+                from ..cloud.cloud_dialogs import CloudReplayDialog
+                CloudReplayDialog(self, rep, title_note=note, win=self).exec()
+            except Exception:
+                info(self, "回放", "该游戏的回放播放器暂未安装。")
 
     def on_card_action(self, m: Msg, action: str, data) -> None:
         t = (m.card or {}).get("type")
@@ -1165,6 +1266,33 @@ class GamesMixin:
             return
         if t == "score" and action == "challenge":
             self.launch_arcade_game(str(data or (m.card or {}).get("g") or ""))
+            return
+        if t == "score" and action == "watch_replay":
+            self._watch_score_card_replay(data if isinstance(data, dict) else (m.card or {}))
+            return
+        if t == "score" and action == "challenge_seed":
+            card = data if isinstance(data, dict) else (m.card or {})
+            gk = str(card.get("g") or "")
+            extra_kw = {"ghost_replay": str(card.get("rep") or "")} if gk == "cloud" else {}
+            self.launch_arcade_game(gk, challenge_seed=str(card.get("seed") or ""), challenge_cfg=card.get("cfg"), **extra_kw)
+            return
+        if t == "td_map" and action == "play_td_map":
+            spec = data if isinstance(data, dict) else (m.card or {}).get("map")
+            self.launch_arcade_game("td", custom_map=spec)
+            return
+        if t == "td_map" and action == "td_map_lb":
+            spec = data if isinstance(data, dict) else (m.card or {}).get("map")
+            from ..td.td_dialogs import TDLeaderboardDialog
+            TDLeaderboardDialog(self, self, custom_map=spec).exec()
+            return
+        if t == "pvz_def" and action == "play_pvz_def":
+            spec = data if isinstance(data, dict) else (m.card or {}).get("def")
+            self.launch_arcade_game("pvz", defense_layout=spec)
+            return
+        if t == "pvz_def" and action == "pvz_def_lb":
+            spec = data if isinstance(data, dict) else (m.card or {}).get("def")
+            from ..pvz.pvz_dialogs import PvZLeaderboardDialog
+            PvZLeaderboardDialog(self, self, defense_layout=spec).exec()
             return
         if t == "poll" and action == "vote":
             self.vote(m, data)

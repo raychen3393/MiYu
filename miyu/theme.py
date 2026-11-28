@@ -1245,6 +1245,9 @@ QWidget[searchHit="true"] {{ background: {t['select']}; border-radius: 14px; }}
 QLabel#replyText {{ color: {t['sub']}; font-size: 8.5pt; }}
 QPushButton#tab {{ background: transparent; padding: 5px 14px; border-radius: 8px; color: {t['sub']}; min-height: 0; }}
 QPushButton#tab:checked {{ background: {t['btn2']}; color: {t['text']}; font-weight: 600; }}
+QDialog[arcadeGame="true"] QPushButton {{ padding: 4px 9px; min-height: 24px; }}
+QDialog[arcadeGame="true"] QPushButton#primary {{ padding: 4px 10px; min-height: 24px; }}
+QDialog[arcadeGame="true"] QPushButton#tab {{ padding: 3px 7px; min-height: 22px; }}
 QFrame#emojiPanel {{ background: {t['card']}; border: 1px solid {t['line']}; border-radius: 16px; }}
 QToolButton#emoji {{ border-radius: 8px; padding: 0; }}
 QToolButton#emoji:hover {{ background: {t['hover']}; }}

@@ -1447,7 +1447,8 @@ class PetLifeMixin:
         m.addSeparator()
         from ..petpass import can_checkin
         ci_tag = "  🔴 可签到" if can_checkin(g) else ""
-        m.addAction("🎮  萌宠游乐厅（双塔防/全部 5 款）…", self.show_arcade_hub)
+        m.addAction("🎮  萌宠游乐厅（全部 6 款含农场）…", self.show_arcade_hub)
+        m.addAction("🌱  萌宠小农场（实时种菜/偷菜）…", self.show_farm_game)
         m.addAction("🥕  萌宠保卫战（保卫萝卜风塔防）…", self.show_td_game)
         m.addAction("🌻  萌宠大战捣蛋怪（植物大战僵尸风）…", self.show_pvz_game)
         m.addAction(f"🎁  每日签到与萌宠通行证…{ci_tag}", self.show_pet_pass)
@@ -1546,7 +1547,7 @@ class PetLifeMixin:
         self.gpet.update()
 
     def _place_gpet(self) -> None:
-        if not self.gpet.isVisible():
+        if self.gpet.isHidden():
             self.gpet_hit.hide()
             return
         tl = self._pill.mapTo(self.chat_panel, QPoint(0, 0))
@@ -1688,9 +1689,11 @@ class PetLifeMixin:
         if self.desktop_win is not None:
             self.desktop_win.update()
 
-    def show_cloud_game(self) -> None:
+    def show_cloud_game(self, *, challenge_seed: str = "", challenge_cfg: dict | None = None,
+                        ghost_replay: str = "") -> None:
         from ..petpass import CloudJumpDialog
-        CloudJumpDialog(self).exec()
+        CloudJumpDialog(self, challenge_seed=challenge_seed, challenge_cfg=challenge_cfg,
+                        ghost_replay=ghost_replay).exec()
         self.pet.update()
         if self.desktop_win is not None:
             self.desktop_win.update()
@@ -1702,23 +1705,25 @@ class PetLifeMixin:
         if self.desktop_win is not None:
             self.desktop_win.update()
 
-    def show_td_game(self) -> None:
+    def show_td_game(self, *, custom_map: dict | None = None, challenge_seed: str = "",
+                     challenge_cfg: dict | None = None) -> None:
         from ..pettd import PetTDDialog
-        PetTDDialog(self).exec()
+        PetTDDialog(self, custom_map=custom_map, challenge_seed=challenge_seed, challenge_cfg=challenge_cfg).exec()
         self.pet.update()
         if self.desktop_win is not None:
             self.desktop_win.update()
 
-    def show_pvz_game(self) -> None:
+    def show_pvz_game(self, *, defense_layout: dict | None = None, challenge_seed: str = "",
+                      challenge_cfg: dict | None = None) -> None:
         from ..petpvz import PetPvZDialog
-        PetPvZDialog(self).exec()
+        PetPvZDialog(self, defense_layout=defense_layout, challenge_seed=challenge_seed, challenge_cfg=challenge_cfg).exec()
         self.pet.update()
         if self.desktop_win is not None:
             self.desktop_win.update()
 
-    def show_merge_game(self) -> None:
+    def show_merge_game(self, *, challenge_seed: str = "", challenge_cfg: dict | None = None) -> None:
         from ..petmerge import MergePetDialog
-        MergePetDialog(self).exec()
+        MergePetDialog(self, challenge_seed=challenge_seed, challenge_cfg=challenge_cfg).exec()
         self.pet.update()
         if self.desktop_win is not None:
             self.desktop_win.update()

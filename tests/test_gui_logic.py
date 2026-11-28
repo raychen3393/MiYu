@@ -170,11 +170,11 @@ class HelperTests(unittest.TestCase):
         from miyu.fun import detect_effect as d
         cases = {"生日快乐呀": "balloons", "恭喜恭喜": "confetti", "新年快乐!": "fireworks", "我爱你": "hearts",
                  "明天下雪吗": "snow", "外面在下雨": "rain", "晚安~": "stars", "加油!": "flames",
-                 "哈哈哈哈哈哈哈": "laugh", "好的": None, "哈哈哈": None, "今天天气不错": None}
+                 "哈哈哈哈哈哈哈": None, "好的": None, "哈哈哈": None, "今天天气不错": None}
         for text, want in cases.items():
             self.assertEqual(d(text), want, text)
-        self.assertEqual(d("👍"), ("emoji", "👍"))
-        self.assertIsNone(d("ok 👍"))                         # 有文字就不是"单发表情"
+        self.assertIsNone(d("👍"))                            # 已关闭单发表情雨
+        self.assertIsNone(d("ok 👍"))
 
     def test_pet_states(self):
         from miyu.fun import TypingPet

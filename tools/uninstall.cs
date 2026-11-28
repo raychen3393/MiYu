@@ -42,7 +42,6 @@ namespace MiYuUninstaller
         private readonly string _portableDataDir;
 
         private readonly CheckBox _chkApp;
-        private readonly CheckBox _chkEasyTier;
         private readonly CheckBox _chkData;
         private readonly Label _lblStatus;
         private readonly ProgressBar _bar;
@@ -62,7 +61,7 @@ namespace MiYuUninstaller
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(490, 345);
+            ClientSize = new Size(490, 312);
             BackColor = Color.FromArgb(248, 250, 253);
             Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Regular);
             try { Icon = Icon.ExtractAssociatedIcon(_selfPath); } catch { }
@@ -119,28 +118,18 @@ namespace MiYuUninstaller
             Panel card = new Panel
             {
                 Location = new Point(20, 92),
-                Size = new Size(450, 152),
+                Size = new Size(450, 118),
                 BackColor = Color.White,
                 BorderStyle = BorderStyle.FixedSingle
             };
 
-            long etBytes = GetDirSize(Path.Combine(_localDataDir, "easytier")) + GetDirSize(Path.Combine(_appDir, "easytier"));
-            foreach (string pf in ProtectedEasyTierDirs()) etBytes += GetDirSize(pf);
             long dataBytes = GetDirSize(_localDataDir) + GetDirSize(_portableDataDir);
 
             _chkApp = new CheckBox
             {
                 Text = "卸载密语主程序（MiYu.exe）、桌面/开始菜单快捷方式及自启项",
                 Checked = true,
-                Location = new Point(16, 18),
-                Size = new Size(420, 26),
-                ForeColor = Color.FromArgb(28, 39, 56)
-            };
-            _chkEasyTier = new CheckBox
-            {
-                Text = "清理 EasyTier 跨网联机内核与临时文件" + (etBytes > 0 ? string.Format("（约 {0}）", FormatSize(etBytes)) : ""),
-                Checked = true,
-                Location = new Point(16, 54),
+                Location = new Point(16, 16),
                 Size = new Size(420, 26),
                 ForeColor = Color.FromArgb(28, 39, 56)
             };
@@ -148,7 +137,7 @@ namespace MiYuUninstaller
             {
                 Text = "同时彻底清空聊天记录、账号、宠物与收藏（不可恢复）" + (dataBytes > 0 ? string.Format("（约 {0}）", FormatSize(dataBytes)) : ""),
                 Checked = false,
-                Location = new Point(16, 90),
+                Location = new Point(16, 52),
                 Size = new Size(420, 26),
                 ForeColor = Color.FromArgb(185, 42, 42)
             };
@@ -157,12 +146,11 @@ namespace MiYuUninstaller
                 Text = "提示：默认保留本地加密聊天记录与账号，以后重新放入 MiYu.exe 仍可继续使用。",
                 Font = new Font("Microsoft YaHei UI", 8.2F, FontStyle.Regular),
                 ForeColor = Color.FromArgb(115, 126, 145),
-                Location = new Point(18, 122),
+                Location = new Point(18, 86),
                 Size = new Size(416, 22)
             };
 
             card.Controls.Add(_chkApp);
-            card.Controls.Add(_chkEasyTier);
             card.Controls.Add(_chkData);
             card.Controls.Add(note);
             Controls.Add(card);
@@ -172,14 +160,14 @@ namespace MiYuUninstaller
                 Text = "请勾选要清理的项目，然后点击「开始卸载」。",
                 Font = new Font("Microsoft YaHei UI", 8.8F, FontStyle.Regular),
                 ForeColor = Color.FromArgb(80, 95, 118),
-                Location = new Point(22, 254),
+                Location = new Point(22, 220),
                 Size = new Size(446, 22)
             };
             Controls.Add(_lblStatus);
 
             _bar = new ProgressBar
             {
-                Location = new Point(20, 278),
+                Location = new Point(20, 244),
                 Size = new Size(450, 10),
                 Style = ProgressBarStyle.Continuous,
                 Value = 0
@@ -189,7 +177,7 @@ namespace MiYuUninstaller
             _btnUninstall = new Button
             {
                 Text = "开始卸载",
-                Location = new Point(268, 298),
+                Location = new Point(268, 264),
                 Size = new Size(102, 34),
                 BackColor = Color.FromArgb(220, 56, 56),
                 ForeColor = Color.White,
@@ -202,7 +190,7 @@ namespace MiYuUninstaller
             _btnCancel = new Button
             {
                 Text = "取消",
-                Location = new Point(380, 298),
+                Location = new Point(380, 264),
                 Size = new Size(90, 34),
                 BackColor = Color.FromArgb(236, 240, 246),
                 ForeColor = Color.FromArgb(40, 50, 68),
@@ -218,7 +206,7 @@ namespace MiYuUninstaller
 
         private void OnUninstallClick(object sender, EventArgs e)
         {
-            if (!_chkApp.Checked && !_chkEasyTier.Checked && !_chkData.Checked)
+            if (!_chkApp.Checked && !_chkData.Checked)
             {
                 MessageBox.Show(this, "请至少勾选一项要清理的内容。", "密语卸载程序",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -240,29 +228,23 @@ namespace MiYuUninstaller
             _btnUninstall.Enabled = false;
             _btnCancel.Enabled = false;
             _chkApp.Enabled = false;
-            _chkEasyTier.Enabled = false;
             _chkData.Enabled = false;
 
             List<string> done = new List<string>();
             List<string> warns = new List<string>();
 
-            // 1. 关闭正在运行的密语与 EasyTier 进程
-            UpdateProgress(20, "正在关闭运行中的密语与跨网内核进程…");
+            // 1. 关闭正在运行的密语进程（顺带清理历史旧版可能残留的跨网进程与目录）
+            UpdateProgress(25, "正在关闭运行中的密语进程…");
             StopProcessByName("MiYu");
             StopProcessByName("easytier-core");
             StopProcessByName("easytier-cli");
-            Thread.Sleep(500);
+            Thread.Sleep(450);
 
-            // 2. 清理 EasyTier 内核
-            if (_chkEasyTier.Checked || _chkData.Checked)
+            if (_chkApp.Checked || _chkData.Checked)
             {
-                UpdateProgress(45, "正在清理 EasyTier 跨网内核与临时文件…");
-                bool anyEt = false;
-                anyEt |= SafeDeleteDir(Path.Combine(_localDataDir, "easytier"), warns);
-                anyEt |= SafeDeleteDir(Path.Combine(_appDir, "easytier"), warns);
-                // 3.9.4 起内核校验后运行在 C:\Program Files\MiYu-EasyTier(只有管理员能写),卸载程序本身带管理员权限
-                foreach (string pf in ProtectedEasyTierDirs()) anyEt |= SafeDeleteDir(pf, warns);
-                if (anyEt) done.Add("已清理 EasyTier 跨网内核");
+                SafeDeleteDir(Path.Combine(_localDataDir, "easytier"), warns);
+                SafeDeleteDir(Path.Combine(_appDir, "easytier"), warns);
+                foreach (string pf in ProtectedEasyTierDirs()) SafeDeleteDir(pf, warns);
             }
 
             // 3. 清空用户数据（可选）

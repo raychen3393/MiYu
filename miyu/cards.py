@@ -675,6 +675,7 @@ class GameScoreCard(CardBase):
         "merge": ("🍉", "合成大萌宠", "#FA5252", "#FFF5F5"),
         "snack": ("🐟", "接零食大作战", "#339AF0", "#E7F5FF"),
         "cloud": ("☁️", "云端跳跳乐", "#7950F2", "#F3F0FF"),
+        "farm": ("🌱", "萌宠小农场", "#2F9E44", "#EBFBEE"),
     }
 
     def __init__(self, msg, state: dict) -> None:
@@ -707,16 +708,95 @@ class GameScoreCard(CardBase):
         head.addLayout(info_col, 1)
         self.lay.addLayout(head)
 
-        score_lab = label(f"🏆  {score:,} 分", "cardTitle", center=True)
+        score_txt = f"💰  {score:,} 金币" if gk == "farm" else f"🏆  {score:,} 分"
+        score_lab = label(score_txt, "cardTitle", center=True)
         score_lab.setStyleSheet(
             f"font-size: 18px; font-weight: 800; color: {accent}; padding: 4px 8px; "
             f"border-radius: 10px; background: rgba(128,128,128,0.10);"
         )
         self.lay.addWidget(score_lab)
 
-        btn = button("🔥 不服来战", "primary", lambda _=False, k=gk: self.act.emit("challenge", k))
-        btn.setMinimumHeight(32)
-        self.lay.addWidget(btn)
+        btn_txt = "🌱 去我的农场" if gk == "farm" else "🔥 不服来战"
+        has_rep = bool(c.get("rep"))
+        if has_rep and gk != "farm":
+            brow = QHBoxLayout()
+            brow.setSpacing(6)
+            b_watch = button("▶ 看回放", "", lambda _=False, card=dict(c): self.act.emit("watch_replay", card))
+            b_watch.setMinimumHeight(32)
+            b_chal = button("🔥 挑战同种", "primary", lambda _=False, card=dict(c): self.act.emit("challenge_seed", card))
+            b_chal.setMinimumHeight(32)
+            brow.addWidget(b_watch, 1)
+            brow.addWidget(b_chal, 1)
+            self.lay.addLayout(brow)
+        else:
+            btn = button(btn_txt, "primary", lambda _=False, k=gk: self.act.emit("challenge", k))
+            btn.setMinimumHeight(32)
+            self.lay.addWidget(btn)
+
+
+class TDMapCard(CardBase):
+    """保卫战 3.0 玩家共创自制地图卡：展示地图名、主题与路径规模，群友一键挑战或查看该图排行榜。"""
+    W = 286
+
+    def __init__(self, msg, state: dict) -> None:
+        super().__init__(msg)
+        self.lay.setContentsMargins(14, 12, 14, 12)
+        self.lay.setSpacing(8)
+        c = msg.card or {}
+        m = c.get("map") if isinstance(c.get("map"), dict) else {}
+        mname = str(m.get("name") or "自制地图")[:16]
+        theme = {"lawn": "🌿 阳光草坪", "beach": "🏖️ 奶油海滩", "star": "🌌 星空花园"}.get(str(m.get("theme") or "lawn"), "🌿 阳光草坪")
+        plen = int(m.get("path_len", 0) or 0)
+        obs_n = len(m.get("obstacles") or [])
+        author = str(c.get("author") or "群友")[:16]
+
+        self.lay.addWidget(label(f"🗺️ 保卫战自制图 · {mname}", "cardTitle"))
+        self.lay.addWidget(label(f"作者：{author}  ·  主题：{theme}", "fileSub"))
+        stat = label(f"🛤️ 路径 {plen} 格  ·  🎁 障碍/宝箱 {obs_n} 个", "hint", center=True)
+        stat.setStyleSheet("padding: 5px 8px; border-radius: 9px; background: rgba(255,146,43,0.12); color: #E8590C; font-weight: 700;")
+        self.lay.addWidget(stat)
+
+        brow = QHBoxLayout()
+        brow.setSpacing(6)
+        b_play = button("🔥 挑战此图", "primary", lambda _=False, spec=dict(m): self.act.emit("play_td_map", spec))
+        b_play.setMinimumHeight(32)
+        b_lb = button("🏆 地图榜", "", lambda _=False, spec=dict(m): self.act.emit("td_map_lb", spec))
+        b_lb.setMinimumHeight(32)
+        brow.addWidget(b_play, 1)
+        brow.addWidget(b_lb, 1)
+        self.lay.addLayout(brow)
+
+
+class PvZDefCard(CardBase):
+    """大战捣蛋怪 3.0「我是捣蛋怪」异步防守布阵卡：群友花 900 捣蛋币来攻破，带确定性回放验分与守住率。"""
+    W = 286
+
+    def __init__(self, msg, state: dict) -> None:
+        super().__init__(msg)
+        self.lay.setContentsMargins(14, 12, 14, 12)
+        self.lay.setSpacing(8)
+        c = msg.card or {}
+        d = c.get("def") if isinstance(c.get("def"), dict) else {}
+        name = str(d.get("name") or "铁壁草坪阵")[:16]
+        author = str(c.get("author") or "群友")[:16]
+        cnt = len(d.get("plants") or [])
+        spent = int(d.get("spent", 0) or 0)
+
+        self.lay.addWidget(label(f"😈 我是捣蛋怪 · {name}", "cardTitle"))
+        self.lay.addWidget(label(f"布阵者：{author}  ·  防线 {cnt} 株（☀️{spent}）", "fileSub"))
+        stat = label("你有 900 捣蛋币，能否冲破左侧小窝防线？", "hint", center=True)
+        stat.setStyleSheet("padding: 5px 8px; border-radius: 9px; background: rgba(64,192,87,0.12); color: #2B8A3E; font-weight: 700;")
+        self.lay.addWidget(stat)
+
+        brow = QHBoxLayout()
+        brow.setSpacing(6)
+        b_atk = button("😈 发起进攻", "primary", lambda _=False, spec=dict(d): self.act.emit("play_pvz_def", spec))
+        b_atk.setMinimumHeight(32)
+        b_lb = button("🛡️ 守住榜", "", lambda _=False, spec=dict(d): self.act.emit("pvz_def_lb", spec))
+        b_lb.setMinimumHeight(32)
+        brow.addWidget(b_atk, 1)
+        brow.addWidget(b_lb, 1)
+        self.lay.addLayout(brow)
 
 
 def make_card(msg, state: dict) -> CardBase | None:
@@ -738,4 +818,8 @@ def make_card(msg, state: dict) -> CardBase | None:
         return LevelCard(msg, state)
     if t == "score":
         return GameScoreCard(msg, state)
+    if t == "td_map":
+        return TDMapCard(msg, state)
+    if t == "pvz_def":
+        return PvZDefCard(msg, state)
     return None

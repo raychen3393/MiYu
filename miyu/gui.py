@@ -45,11 +45,13 @@ from .widgets import (
     Bubble, ChatInput, ChatPanel, ClickFrame, Conv, ConvDelegate, EmojiPanel, MemberDelegate, Msg, MsgArea,
     PeerHoverCard, SearchEdit, StickyDatePill, TimeSep, Wallpaper,
 )
+from .window.arcade_net import ArcadeNetMixin
 from .window.chat import ChatMixin
 from .window.duck import DuckMixin
 from .window.spy import SpyMixin
 from .window.enter import EnterMixin
 from .window.events import EventsMixin
+from .window.farm import FarmMixin
 from .window.favorites import FavoritesMixin
 from .window.files import FilesMixin
 from .window.games import GamesMixin
@@ -93,10 +95,10 @@ STICKER_GIF_MAX = 2 * 1024 * 1024     # 动图表情包最大 2MB(太大的动�
 
 class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMixin, GamesMixin, PetMixin, PetLifeMixin,
                  LookMixin, StyleMixin, UxMixin, RecordsMixin, SystemMixin, SettingsMixin, GomokuMixin, ThrowsMixin,
-                 PetRankMixin, DuckMixin, SpyMixin, EnterMixin, QMainWindow):
+                 PetRankMixin, DuckMixin, SpyMixin, EnterMixin, FarmMixin, ArcadeNetMixin, QMainWindow):
     # 各功能模块(window/ 文件夹)的钩子按这个顺序调用,见 window/__init__.py
     TOPICS = ("security", "chat", "files", "games", "pet", "petlife", "look", "style", "ux", "records", "system",
-              "gomoku", "throws", "petrank", "duck", "spy", "enter")
+              "gomoku", "throws", "petrank", "duck", "spy", "enter", "farm", "arcade")
 
     def _hooks(self, kind: str, *args) -> list:
         """调用每个功能模块的 _<kind>_<模块> 钩子(没有就跳过),返回结果列表。"""
@@ -169,7 +171,11 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         # 趣味互动设置(只存在本次运行)
         self.fun = {"pet": "cat", "sparks": True, "combo": True, "send_anim": True, "effects": True, "keysound": False,
                     "heat": True, "skin": None, "fx": "spark", "snd": "default", "bubble": "soft", "skits": True,
-                    "rank": True, "gpet": True, "lv_badge": True, "throw_fx": True, "pet_beat": True}
+                    "rank": True, "gpet": True, "lv_badge": True, "throw_fx": True, "pet_beat": True,
+                    "game_muted": False, "game_scale": 1.0, "game_opacity": 100, "game_opacity_saved": False,
+                    "farm_notify_stolen": True, "farm_notify_watered": True,
+                    "farm_notify_catch": True, "farm_notify_giant": True}
+        self.game_muted = False
         self.keysound = KeySound()
         self.typing_bubble: TypingBubble | None = None
         self._fx_last: dict[tuple, float] = {}
@@ -184,13 +190,6 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         self.pinned_keys: list[str] = []         # 置顶的会话(按置顶先后)
         self.relaunch = False                    # 注销后重新启动
         self.last_crash = ""                     # 上次闪退的记录(app.py 启动时读出来)
-        self.easytier_cfg: dict = {}             # 3.9 跨网联机(EasyTier)加密持久化配置
-        self.easytier_mgr = None                 # 懒加载 EasyTierManager 实例
-        self._et_poll_busy = False
-        self._et_last_ip = ""
-        self._et_timer = QTimer(self)
-        self._et_timer.setInterval(3000)
-        self._et_timer.timeout.connect(self._poll_easytier)
         self._acct_snapshot = ""
         self._hist_dirty = False
         self._save_tick = 0
@@ -816,6 +815,8 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         super().showEvent(e)
         theme.style_titlebar(self)
         theme.apply_frameless_dwm(self)
+        if getattr(self, "chat_panel", None) is not None:
+            QTimer.singleShot(0, self.chat_panel.place_overlays)
 
     # ------------------------------------------------------------ 无边框与面板收折
     def _apply_window_frame(self, initial: bool = False) -> None:
@@ -2453,7 +2454,7 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         self._fill_more_fun(fm)
         fm.addSeparator()
         for key, text in (("sparks", "打字火花"), ("combo", "连击计数"), ("send_anim", "发送动画"),
-                          ("effects", "聊天特效(关键词、表情雨)"), ("heat", "聊天热度背景"), ("keysound", "打字音效")):
+                          ("effects", "聊天特效(关键词全屏特效)"), ("heat", "聊天热度背景"), ("keysound", "打字音效")):
             act = fm.addAction(text)
             act.setCheckable(True)
             act.setChecked(bool(self.fun[key]))
@@ -2463,7 +2464,7 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         demo.setTitle("预览特效")
         for name, text in (("balloons", "🎈 生日快乐"), ("confetti", "🎉 恭喜"), ("fireworks", "🎆 新年快乐"),
                            ("hearts", "❤️ 爱你"), ("snow", "❄️ 下雪"), ("rain", "🌧 下雨"), ("stars", "🌙 晚安"),
-                           ("flames", "💪 加油"), ("laugh", "😂 哈哈哈")):
+                           ("flames", "💪 加油")):
             demo.addAction(text, lambda n=name: self.effects.play(n))
         fm.addMenu(demo)
         stat = fm.addAction(f"累计敲击 {g.taps:,} 次 · 发送 {g.messages:,} 条 · 本次最高连击 {self.pet.best_combo}")
@@ -2481,8 +2482,12 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         now = time.monotonic()
         conv.heat = min(1.0, self.heat_of(conv, now) + amount)
         conv.heat_t = now
-        if conv.key == self.current_key and self.fun.get("heat") and not self.heat_timer.isActive():
-            self._heat_step()
+        if conv.key == self.current_key and self.fun.get("heat"):
+            if not self.heat_timer.isActive():
+                self._heat_step()
+            else:
+                self.chat_panel.heat = conv.heat
+                self.chat_panel.update()
 
     def _heat_step(self) -> None:
         conv = self.current
@@ -3119,6 +3124,11 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
             v.reject()
         for w in QApplication.topLevelWidgets():
             if w is not self and w.isVisible():
+                if hasattr(w, "boss_pause"):
+                    try:
+                        w.boss_pause()
+                    except Exception:
+                        pass
                 w.hide()
         self.hide()
 
@@ -3187,7 +3197,6 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
                                          "退出", danger=True)
         if ok:
             self._force_quit = True
-            self.stop_easytier()
             self.save_account(force=True)
             self.save_history_now(force=True)
             self.close_db()
@@ -3220,8 +3229,6 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
             self.set_compact_side(bool(st.get("compact_side", False)))
         if "members_open" in st:
             self.set_members_open(bool(st.get("members_open", True)))
-        if isinstance(st.get("easytier"), dict):
-            self.easytier_cfg = dict(st["easytier"])
         fun = st.get("fun") if isinstance(st.get("fun"), dict) else {}
         for k in self.fun:
             if k not in fun:
@@ -3235,6 +3242,29 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
                 self.fun[k] = fun[k] if isinstance(fun[k], str) else self.fun[k]
             elif k == "bubble":
                 self.fun[k] = fun[k] if fun[k] in BUBBLE_MODES else "soft"
+            elif k == "game_scale":
+                raw = fun[k]
+                if not isinstance(raw, bool):
+                    try:
+                        self.fun[k] = round(max(0.65, min(1.60, float(raw))), 2)
+                    except (TypeError, ValueError):
+                        self.fun[k] = 1.0
+                else:
+                    self.fun[k] = 1.0
+            elif k == "game_opacity":
+                raw = fun[k]
+                # 兼容修复 4.2.1/4.2.2 曾把 game_opacity 误转为 bool(True)->1->30 的历史存档：
+                # 未经过用户主动保存标记时的 30 或 bool 一律恢复默认 100% 不透明
+                if isinstance(raw, bool):
+                    self.fun[k] = 100
+                else:
+                    try:
+                        v = max(30, min(100, int(raw)))
+                        if v == 30 and not bool(fun.get("game_opacity_saved", False)):
+                            v = 100
+                        self.fun[k] = v
+                    except (TypeError, ValueError):
+                        self.fun[k] = 100
             else:
                 self.fun[k] = bool(fun[k])
         if "bubble" not in fun and fun.get("pop") is False:      # 2.4 以前关掉了「气泡弹出动画」
@@ -3264,44 +3294,6 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         offers = self.account.get("offers")
         if isinstance(offers, dict):
             self.core.restore_offers(offers)
-        self.apply_manual_mesh_ips()
-        if isinstance(self.easytier_cfg, dict) and self.easytier_cfg.get("auto_start"):
-            QTimer.singleShot(700, self._auto_start_easytier)
-
-    def _auto_start_easytier(self) -> None:
-        """上次退出前开启着跨网联机时，启动密语后自动重连（仅放行已通过指纹校验的内核）。"""
-        if self._force_quit or not isinstance(self.easytier_cfg, dict):
-            return
-        from .easytier import should_auto_start
-        if not should_auto_start(self.easytier_cfg):
-            return
-        if self.easytier_mgr is not None and self.easytier_mgr.running:
-            return
-        ok, msg = self.start_easytier(self.easytier_cfg, persist=False)
-        lobby = self.convs.get("lobby")
-        if lobby is not None:
-            rname = str(self.easytier_cfg.get("network_name") or "").strip()
-            if ok:
-                self._system(lobby, f"🌐 已自动拉起跨网联机房间「{rname}」，正在连接打洞…")
-            else:
-                self._system(lobby, f"🌐 跨网联机未自动启动：{msg}")
-
-    # ------------------------------------------------------------ 3.9 跨网联机(EasyTier)
-    def easytier_status_line(self) -> str:
-        mgr = self.easytier_mgr
-        if mgr is not None and mgr.running:
-            if mgr.state == "connected":
-                return f"🟢 已连接 · {mgr.local_ip} · {len(mgr.peers)} 人在线"
-            if mgr.state == "timeout":
-                return "⚠️ 公共节点连接超时（请点此刷新节点）"
-            if mgr.state == "error":
-                return f"🔴 跨网异常：{mgr.error or '内核已退出'}"
-            return "🟡 正在建立跨网虚拟通道…"
-        return "🔴 未开启（默认纯局域网，点击配置跨网房间）"
-
-    def show_easytier_dialog(self) -> None:
-        from .easytier import EasyTierDialog
-        EasyTierDialog(self).exec()
 
     def launch_uninstaller(self) -> None:
         """一键唤起独立轻量 Uninstall.exe（优先软件同目录，自动从内置资源释放）。"""
@@ -3336,64 +3328,6 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         except Exception as e:
             info(self, "启动失败", f"无法启动卸载程序：{e}", warn=True)
 
-    def apply_manual_mesh_ips(self) -> None:
-        mips = (self.easytier_cfg or {}).get("manual_ips") or []
-        for ip in mips[:30]:
-            if isinstance(ip, str) and ip.strip():
-                self.core.add_manual_target(ip.strip())
-
-    def start_easytier(self, cfg: dict, *, persist: bool = True) -> tuple[bool, str]:
-        from .easytier import EasyTierManager, clean_config
-        self.easytier_cfg = clean_config(cfg)
-        if self.easytier_mgr is None:
-            folder = self.store.folder if self.store is not None else os.path.expanduser("~")
-            self.easytier_mgr = EasyTierManager(folder)
-        ok, msg = self.easytier_mgr.start(self.easytier_cfg)
-        if ok:
-            if persist:
-                self.easytier_cfg["auto_start"] = True
-                self.save_account(force=True)
-            self._et_last_ip = ""
-            self._et_timer.start()
-            QTimer.singleShot(900, self._poll_easytier)
-            self.core.refresh_interfaces()
-        return ok, msg
-
-    def stop_easytier(self, *, remember_off: bool = False) -> None:
-        self._et_timer.stop()
-        if self.easytier_mgr is not None:
-            try:
-                self.easytier_mgr.stop()
-            except Exception:
-                pass
-        self._et_last_ip = ""
-        if hasattr(self.core, "set_mesh_targets"):
-            self.core.set_mesh_targets([])
-        if remember_off and isinstance(self.easytier_cfg, dict) and self.easytier_cfg.get("auto_start"):
-            self.easytier_cfg["auto_start"] = False
-            self.save_account(force=True)
-
-    def _poll_easytier(self) -> None:
-        mgr = self.easytier_mgr
-        if mgr is None or not mgr.running or self._et_poll_busy:
-            return
-        self._et_poll_busy = True
-
-        def _work() -> None:
-            try:
-                _st, lip, peers = mgr.poll_status()
-                ips = [p["ipv4"] for p in peers if p.get("ipv4")]
-                if (ips or lip) and hasattr(self.core, "set_mesh_targets"):
-                    self.core.set_mesh_targets(ips)
-                if lip and lip != self._et_last_ip:
-                    self._et_last_ip = lip
-                    if hasattr(self.core, "refresh_interfaces"):
-                        self.core.refresh_interfaces()
-            finally:
-                self._et_poll_busy = False
-
-        threading.Thread(target=_work, name="miyu-et-poll", daemon=True).start()
-
     def account_dict(self) -> dict:
         rooms = []
         for tag, rk in self.room_keys.items():
@@ -3419,7 +3353,6 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
                 "receipts": self.send_receipts, "typing": self.send_typing_on, "fun": dict(self.fun),
                 "recent_emojis": self.recent_emojis[:24], "title": "" if title == APP_NAME else title,
                 "save_history": self.save_history,
-                **({"easytier": dict(self.easytier_cfg)} if self.easytier_cfg else {}),
                 **self._merged("settings"),
             },
             "verified": sorted(self.verified_ids),
@@ -3503,7 +3436,6 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
             return
         self.remember = False                 # 退出时不要再写账户文件
         self.save_history = False
-        self.stop_easytier()
         self.close_db()
         if self.store is not None:
             self.store.wipe(stickers=dlg.delete_stickers)

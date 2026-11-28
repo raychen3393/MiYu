@@ -66,6 +66,13 @@ EVENTS = {
     # 谁是卧底(spy.py),同样点对点私聊加密
     **{name: (True, "peer+name", "_ev_sp") for name in (
         "sp_room", "sp_join", "sp_roster", "sp_leave", "sp_end", "sp_inv", "sp_err", "sp_start", "sp_st", "sp_act")},
+    # 萌宠小农场(farm.py),点对点私聊加密,农场主本机权威裁判
+    **{name: (True, "peer+name", "_ev_farm") for name in (
+        "farm_pres", "farm_snap_req", "farm_snap_resp", "farm_steal_req", "farm_steal_resp",
+        "farm_water_req", "farm_water_resp", "farm_news", "farm_coop_push")},
+    # 游乐厅 3.0 通用局域网多榜、回放同步与同种对决/竞速(arcade_net.py),带 pv=1 版本号,点对点私聊加密
+    **{name: (True, "peer+name", "_ev_arcade") for name in (
+        "ac_lb_sub", "ac_lb_req", "ac_lb_sync", "mg_duel_snap", "mg_duel_ice", "cl_race_pos")},
 }
 # 这些事件来自还没打开私聊的人时,自动建一个私聊会话
 OPEN_DM = {"poke", "pet_visit", "pet_back", "throw", "pbeat", "pbeat_r"}

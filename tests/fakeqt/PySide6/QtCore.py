@@ -18,6 +18,9 @@ class QTimer(QObject):
     def stop(self):
         self.active = False
 
+    def isActive(self):
+        return bool(getattr(self, "active", False))
+
     @staticmethod
     def singleShot(ms, fn):
         QTimer.pending.append(fn)
