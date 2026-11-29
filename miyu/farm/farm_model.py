@@ -717,6 +717,41 @@ class FarmModel:
             "plot": plot_idx, "kind": kind, "cost": cost, "saved_s": saved, "rem_s": pl.remaining_secs(t_now),
         }
 
+    def fertilize_all_plan(self, kind: str = "normal", *, now: float | None = None) -> dict:
+        """一键施肥预览：列出成长中且这一茬还没施过肥的地块，按剩余时间从长到短；
+        金币不够全部施肥时，按这个顺序挑出买得起的（不扣钱，只算账）。"""
+        t_now = time.time() if now is None else float(now)
+        items: list[dict] = []
+        for i in range(self.unlocked_plots()):
+            pl = self.plots[i]
+            if pl.empty or not pl.crop_id or pl.fertilized or pl.is_mature(t_now):
+                continue
+            items.append({"plot": i, "cost": CFG.fertilizer_cost(pl.crop_id, kind), "rem_s": pl.remaining_secs(t_now)})
+        items.sort(key=lambda x: (-x["rem_s"], x["plot"]))
+        budget = self.gold
+        afford: list[dict] = []
+        for it in items:
+            if it["cost"] <= budget:
+                afford.append(it)
+                budget -= it["cost"]
+        return {
+            "kind": kind, "all": items, "afford": afford,
+            "total": sum(x["cost"] for x in items), "afford_total": sum(x["cost"] for x in afford),
+        }
+
+    def fertilize_all(self, kind: str = "normal", *, plots: list[int] | None = None,
+                      now: float | None = None) -> list[dict]:
+        """一键施肥：逐块走 fertilize_plot（同样的扣费、每茬限 1 次与金币校验），返回成功的地块信息。"""
+        t_now = time.time() if now is None else float(now)
+        if plots is None:
+            plots = [x["plot"] for x in self.fertilize_all_plan(kind, now=t_now)["afford"]]
+        res: list[dict] = []
+        for idx in plots:
+            ok, _msg, info = self.fertilize_plot(int(idx), kind, now=t_now)
+            if ok:
+                res.append(info)
+        return res
+
     def _add_xp(self, amount: int) -> int:
         gain = max(0, int(amount))
         if gain <= 0:

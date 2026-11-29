@@ -7,6 +7,7 @@ import { makeKit, CAM_AZIMUTH } from './kit.js';
 import { createWorld } from './world.js';
 import { CROP_BY_ID, FORM_NAMES } from './crops.js';
 import { SOILS } from './props.js';
+import { layoutBadges } from './badges.js';
 
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
@@ -198,17 +199,7 @@ const badgeEls = new Map();
 const popEls = new Map();
 const toScreen = (p) => { v3.copy(p).project(camera); return { x: (v3.x * 0.5 + 0.5) * stage.clientWidth, y: (-v3.y * 0.5 + 0.5) * stage.clientHeight, vis: v3.z < 1 }; };
 function overlays(state) {
-  const seen = new Set();
-  for (const b of world.badgeAnchors()) {
-    let el = badgeEls.get(b.i);
-    if (!el) { el = document.createElement('div'); $('#badges').appendChild(el); badgeEls.set(b.i, el); }
-    const s = toScreen(b.pos);
-    el.className = `badge k-${b.kind}` + (P.hover === b.i ? ' hot' : '');
-    if (el.textContent !== b.text) el.textContent = b.text;
-    el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`;
-    seen.add(b.i);
-  }
-  for (const [i, el] of badgeEls) if (!seen.has(i)) { el.remove(); badgeEls.delete(i); }
+  layoutBadges($('#badges'), world.badgeAnchors(), new Set([P.hover, P.selected]), toScreen, badgeEls);
   const seenP = new Set();
   for (const p of world.pops(t)) {
     let el = popEls.get(p.id);
