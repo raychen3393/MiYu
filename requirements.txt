@@ -1,3 +1,4 @@
 PySide6-Essentials>=6.5
 PySide6-Addons>=6.5        # Qt WebEngine：萌宠小农场 3D 卡通画面（缺失时自动用 2D）
 cryptography>=41
+PySide6-WebEngine
