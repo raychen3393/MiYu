@@ -7,6 +7,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createStrokedToon } from './toon.js';
 import { makeKit, CAM_AZIMUTH } from './kit.js';
 import { createWorld } from './world.js';
+import { layoutBadges } from './badges.js';
 
 const PREFIX = 'MIYU3D:';
 const send = (msg) => { try { console.log(PREFIX + JSON.stringify(msg)); } catch (e) { /* 忽略 */ } };
@@ -128,6 +129,7 @@ const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 let downAt = null;
 let hover = -1;
+let selected = -1;
 function pick(ev) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
@@ -173,19 +175,7 @@ function toScreen(p) {
 const badgeEls = new Map();
 const popEls = new Map();
 function syncOverlays() {
-  const seen = new Set();
-  for (const b of world.badgeAnchors()) {
-    let el = badgeEls.get(b.i);
-    if (!el) { el = document.createElement('div'); badgeLayer.appendChild(el); badgeEls.set(b.i, el); }
-    const s = toScreen(b.pos);
-    const cls = `badge k-${b.kind.replace(/[^a-z_]/g, '')}` + (hover === b.i ? ' hot' : '');
-    if (el.className !== cls) el.className = cls;
-    if (el.textContent !== b.text) el.textContent = b.text;
-    el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -100%)`;
-    el.style.display = s.vis ? '' : 'none';
-    seen.add(b.i);
-  }
-  for (const [i, el] of badgeEls) if (!seen.has(i)) { el.remove(); badgeEls.delete(i); }
+  layoutBadges(badgeLayer, world.badgeAnchors(), new Set([hover, selected]), toScreen, badgeEls);
 
   const seenP = new Set();
   for (const p of world.pops(t)) {
@@ -212,6 +202,7 @@ function syncOverlays() {
 }
 
 function applyChrome(state) {
+  selected = Number.isInteger(state.selected) ? state.selected : -1;
   const sky = world.sky();
   stage.style.setProperty('--sky-a', sky[0]);
   stage.style.setProperty('--sky-b', sky[1]);

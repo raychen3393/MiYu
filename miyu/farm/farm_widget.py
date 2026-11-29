@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..arcade import begin_scaled_paint, install_arcade_window_tools, make_game_mute_btn, stage_pos
-from ..dialogs import Dialog
+from ..dialogs import Dialog, ask
 from ..fun import OUTLINE, SPECIES, PetGrowth
 from ..pet3d import clay_brush, contour_pen
 from ..sound import play_game_sfx
@@ -719,10 +719,12 @@ class FarmDialog(Dialog):
         act1.setSpacing(5)
         self.btn_harvest_all = button("🧺 一键收获", "primary", self._harvest_all)
         self.btn_water_all = button("💧 一键浇水", "", self._water_all)
+        self.btn_fert_all = button("🧪 一键施肥", "", self._fertilize_all)
+        self.btn_fert_all.setToolTip("给所有成长中、这一茬还没施过肥的作物施用普通化肥（剩余时间各 -25%），先显示总价再确认")
         self.btn_fert_n = button("🧪 普通化肥", "", lambda: self._fertilize_selected("normal"))
         self.btn_fert_s = button("✨ 高级化肥", "", lambda: self._fertilize_selected("super"))
         self.btn_uproot = button("🧹 铲除", "", self._uproot_selected)
-        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
+        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
             act1.addWidget(b)
         act1.addStretch(1)
         lay.addLayout(act1)
@@ -1022,7 +1024,7 @@ class FarmDialog(Dialog):
         self.canvas.visit_snap = cached
         self.visit_bar.setVisible(True)
         self.own_controls.setVisible(False)
-        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
+        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
             b.setEnabled(False)
         self._sync_visit_banner()
         self.p2p.request_snapshot(peer_id)
@@ -1038,7 +1040,7 @@ class FarmDialog(Dialog):
         self.canvas.visit_snap = None
         self.visit_bar.setVisible(False)
         self.own_controls.setVisible(True)
-        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
+        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
             b.setEnabled(True)
         self._sync_hud()
         self.status_lab.setText("🏠 已回到自己的农场！")
@@ -1323,6 +1325,39 @@ class FarmDialog(Dialog):
             self.canvas.trigger_plot_fx(info["plot"], "💧 -10%", "#339AF0")
         play_game_sfx(self.win, "pop", 0.75)
         self.status_lab.setText(f"💧 一键为 {len(res)} 块农田免费浇水，全部加速 10%！")
+        self._mark_dirty()
+        self._sync_hud()
+
+    def _fertilize_all(self) -> None:
+        """一键施普通化肥：先算总价并弹窗确认，金币不够时按剩余时间从长到短挑买得起的地块。"""
+        plan = self.model.fertilize_all_plan("normal")
+        if not plan["all"]:
+            self.status_lab.setText("没有需要施肥的作物（成长中、且这一茬还没施过肥的地块才能施肥）~")
+            return
+        if not plan["afford"]:
+            cheapest = min(x["cost"] for x in plan["all"])
+            self.status_lab.setText(f"⚠️ 金币不足：最便宜的一块也要 {cheapest:,} 💰")
+            play_game_sfx(self.win, "hurt", 0.45)
+            return
+        n_all, n = len(plan["all"]), len(plan["afford"])
+        cost = plan["afford_total"]
+        text = f"给 {n} 块成长中的作物施用普通化肥（剩余时间各缩短 25%），共花费 {cost:,} 💰。"
+        if n < n_all:
+            text += (f"\n\n金币不够全部施肥（{n_all} 块共需 {plan['total']:,} 💰），"
+                     f"已按剩余时间从长到短挑出买得起的 {n} 块。")
+        text += f"\n\n当前金币：{self.model.gold:,} 💰"
+        if not ask(self, "🧪 一键施肥", text, yes=f"施肥（-{cost:,}💰）"):
+            return
+        res = self.model.fertilize_all("normal", plots=[x["plot"] for x in plan["afford"]])
+        if not res:
+            self.status_lab.setText("⚠️ 施肥没有成功，请刷新后重试（可能作物刚好成熟或金币有变动）")
+            play_game_sfx(self.win, "hurt", 0.45)
+            return
+        for info in res:
+            self.canvas.trigger_plot_fx(info["plot"], "🧪 -25%!", "#FFD43B", burst=True)
+        spent = sum(int(x["cost"]) for x in res)
+        play_game_sfx(self.win, "build", 0.75)
+        self.status_lab.setText(f"🧪 一键为 {len(res)} 块农田施用普通化肥，花费 {spent:,} 💰，剩余时间全部缩短 25%！")
         self._mark_dirty()
         self._sync_hud()
 

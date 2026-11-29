@@ -347,6 +347,104 @@ class Stage3DFallbackAndBridgeTests(unittest.TestCase):
             self.assertNotIn("farm_3d_failed", win.fun)
 
 
+class FertilizeAllTests(unittest.TestCase):
+    """4.3.1 一键施肥：只挑成长中且本茬未施肥的地块，按剩余时间从长到短，金币不够时只施买得起的。"""
+
+    def _farm(self, gold):
+        fm = FarmModel(now=T0)
+        fm.level = 10
+        fm.gold = 100_000
+        for i, cid in enumerate(("radish", "bokchoy", "carrot", "turnip")):
+            ok, msg, _ = fm.plant(i, cid, "normal", now=T0)
+            self.assertTrue(ok, msg)
+        fm.gold = gold
+        return fm
+
+    def test_plan_order_cost_and_skip_rules(self):
+        fm = self._farm(100_000)
+        fm.fertilize_plot(1, "normal", now=T0 + 1)           # 已施过肥的跳过
+        t = T0 + 40                                            # 30 秒的萝卜已成熟 → 跳过
+        plan = fm.fertilize_all_plan("normal", now=t)
+        plots = [x["plot"] for x in plan["all"]]
+        self.assertEqual(sorted(plots), [2, 3])
+        rems = [x["rem_s"] for x in plan["all"]]
+        self.assertEqual(rems, sorted(rems, reverse=True))
+        self.assertEqual(plan["total"], sum(CFG.fertilizer_cost(fm.plots[i].crop_id, "normal") for i in plots))
+        self.assertEqual(plan["afford"], plan["all"])
+
+    def test_partial_when_short_of_gold_and_apply(self):
+        fm = self._farm(0)
+        plan0 = fm.fertilize_all_plan("normal", now=T0 + 1)
+        self.assertEqual(plan0["afford"], [])
+        costs = {x["plot"]: x["cost"] for x in plan0["all"]}
+        longest = plan0["all"][0]
+        fm.gold = longest["cost"]                              # 只够施剩余时间最长的那块
+        plan = fm.fertilize_all_plan("normal", now=T0 + 1)
+        self.assertEqual([x["plot"] for x in plan["afford"]], [longest["plot"]])
+        before_rem = fm.plots[longest["plot"]].remaining_secs(T0 + 1)
+        res = fm.fertilize_all("normal", plots=[x["plot"] for x in plan["afford"]], now=T0 + 1)
+        self.assertEqual([r["plot"] for r in res], [longest["plot"]])
+        self.assertEqual(fm.gold, 0)
+        self.assertLess(fm.plots[longest["plot"]].remaining_secs(T0 + 1), before_rem)
+        self.assertEqual(fm.plots[longest["plot"]].fertilized, "normal")
+        # 再施一次：同一茬不重复扣钱
+        fm.gold = sum(costs.values())
+        res2 = fm.fertilize_all("normal", plots=[longest["plot"]], now=T0 + 2)
+        self.assertEqual(res2, [])
+        self.assertEqual(fm.gold, sum(costs.values()))
+
+    def test_dialog_confirm_cancel_and_apply(self):
+        fakeqt = os.path.join(ROOT, "tests", "fakeqt")
+        if fakeqt not in sys.path:
+            sys.path.insert(0, fakeqt)
+        from miyu import fun, storage
+        from miyu.farm import farm_widget as FW
+        with tempfile.TemporaryDirectory() as tmp:
+            st = storage.AccountStore(tmp, os.path.join(tmp, "st"))
+
+            class _FakeWin:
+                def __init__(self) -> None:
+                    self.store = st
+                    self.pet_growth = fun.PetGrowth()
+                    self.game_muted = False
+                    self.fun = {"game_muted": False, "game_scale": 1.0, "game_opacity": 100}
+
+            dlg = FW.FarmDialog(_FakeWin())
+            m = dlg.model
+            m.level, m.gold = 10, 100_000
+            import time as _t
+            now = _t.time()
+            for i, cid in enumerate(("carrot", "turnip")):
+                self.assertTrue(m.plant(i, cid, "normal", now=now)[0])
+            asked = []
+            orig = FW.ask
+            try:
+                FW.ask = lambda *a, **k: asked.append(a[2]) or False      # 取消
+                gold0 = m.gold
+                dlg._fertilize_all()
+                self.assertEqual(m.gold, gold0)
+                self.assertIn("2 块", asked[-1])
+                FW.ask = lambda *a, **k: True                             # 确认
+                dlg._fertilize_all()
+                spent = sum(CFG.fertilizer_cost(c, "normal") for c in ("carrot", "turnip"))
+                self.assertEqual(m.gold, gold0 - spent)
+                self.assertEqual([m.plots[i].fertilized for i in (0, 1)], ["normal", "normal"])
+                # （状态栏可能被同时达成的里程碑提示覆盖，这里只校验扣费与施肥结果）
+                dlg._fertilize_all()
+                self.assertIn("没有需要施肥", dlg.status_lab.text())
+            finally:
+                FW.ask = orig
+
+
+class BadgeLayoutAssetTests(unittest.TestCase):
+    def test_badge_module_rules(self):
+        js = _read("web", "farm3d", "src", "badges.js")
+        self.assertIn("const COLLAPSIBLE = new Set(['timer', 'protect', 'empty_steal']);", js)
+        for f in ("embed.js", "preview.js"):
+            self.assertIn("layoutBadges(", _read("web", "farm3d", "src", f))
+        self.assertIn(".badge.mini{", _read("assets", "farm3d", "index.html"))
+
+
 class AssetConsistencyTests(unittest.TestCase):
     """网页端模型数据必须与 farm_config / fun.SPECIES 一致，宿主页不得引用任何网络资源。"""
 
