@@ -4,11 +4,26 @@
   · 剔除纯 2D/2.5D QPainter 绘制完全用不到的 opengl32sw.dll(~20MB)、QtNetwork/TLS、Direct2D、SVG/TIFF 等冗余二进制
   · 移除不存在的 QtMultimedia 隐藏导入报错，排除 tkinter/unittest 等无关标准库
   · 体积直降 10+ MB，单文件冷启动解压更快
+  · 装了 PySide6-Addons（Qt WebEngine）时自动带上萌宠小农场 3D 画面需要的模块；没装时打出的 exe 与以前一样，农场用 2D 画面
 """
+import importlib.util
+
+try:
+    _HAS_WE = importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
+except (ImportError, ValueError):
+    _HAS_WE = False
+# 3D 画面依赖 Qt WebEngine，它需要 QtNetwork / QtQml / QtQuick / QtOpenGL / QtPrintSupport / QtWebChannel
+_WE_NEEDS = (
+    "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidgets",
+    "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets", "PySide6.QtPrintSupport",
+)
+_WE_IMPORTS = [
+    "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebChannel",
+    "PySide6.QtNetwork", "PySide6.QtPrintSupport", "PySide6.QtPositioning",
+] if _HAS_WE else []
 
 _DROP_BINS = (
     "opengl32sw.dll",
-    "qt6network.dll",
     "qt6svg.dll",
     "qdirect2d.dll",
     "qtiff.dll",
@@ -23,6 +38,8 @@ _DROP_BINS = (
     "qschannelbackend.dll",
     "qcertonlybackend.dll",
 )
+if not _HAS_WE:
+    _DROP_BINS = _DROP_BINS + ("qt6network.dll",)
 
 a = Analysis(
     ["main.py"],
@@ -63,6 +80,8 @@ a = Analysis(
         "miyu.farm.farm_p2p",
         "miyu.farm.farm_dialogs",
         "miyu.farm.farm_widget",
+        "miyu.farm.farm_scene3d",
+        "miyu.farm.farm_canvas3d",
         "miyu.window.farm",
         "miyu.window.arcade_net",
         "miyu.pettd",
@@ -70,11 +89,11 @@ a = Analysis(
         "miyu.petmerge",
         "miyu.petpass",
         "miyu.petphoto",
-    ],
+    ] + _WE_IMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[
+    excludes=[m for m in [
         "tkinter", "_tkinter", "unittest", "pydoc", "doctest", "pdb", "xmlrpc",
         "ftplib", "imaplib", "poplib", "smtplib", "nntplib", "telnetlib", "turtle",
         "PySide6.QtNetwork", "PySide6.QtSvg", "PySide6.QtSvgWidgets",
@@ -82,7 +101,7 @@ a = Analysis(
         "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidgets",
         "PySide6.QtSql", "PySide6.QtPdf", "PySide6.QtPdfWidgets",
         "PySide6.QtPrintSupport", "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets",
-    ],
+    ] if not (_HAS_WE and m in _WE_NEEDS)],
     noarchive=False,
     optimize=0,
 )
@@ -106,7 +125,8 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    upx_exclude=[],
+    # UPX 压缩 Qt WebEngine 的大体积 DLL / 子进程容易导致启动失败，统一跳过
+    upx_exclude=["Qt6WebEngineCore.dll", "QtWebEngineProcess.exe", "Qt6Quick.dll", "Qt6Qml.dll", "Qt6WebChannel.dll"],
     runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,

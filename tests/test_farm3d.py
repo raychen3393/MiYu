@@ -1,0 +1,404 @@
+"""「🌱 萌宠小农场 · 3D 卡通画面」测试：画面状态、2D/3D 共用逻辑、网页消息白名单、原位切回 2D、资源一致性与打包配置。"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from miyu.farm import farm_config as CFG  # noqa: E402
+from miyu.farm import farm_scene3d as S3  # noqa: E402
+from miyu.farm.farm_model import FarmModel  # noqa: E402
+
+T0 = 1_795_700_000.0
+PET = {"species": "shiba", "name": "旺财", "level": 20}
+
+
+def _read(*parts: str) -> str:
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def _state(fm, now, **kw):
+    kw.setdefault("hover", -1)
+    kw.setdefault("selected", -1)
+    kw.setdefault("dark", False)
+    return S3.scene_state(fm, kw.pop("visit", None), PET, now=now, **kw)
+
+
+class Scene3DStateTests(unittest.TestCase):
+    def test_logic_module_has_no_qt(self):
+        self.assertNotIn("PySide6", _read("miyu", "farm", "farm_scene3d.py"))
+
+    def test_fresh_farm_state_shape_and_json(self):
+        fm = FarmModel(now=T0)
+        st = _state(fm, T0)
+        unlocked = fm.unlocked_plots()
+        self.assertEqual(len(st["plots"]), S3.shown_plots(unlocked))
+        self.assertEqual(st["grid"], 4 if unlocked > 9 else 3)
+        for p in st["plots"]:
+            self.assertEqual((p["r"], p["c"]), S3.plot_rc(p["i"]))
+            self.assertEqual(bool(p.get("locked")), p["i"] >= unlocked)
+            if p.get("locked"):
+                self.assertEqual(p["lockLv"], CFG.PLOT_UNLOCK_LEVELS[p["i"]])
+        self.assertIn(st["weather"], S3.WEATHER_IDS)
+        self.assertEqual(st["decor"], {"house": "", "prop": "", "fence": False, "path": False})
+        self.assertEqual(st["pet"]["species"], "shiba")
+        self.assertIsNone(st["quick"])
+        json.loads(S3.dumps_state(st))
+
+    def test_growing_mature_and_dead_badges(self):
+        fm = FarmModel(now=T0)
+        ok, _, _ = fm.plant(0, "radish", "normal", now=T0)
+        self.assertTrue(ok)
+        pl = fm.plots[0]
+        st = _state(fm, T0 + 1.0, hover=0)
+        p0 = st["plots"][0]
+        self.assertEqual((p0["crop"], p0["stage"], p0["withered"]), ("radish", 0, False))
+        self.assertEqual(p0["badge"]["kind"], "timer")
+        self.assertTrue(p0["badge"]["text"].startswith("💧"))
+        self.assertIn("脆白萝卜", st["tip"])
+        # 成熟：可摘 + 一键收获（若随机结果是枯死，则验证枯死的「铲除」提示）
+        t_mat = pl.matured_at() + 1.0
+        st2 = _state(fm, t_mat)
+        b = st2["plots"][0]["badge"]
+        if pl.outcome == "dead":
+            self.assertEqual(b, {"kind": "dead", "text": "🥀铲除", "giant": False})
+        else:
+            self.assertEqual(b["kind"], "harvest")
+            self.assertEqual(st2["quick"]["act"], "harvest")
+            self.assertEqual(st2["quick"]["label"], "一键收获(1)")
+        # 回归：枯死作物显示「🥀铲除」而不是「💧已成熟」（4.3.0 修复）
+        pl.outcome, pl.mutation = "dead", ""
+        st3 = _state(fm, t_mat)
+        self.assertEqual(st3["plots"][0]["badge"]["text"], "🥀铲除")
+        self.assertTrue(st3["plots"][0]["withered"])
+
+    def test_outcome_to_visual_form(self):
+        self.assertEqual(S3._visual("mature", "giant", ""), (3, "giant", False))
+        self.assertEqual(S3._visual("mature", "mutation", "glow"), (3, "glow", False))
+        self.assertEqual(S3._visual("mature", "mutation", "bogus"), (3, "rainbow", False))
+        self.assertEqual(S3._visual("dead", "dead", ""), (3, "normal", True))
+        self.assertEqual(S3._visual("growing", "giant", ""), (2, "normal", False))   # 成熟前不泄露结果
+        self.assertEqual(S3._visual("seed", "", ""), (0, "normal", False))
+
+    def test_visit_state_badges_quick_and_sanitizing(self):
+        fm = FarmModel(now=T0)
+        snap = {
+            "pid": "p1", "nick": '小明"</script><b>', "unlocked": 12,
+            "pet": {"species": "fox", "name": "阿狐狸狸狸狸狸狸狸狸", "level": 30},
+            "decor_eq": {"house": "gold_mill", "prop": "evil", "fence": "fence_wood", "path": "x"},
+            "plots": [
+                {"i": 0, "st": "mature", "s": "gold", "c": "starfruit", "vo": "normal", "can": True, "left": 5},
+                {"i": 1, "st": "mature", "s": "black", "c": "grape", "vo": "giant", "can": True, "left": 5},
+                {"i": 2, "st": "mature", "s": "normal", "c": "corn", "vo": "normal", "prot": 30.0},
+                {"i": 3, "st": "growing", "s": "fertile", "c": "pumpkin", "can_w": True, "rem": 60.0, "wb_n": 1, "ft": "super"},
+                {"i": 4, "st": "mature", "s": "normal", "c": "corn", "vo": "dead"},
+                {"i": 5, "st": "mature", "s": "nope", "c": "not_a_crop"},
+                "garbage", {"i": "x"},
+            ],
+        }
+        st = _state(fm, T0, visit=snap, rem_daily_steal=7, hover=0)
+        self.assertTrue(st["visit"])
+        self.assertEqual(st["grid"], 4)
+        self.assertEqual(len(st["plots"]), 16)
+        by = {p["i"]: p for p in st["plots"]}
+        self.assertEqual(by[0]["badge"]["kind"], "steal")
+        self.assertEqual(by[1]["badge"]["kind"], "dew")
+        self.assertEqual(by[1]["form"], "giant")
+        self.assertEqual(by[2]["badge"]["kind"], "protect")
+        self.assertEqual(by[3]["badge"]["kind"], "water")
+        self.assertTrue(by[3]["watered"])
+        self.assertEqual(by[3]["fert"], "super")
+        self.assertEqual(by[4]["badge"]["text"], "🥀枯死")
+        self.assertNotIn("crop", by[5])
+        self.assertEqual(by[5]["soil"], "normal")
+        self.assertTrue(by[12]["locked"])
+        self.assertEqual(st["quick"]["act"], "steal_all")
+        self.assertEqual(st["decor"], {"house": "gold_mill", "prop": "", "fence": True, "path": False})
+        self.assertEqual(st["pet"]["species"], "fox")
+        self.assertLessEqual(len(st["pet"]["name"]), 10)
+        self.assertTrue(st["sign"].endswith("农庄"))
+        self.assertLessEqual(len(st["sign"]), 7)
+        self.assertIn("抓贼", st["guardTag"])
+        self.assertIn("可偷", by[0]["badge"]["text"])
+        # JSON 编码后不会提前闭合字符串（网页端只用 textContent 显示）
+        js = S3.dumps_state(st)
+        self.assertEqual(json.loads(js)["sign"], st["sign"])
+        # 今日已偷满：按钮变灰、不可点
+        st0 = _state(fm, T0, visit=snap, rem_daily_steal=0)
+        self.assertTrue(st0["quick"]["disabled"])
+        self.assertEqual(st0["quick"]["act"], "")
+        self.assertEqual({p["i"]: p for p in st0["plots"]}[0]["badge"]["text"], "今日已偷满")
+
+
+class BridgeMessageTests(unittest.TestCase):
+    def m(self, obj):
+        return S3.BRIDGE_PREFIX + json.dumps(obj)
+
+    def test_accepts_whitelisted_messages(self):
+        self.assertEqual(S3.parse_bridge_message(self.m({"t": "hover", "i": -1})), {"t": "hover", "i": -1})
+        self.assertEqual(S3.parse_bridge_message(self.m({"t": "click", "i": 15})), {"t": "click", "i": 15})
+        self.assertEqual(S3.parse_bridge_message(self.m({"t": "quick", "act": "harvest"})), {"t": "quick", "act": "harvest"})
+        self.assertEqual(S3.parse_bridge_message(self.m({"t": "wheel", "d": -3.5})), {"t": "wheel", "d": -1})
+        self.assertEqual(S3.parse_bridge_message(self.m({"t": "ready", "webgl": 1})), {"t": "ready", "webgl": True})
+        self.assertEqual(S3.parse_bridge_message(self.m({"t": "lost"})), {"t": "lost"})
+        self.assertLessEqual(len(S3.parse_bridge_message(self.m({"t": "error", "msg": "x" * 999}))["msg"]), 300)
+
+    def test_rejects_everything_else(self):
+        bad = [
+            None, 123, "", "hello", "MIYU3D:", "MIYU3D:{", "MIYU3D:[1,2]", "miyu3d:" + json.dumps({"t": "lost"}),
+            self.m({"t": "eval", "code": "x"}), self.m({"t": "click", "i": 16}), self.m({"t": "click", "i": -1}),
+            self.m({"t": "click", "i": True}), self.m({"t": "click", "i": "3"}), self.m({"t": "hover", "i": 2.0}),
+            self.m({"t": "quick", "act": "delete_all"}), self.m({"t": "quick"}), self.m({"t": "wheel", "d": "1"}),
+            S3.BRIDGE_PREFIX + '{"t":"wheel","d":NaN}', self.m({"t": "error", "msg": "y" * 5000}),
+        ]
+        for raw in bad:
+            self.assertIsNone(S3.parse_bridge_message(raw), raw)
+
+
+class Stage3DFallbackAndBridgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        fakeqt = os.path.join(ROOT, "tests", "fakeqt")
+        if fakeqt not in sys.path:
+            sys.path.insert(0, fakeqt)
+
+    def _win(self):
+        class _W:
+            fun = {"game_scale": 1.0, "game_opacity": 100}
+        return _W()
+
+    def test_availability_checks(self):
+        from miyu.farm import farm_canvas3d as C3
+        win = self._win()
+        old = os.environ.get("MIYU_FARM_2D")
+        try:
+            os.environ["MIYU_FARM_2D"] = "1"
+            self.assertFalse(C3.farm3d_available(win)[0])
+        finally:
+            if old is None:
+                os.environ.pop("MIYU_FARM_2D", None)
+            else:
+                os.environ["MIYU_FARM_2D"] = old
+        win.fun["farm_3d"] = False
+        self.assertEqual(C3.farm3d_available(win), (False, "已在设置中关闭"))
+        win.fun.pop("farm_3d")
+        win.fun["farm_3d_failed"] = True
+        self.assertFalse(C3.farm3d_available(win)[0])
+        if not os.path.isfile(os.path.join(ROOT, "assets", "farm3d", "farm3d.bundle.js")):
+            self.assertEqual(C3.farm3d_available(None), (False, "缺少 3D 画面资源"))
+
+    def test_init_failure_falls_back_to_2d_in_place(self):
+        from miyu.farm import farm_canvas3d as C3
+        from miyu.farm.farm_widget import _FarmCanvas
+        fm = FarmModel(now=T0)
+        win = self._win()
+        stage = C3.FarmStage3D(fm, win, _FarmCanvas)       # 替身环境没有 WebEngine → 必然原位切回 2D
+        self.assertFalse(stage.is_3d)
+        self.assertIn("初始化失败", stage.fallback_reason)
+        self.assertTrue(win.fun["farm_3d_failed"])
+        fb = stage._fallback
+        self.assertIsInstance(fb, _FarmCanvas)
+        stage._scale = 1.3
+        self.assertAlmostEqual(fb._scale, 1.3)
+        stage.visit_snap = {"plots": []}
+        self.assertEqual(fb.visit_snap, {"plots": []})
+        stage.my_pet_info = PET
+        self.assertEqual(fb.my_pet_info, PET)
+        got = []
+        stage.plot_clicked.connect(got.append)
+        fb.plot_clicked.emit(4)
+        self.assertEqual(got, [4])
+        stage.start_idle()
+        self.assertTrue(fb._idle_timer.isActive())
+        stage.trigger_plot_fx(0, "+1", "#FFD43B", burst=True)
+        self.assertTrue(fb.pops)
+        stage.stop_timers()
+        self.assertFalse(fb._idle_timer.isActive())
+
+    def _fake_stage(self):
+        from miyu.farm import farm_canvas3d as C3
+        from miyu.farm.farm_widget import _FarmCanvas
+
+        class _Sig:
+            def __init__(self):
+                self.fns = []
+
+            def connect(self, fn):
+                self.fns.append(fn)
+
+        class _Page:
+            def __init__(self, profile, on_msg, home, parent=None):
+                self.on_msg, self.js = on_msg, []
+
+            def runJavaScript(self, code):  # noqa: N802
+                self.js.append(code)
+
+            def setBackgroundColor(self, _c):  # noqa: N802
+                pass
+
+        class _View:
+            def __init__(self, parent=None):
+                self.loadFinished = _Sig()
+                self._page = None
+                self.deleted = False
+
+            def setPage(self, p):  # noqa: N802
+                self._page = p
+
+            def page(self):
+                return self._page
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+            def deleteLater(self):  # noqa: N802
+                self.deleted = True
+
+        class _Url:
+            @staticmethod
+            def fromLocalFile(p):  # noqa: N802
+                return p
+
+        orig = C3._webengine
+        C3._webengine = lambda: {"QUrl": _Url, "View": _View, "Page": _Page, "profile": object()}
+        try:
+            fm = FarmModel(now=T0)
+            win = self._win()
+            stage = C3.FarmStage3D(fm, win, _FarmCanvas)
+        finally:
+            C3._webengine = orig
+        return stage, fm, win
+
+    def test_bridge_routing_and_queue(self):
+        stage, fm, win = self._fake_stage()
+        self.assertTrue(stage.is_3d)
+        page = stage._view.page()
+        stage.trigger_plot_fx(0, "+6 萝卜", "#51CF66", burst=True)    # 未就绪前排队
+        stage.start_idle()
+        self.assertEqual(page.js, [])
+        stage._on_loaded(True)
+        self.assertTrue(page.js[-1].startswith("window.MIYU3D&&MIYU3D.apply("))
+        state = json.loads(page.js[-1][len("window.MIYU3D&&MIYU3D.apply("):-1])
+        self.assertEqual(state["pet"]["species"], "cat")
+        page.on_msg(S3.BRIDGE_PREFIX + json.dumps({"t": "ready", "webgl": True}))
+        self.assertTrue(any("MIYU3D.fx(" in c for c in page.js))
+        self.assertIn("setMode('run')", page.js[-1])
+        hovered, clicked, quick = [], [], []
+        stage.plot_hovered.connect(hovered.append)
+        stage.plot_clicked.connect(clicked.append)
+        stage.quick_action_clicked.connect(quick.append)
+        page.on_msg(S3.BRIDGE_PREFIX + json.dumps({"t": "hover", "i": 2}))
+        page.on_msg(S3.BRIDGE_PREFIX + json.dumps({"t": "hover", "i": 15}))   # 超出显示范围 → 视为移出
+        page.on_msg(S3.BRIDGE_PREFIX + json.dumps({"t": "click", "i": 1}))
+        page.on_msg(S3.BRIDGE_PREFIX + json.dumps({"t": "quick", "act": "harvest"}))   # 没有成熟作物 → 忽略
+        page.on_msg("not a bridge message")
+        expect_hover = [2, -1] if S3.shown_plots(fm.unlocked_plots()) <= 15 else [2, 15]
+        self.assertEqual(hovered, expect_hover)
+        self.assertEqual(clicked, [1])
+        self.assertEqual(stage.selected_plot, 1)
+        self.assertEqual(quick, [])
+        stage.stop_timers()
+        self.assertIn("setMode('paused')", page.js[-1])
+        # 运行中显卡上下文丢失 → 原位切回 2D
+        view = stage._view
+        page.on_msg(S3.BRIDGE_PREFIX + json.dumps({"t": "lost"}))
+        self.assertFalse(stage.is_3d)
+        self.assertTrue(view.deleted)
+        self.assertTrue(win.fun["farm_3d_failed"])
+
+    def test_error_before_ready_falls_back(self):
+        stage, _fm, _win = self._fake_stage()
+        page = stage._view.page()
+        page.on_msg(S3.BRIDGE_PREFIX + json.dumps({"t": "error", "msg": "WebGL 不可用"}))
+        self.assertFalse(stage.is_3d)
+        self.assertIn("WebGL", stage.fallback_reason)
+
+    def test_farm_dialog_uses_2d_without_bundle_and_has_toggle(self):
+        from miyu import fun, storage
+        from miyu.farm.farm_widget import FarmDialog, _FarmCanvas
+        if os.path.isfile(os.path.join(ROOT, "assets", "farm3d", "farm3d.bundle.js")):
+            self.skipTest("本机已打包 3D 资源")
+        with tempfile.TemporaryDirectory() as tmp:
+            st = storage.AccountStore(tmp, os.path.join(tmp, "st"))
+
+            class _FakeWin:
+                def __init__(self) -> None:
+                    self.store = st
+                    self.pet_growth = fun.PetGrowth()
+                    self.game_muted = False
+                    self.fun = {"game_muted": False, "game_scale": 1.0, "game_opacity": 100}
+
+            win = _FakeWin()
+            dlg = FarmDialog(win)
+            self.assertIsInstance(dlg.canvas, _FarmCanvas)
+            self.assertTrue(hasattr(dlg, "btn_3d"))
+            dlg._toggle_3d()
+            self.assertIs(win.fun.get("farm_3d"), False)
+            dlg._toggle_3d()
+            self.assertIs(win.fun.get("farm_3d"), True)
+            self.assertNotIn("farm_3d_failed", win.fun)
+
+
+class AssetConsistencyTests(unittest.TestCase):
+    """网页端模型数据必须与 farm_config / fun.SPECIES 一致，宿主页不得引用任何网络资源。"""
+
+    def test_crop_table_matches_config(self):
+        js = _read("web", "farm3d", "src", "crops.js")
+        rows = re.findall(r"\['(\w+)', '([^']+)', '[^']+', '(#[0-9A-Fa-f]{6})', '(#[0-9A-Fa-f]{6})', '(\w+)', '(\w+)'\]", js)
+        self.assertEqual(len(rows), len(CFG.ALL_CROPS))
+        by = {r[0]: r for r in rows}
+        for c in CFG.ALL_CROPS:
+            self.assertIn(c.id, by)
+            _id, name, body, leaf, shape, soil = by[c.id]
+            self.assertEqual(name, c.name)
+            self.assertEqual(body.upper(), c.body_hex.upper())
+            self.assertEqual(leaf.upper(), c.leaf_hex.upper())
+            self.assertEqual(shape, c.shape)
+            self.assertEqual(soil, c.min_soil)
+
+    def test_soils_and_species_match(self):
+        props = _read("web", "farm3d", "src", "props.js")
+        for s in CFG.SOILS:
+            self.assertRegex(props, rf"{s.id}: \{{ name: '{s.name}'")
+        block = re.search(r"\nSPECIES = \{(.*?)\n\}", _read("miyu", "fun.py"), re.S).group(1)
+        species = re.findall(r'^\s+"(\w+)": \{"label"', block, re.M)
+        self.assertGreaterEqual(len(species), 7)
+        pets = _read("web", "farm3d", "src", "pets.js")
+        for sid in species:
+            self.assertRegex(pets, rf"\n  {sid}: \{{ label:")
+
+    def test_host_page_is_offline_and_bridge_matches(self):
+        html = _read("assets", "farm3d", "index.html")
+        self.assertIn('<script src="farm3d.bundle.js"></script>', html)
+        self.assertIsNone(re.search(r"(?:src|href)\s*=\s*\"(?:https?:)?//", html))
+        self.assertIn("connect-src 'none'", html)
+        embed = _read("web", "farm3d", "src", "embed.js")
+        self.assertIn(f"const PREFIX = '{S3.BRIDGE_PREFIX}'", embed)
+        for kind in set(re.findall(r"send\(\{ t: '(\w+)'", embed)):
+            self.assertIn(kind, S3._MSG_TYPES)
+        for f in ("kit.js", "crops.js", "props.js", "pets.js", "world.js", "toon.js"):
+            self.assertNotRegex(_read("web", "farm3d", "src", f), r"https?://")
+
+    def test_packaging_config(self):
+        spec = _read("MiYu.spec")
+        self.assertIn('"miyu.farm.farm_scene3d"', spec)
+        self.assertIn('"miyu.farm.farm_canvas3d"', spec)
+        self.assertIn("Qt6WebEngineCore.dll", spec)
+        self.assertIn("PySide6-Addons", _read("requirements.txt"))
+        ignore = _read(".gitignore")
+        self.assertIn("assets/farm3d/farm3d.bundle.js", ignore)
+        self.assertIn("web/farm3d/node_modules/", ignore)
+        self.assertIn("node build.mjs", _read("build.bat"))
+        self.assertIn('"three": "0.170.0"', _read("web", "farm3d", "package.json"))
+
+
+if __name__ == "__main__":
+    unittest.main()

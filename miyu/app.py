@@ -177,6 +177,13 @@ def main(argv=None) -> int:
     from .widgets import Bridge
     from . import motion
 
+    try:
+        # 萌宠小农场 3D 画面（Qt WebEngine）要求在创建 QApplication 之前开启共享 OpenGL 上下文；
+        # 只是设一个开关，不会加载 WebEngine，对其它界面没有影响
+        from PySide6.QtCore import QCoreApplication, Qt
+        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    except Exception:
+        pass
     app = QApplication(sys.argv[:1])
     app.setApplicationName("MiYu")
     app.setQuitOnLastWindowClosed(False)      # 窗口被老板键隐藏时,关掉弹窗不能让程序退出

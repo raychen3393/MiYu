@@ -33,17 +33,10 @@ from .farm_model import FarmModel, FarmPlot
 from .farm_p2p import FarmP2PService
 from .farm_render_crops import paint_crop_on_mound, paint_plot_floating_badge
 from .farm_render_scene import build_scenic_backdrop, paint_live_scenic_fx, paint_soil_mound
+from .farm_scene3d import fmt_secs, hover_tip, plot_badge, quick_action, sign_text
 
 
-def _fmt_secs(sec: float) -> str:
-    s = max(0, int(math.ceil(sec)))
-    if s <= 0:
-        return "已成熟"
-    if s >= 3600:
-        return f"{s // 3600}h{(s % 3600) // 60:02d}m"
-    if s >= 60:
-        return f"{s // 60}m{s % 60:02d}s"
-    return f"{s}s"
+_fmt_secs = fmt_secs   # 与 3D 画布共用同一份格式化
 
 
 class _FarmCanvas(QWidget):
@@ -251,12 +244,12 @@ class _FarmCanvas(QWidget):
             self.update()
 
     # ---------------------------------------------------------------- 绘本田园全景缓存与守护宠铭牌
-    def _ensure_backdrop(self, dark: bool, decor_eq: dict[str, str], sign_text: str, grid_dim: int):
-        key = (dark, tuple(sorted(decor_eq.items())), sign_text, grid_dim, self.W, self.H)
+    def _ensure_backdrop(self, dark: bool, decor_eq: dict[str, str], sign: str, grid_dim: int):
+        key = (dark, tuple(sorted(decor_eq.items())), sign, grid_dim, self.W, self.H)
         if self._bg_cache_key != key or self._bg_pixmap is None:
             oy = self.ORIGIN_Y + (26.0 if grid_dim == 3 else 0.0)
             self._bg_pixmap = build_scenic_backdrop(
-                self.W, self.H, dark, decor_eq, sign_text,
+                self.W, self.H, dark, decor_eq, sign,
                 grid_dim, self.ORIGIN_X, oy, self.STEP_X, self.STEP_Y, self.TILE_W, self.TILE_H,
                 base_font=self.font(),
             )
@@ -383,30 +376,10 @@ class _FarmCanvas(QWidget):
             mut = str(pub_plot.get("vm") or "")
             paint_crop_on_mound(p, cx, cy, cid, st, oc, mut, self._phase, bounce=bounce)
 
-            if st == "mature" and oc != "dead":
-                is_giant = oc in ("giant", "mutation")
-                prot = float(pub_plot.get("prot", 0.0) or 0.0)
-                left = int(pub_plot.get("left", 0) or 0)
-                can_s = bool(pub_plot.get("can", False))
-                mine = bool(pub_plot.get("mine", False))
-                if prot > 0.0:
-                    return {"cx": cx, "cy": cy, "kind": "protect", "text": f"🛡️{_fmt_secs(prot)}", "giant": is_giant}
-                if can_s:
-                    if rem_daily_steal <= 0:
-                        return {"cx": cx, "cy": cy, "kind": "empty_steal", "text": "今日已偷满", "giant": is_giant}
-                    return {"cx": cx, "cy": cy, "kind": "dew" if is_giant else "steal",
-                            "text": "采露珠" if is_giant else "可偷", "giant": is_giant}
-                if left <= 0:
-                    return {"cx": cx, "cy": cy, "kind": "empty_steal", "text": "🚫已偷光", "giant": is_giant}
-                if mine:
-                    return {"cx": cx, "cy": cy, "kind": "empty_steal", "text": "✓已顺满", "giant": is_giant}
-                return None
-            if st == "mature" and oc == "dead":
-                return {"cx": cx, "cy": cy, "kind": "dead", "text": "🥀枯死", "giant": False}
-            if pub_plot.get("can_w"):
-                return {"cx": cx, "cy": cy, "kind": "water", "text": "帮浇", "giant": False}
-            rem_s = float(pub_plot.get("rem", 0.0) or 0.0)
-            return {"cx": cx, "cy": cy, "kind": "timer", "text": _fmt_secs(rem_s), "giant": False}
+            b = plot_badge(self.model, idx, now, self.visit_snap, rem_daily_steal, pub_plot=pub_plot)
+            if b is not None:
+                b.update({"cx": cx, "cy": cy})
+            return b
 
         # 自家农场
         pl = self.model.plots[idx]
@@ -422,56 +395,24 @@ class _FarmCanvas(QWidget):
         st = pl.stage(now)
         paint_crop_on_mound(p, cx, cy, pl.crop_id, st, pl.outcome, pl.mutation, self._phase, bounce=bounce)
 
-        if st == "mature":
-            if pl.outcome == "dead":
-                return {"cx": cx, "cy": cy, "kind": "dead", "text": "🥀铲除", "giant": False}
-            is_giant = pl.outcome in ("giant", "mutation")
-            lbl = "可摘" if pl.stolen_qty <= 0 else f"摘(-{pl.stolen_qty})"
-            return {"cx": cx, "cy": cy, "kind": "harvest", "text": lbl, "giant": is_giant}
-        rem_s = pl.remaining_secs(now)
-        cur_si = pl.stage_index(now)
-        need_w = (cur_si not in pl.watered_stages)
-        txt = f"💧{_fmt_secs(rem_s)}" if need_w else _fmt_secs(rem_s)
-        return {"cx": cx, "cy": cy, "kind": "timer", "text": txt, "giant": False}
+        b = plot_badge(self.model, idx, now, None, rem_daily_steal)
+        if b is not None:
+            b.update({"cx": cx, "cy": cy})
+        return b
 
     def _paint_quick_action_button(self, p: QPainter, now: float, rem_daily_steal: int) -> None:
         """绘制图二底部的圆润主操作大按钮（⭐一键收获 / 🖐一键偷菜 / 🚫今日已偷满 / 💧一键帮浇）。"""
-        act = ""
-        ico = ""
-        label_txt = ""
-        col_top = QColor("#FFE066")
-        col_bot = QColor("#F08C00")
-        disabled = False
-
-        if self.visit_snap is not None:
-            plots = self.visit_snap.get("plots") or []
-            n_steal = sum(1 for x in plots if isinstance(x, dict) and x.get("st") == "mature" and x.get("can"))
-            n_water = sum(1 for x in plots if isinstance(x, dict) and x.get("can_w"))
-            if n_steal > 0:
-                if rem_daily_steal <= 0:
-                    act = ""
-                    ico = "🚫"
-                    label_txt = "今日已偷满"
-                    col_top, col_bot = QColor("#ADB5BD"), QColor("#6C757D")
-                    disabled = True
-                else:
-                    act = "steal_all"
-                    ico = "🖐"
-                    label_txt = f"一键偷菜({n_steal})"
-                    col_top, col_bot = QColor("#FF922B"), QColor("#E03131")
-            elif n_water > 0:
-                act = "water_all_friend"
-                ico = "💧"
-                label_txt = f"一键帮浇({n_water})"
-                col_top, col_bot = QColor("#4DABF7"), QColor("#1971C2")
-        else:
-            unlocked = self.model.unlocked_plots()
-            n_mat = sum(1 for i in range(unlocked) if not self.model.plots[i].empty and self.model.plots[i].is_mature(now))
-            if n_mat > 0:
-                act = "harvest"
-                ico = "⭐"
-                label_txt = f"一键收获({n_mat})"
-                col_top, col_bot = QColor("#8CE99A"), QColor("#2F9E44")
+        q = quick_action(self.model, self.visit_snap, now, rem_daily_steal)
+        act = q["act"] if q else ""
+        ico = q["ico"] if q else ""
+        label_txt = q["label"] if q else ""
+        disabled = bool(q and q["disabled"])
+        col_top, col_bot = {
+            "harvest": (QColor("#8CE99A"), QColor("#2F9E44")),
+            "steal": (QColor("#FF922B"), QColor("#E03131")),
+            "water": (QColor("#4DABF7"), QColor("#1971C2")),
+            "disabled": (QColor("#ADB5BD"), QColor("#6C757D")),
+        }.get(q["kind"] if q else "", (QColor("#FFE066"), QColor("#F08C00")))
 
         if not label_txt:
             self._quick_btn_rect = None
@@ -516,17 +457,15 @@ class _FarmCanvas(QWidget):
         fc = CFG.daily_forecast()
 
         decor_eq = (self.visit_snap.get("decor_eq") or {}) if self.visit_snap is not None else self.model.decor_equipped
+        sign = sign_text(self.visit_snap, fc)
         if self.visit_snap is not None:
-            sign_text = f"{str(self.visit_snap.get('nick') or '好友')[:5]}农庄"
             guard_pet = self.visit_snap.get("pet") if isinstance(self.visit_snap.get("pet"), dict) else {"species": "cat", "name": "萌宠", "level": 1}
         else:
-            w_sign = {"bright": "艳阳高照", "dew": "甘露降临", "drought": "防旱护苗"}.get(fc["weather_id"], "勤劳致富")
-            sign_text = w_sign
             guard_pet = self.my_pet_info
 
         # 1) 离屏缓存静态田园全景背景
         dim = self.grid_dim()
-        bg_pm = self._ensure_backdrop(dark, decor_eq, sign_text, dim)
+        bg_pm = self._ensure_backdrop(dark, decor_eq, sign, dim)
         p.drawPixmap(0, 0, bg_pm)
 
         # 2) 动态轻盈田园点缀（青烟、游鱼、风车、萤火虫、窝边守田萌宠）
@@ -596,48 +535,8 @@ class _FarmCanvas(QWidget):
             self._paint_chase_anim(p)
 
         # 8) 悬停信息浮条（置于天空顶部，绝不遮挡农田和底部按钮）
-        if 0 <= self.hover_plot < unlocked:
-            tip = ""
-            if self.visit_snap is not None:
-                pub = next((x for x in (self.visit_snap.get("plots") or []) if x.get("i") == self.hover_plot), None)
-                if pub and pub.get("st") != "empty":
-                    cr = CFG.CROP_BY_ID.get(pub.get("c", ""))
-                    cname = f"{cr.ico}{cr.name}" if cr else "作物"
-                    if pub.get("st") == "mature":
-                        sq = int(pub.get("sq", max(0, CFG.MAX_STOLEN_PER_PLOT - int(pub.get("left", 0) or 0))) or 0)
-                        max_sq = int(pub.get("max_sq", CFG.MAX_STOLEN_PER_PLOT) or CFG.MAX_STOLEN_PER_PLOT)
-                        my_sq = int(pub.get("my_sq", 0) or 0)
-                        if pub.get("can"):
-                            if rem_daily_steal <= 0:
-                                tip = f"#{self.hover_plot + 1} {cname} · 🚫 今日已偷满 {CFG.MAX_STEAL_DAILY_TOTAL} 次（已被偷 {sq}/{max_sq} 份）"
-                            else:
-                                tip = (f"#{self.hover_plot + 1} {cname} · 点击顺走 1 份（已被偷 {sq}/{max_sq} 份 · "
-                                       f"你已顺 {my_sq}/{CFG.MAX_STEAL_PER_PLOT_PER_THIEF} · 今日剩 {rem_daily_steal} 次）")
-                        elif float(pub.get("prot", 0) or 0) > 0:
-                            tip = f"#{self.hover_plot + 1} {cname} · 🛡️ 保护期中（剩余 {_fmt_secs(float(pub.get('prot', 0) or 0))}）"
-                        else:
-                            tip = f"#{self.hover_plot + 1} {cname} · 已被偷 {sq}/{max_sq} 份（已顺满或被偷光）"
-                    else:
-                        w_hint = " · 点击可💧帮浇(-5%)" if pub.get("can_w") else ""
-                        tip = f"#{self.hover_plot + 1} {cname} 成长中 · 剩余 {_fmt_secs(float(pub.get('rem', 0) or 0))}{w_hint}"
-                else:
-                    tip = f"#{self.hover_plot + 1} 好友空地"
-            else:
-                pl = self.model.plots[self.hover_plot]
-                soil_id = pl.soil if not pl.empty else pl.last_soil
-                soil = CFG.SOIL_BY_ID[soil_id]
-                surv = int(round((soil.survival + (fc["normal_surv_delta"] if soil.id == "normal" else 0.0)) * 100))
-                giant = int(round((soil.giant_rate + fc["giant_bonus"]) * 100))
-                if pl.empty:
-                    tip = f"#{pl.idx + 1} 空地 · 下次默认:{soil.name} | 存活 {surv}% · 巨型 {giant}%"
-                else:
-                    cr = CFG.CROP_BY_ID[pl.crop_id]
-                    mlv = self.model.mastery_level(cr.id)
-                    rem = _fmt_secs(pl.remaining_secs(now))
-                    ft_s = {"normal": "普通肥", "super": "高级肥"}.get(pl.fertilized, "未施肥")
-                    st_s = f" · 已被偷 {pl.stolen_qty}/{CFG.MAX_STOLEN_PER_PLOT} 份" if pl.stolen_qty > 0 else ""
-                    tip = (f"#{pl.idx + 1} {cr.ico}{cr.name}({rem}) · {soil.name} · 💧{len(pl.watered_stages)}/3 友{len(pl.watered_by)}/2 "
-                           f"· {ft_s} · 熟练Lv.{mlv}{st_s}")
+        tip = hover_tip(self.model, self.visit_snap, self.hover_plot, now, rem_daily_steal, fc)
+        if tip:
             p.setPen(QPen(QColor(255, 255, 255, 130), 1.0))
             p.setBrush(QColor(18, 24, 38, 212) if dark else QColor(255, 255, 255, 236))
             p.drawRoundedRect(QRectF(14, 10, self.W - 28, 25), 11, 11)
@@ -649,6 +548,18 @@ class _FarmCanvas(QWidget):
             p.drawText(QRectF(22, 10, self.W - 44, 25), tip,
                        QTextOption(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter))
         p.end()
+
+
+def _make_canvas(model, win, parent):
+    """优先使用 3D 卡通画布（本机支持且未关闭时），否则使用 2D 绘本画布；3D 运行中出错会在原位自动切回 2D。"""
+    try:
+        from .farm_canvas3d import FarmStage3D, farm3d_available
+        ok, _why = farm3d_available(win)
+        if ok:
+            return FarmStage3D(model, win, _FarmCanvas, parent)
+    except Exception:                                   # noqa: BLE001
+        pass
+    return _FarmCanvas(model, parent)
 
 
 class FarmDialog(Dialog):
@@ -704,6 +615,8 @@ class FarmDialog(Dialog):
         top.addStretch(1)
         self.weather_lab = label("", "fileSub")
         top.addWidget(self.weather_lab)
+        self.btn_3d = button("🎨3D", "", self._toggle_3d)
+        top.addWidget(self.btn_3d)
         self.friends_btn = button("👥 好友", "", self._toggle_drawer)
         top.addWidget(self.friends_btn)
         self.mute_btn = make_game_mute_btn(win, self)
@@ -731,8 +644,10 @@ class FarmDialog(Dialog):
         lay.addWidget(self.visit_bar)
 
         # ---- 45° 绘本田园风 2.5D 画布
-        self.canvas = _FarmCanvas(self.model, self)
+        self.canvas = _make_canvas(self.model, win, self)
         self.canvas.my_pet_info = self._my_pet_info()
+        if hasattr(self.canvas, "fell_back"):
+            self.canvas.fell_back.connect(self._on_3d_fell_back)
         self.canvas.plot_clicked.connect(self._on_plot_click)
         self.canvas.quick_action_clicked.connect(self._on_canvas_quick_action)
         lay.addWidget(self.canvas, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -864,10 +779,53 @@ class FarmDialog(Dialog):
         self._sync_hud()
         self._rebuild_friends()
         self._arcade_tools = install_arcade_window_tools(self, self.canvas, win, top)
+        self._sync_3d_btn()
+        if getattr(self.canvas, "fallback_reason", ""):
+            self._on_3d_fell_back(self.canvas.fallback_reason)
         self.canvas.start_idle()
 
         if visit_peer:
             self.visit_friend(visit_peer)
+
+    # ---------------------------------------------------------------- 3D 卡通画面开关
+    def _sync_3d_btn(self) -> None:
+        try:
+            from .farm_canvas3d import farm3d_available
+            capable, why = farm3d_available(None)
+        except Exception:                               # noqa: BLE001
+            capable, why = False, "3D 模块加载失败"
+        fun = getattr(self.win, "fun", None)
+        wants = not (isinstance(fun, dict) and (fun.get("farm_3d") is False or fun.get("farm_3d_failed")))
+        showing = bool(getattr(self.canvas, "is_3d", False))
+        self.btn_3d.setEnabled(capable)
+        self.btn_3d.setText("🎨3D" if wants and capable else "🎨2D")
+        if not capable:
+            self.btn_3d.setToolTip(f"3D 卡通画面不可用：{why}（当前使用 2D 绘本画面）")
+        elif showing:
+            self.btn_3d.setToolTip("当前：3D 卡通画面 · 点击改用 2D 绘本画面（重新打开农场后生效）")
+        elif wants:
+            self.btn_3d.setToolTip("已选择 3D 卡通画面 · 重新打开农场后生效")
+        else:
+            self.btn_3d.setToolTip("当前：2D 绘本画面 · 点击改用 3D 卡通画面（重新打开农场后生效）")
+
+    def _toggle_3d(self) -> None:
+        fun = getattr(self.win, "fun", None)
+        if not isinstance(fun, dict):
+            return
+        wants = not (fun.get("farm_3d") is False or fun.get("farm_3d_failed"))
+        if wants:
+            fun["farm_3d"] = False
+            self.status_lab.setText("🎨 已改用 2D 绘本画面，关掉农场再打开即可生效~")
+        else:
+            fun["farm_3d"] = True
+            fun.pop("farm_3d_failed", None)
+            self.status_lab.setText("🎨 已改用 3D 卡通画面，关掉农场再打开即可生效~")
+        self._sync_3d_btn()
+
+    def _on_3d_fell_back(self, reason: str) -> None:
+        self.status_lab.setText(f"🎨 3D 画面暂不可用（{reason}），已自动换成 2D 绘本画面，可点顶栏「🎨」重试~")
+        if hasattr(self, "btn_3d"):
+            self._sync_3d_btn()
 
     # ---------------------------------------------------------------- 功耗与老板键接口
     def boss_pause(self) -> None:

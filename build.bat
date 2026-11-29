@@ -29,6 +29,17 @@ rem 编译超轻量 Uninstall.exe 并放进 assets（自动内置进 MiYu.exe，
 if exist "%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" (
   "%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /utf8output /optimize+ /target:winexe /win32icon:assets\icon.ico /win32manifest:tools\uninstall.manifest /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:assets\Uninstall.exe tools\uninstall.cs
 )
+rem 萌宠小农场 3D 画面：有 Node.js 就重新打包前端脚本；没有也不影响打包，农场会自动使用 2D 画面
+where node >nul 2>nul
+if errorlevel 1 (
+  echo 没找到 Node.js，跳过萌宠小农场 3D 画面打包，农场将使用 2D 画面。需要 3D 请先安装 Node.js 18 以上：https://nodejs.org/
+) else (
+  pushd web\farm3d
+  call npm install --no-audit --no-fund
+  if not errorlevel 1 call node build.mjs
+  if errorlevel 1 echo 3D 画面打包失败，本次 exe 的农场将使用 2D 画面，请把上面的报错截图发给我
+  popd
+)
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean MiYu.spec
 if errorlevel 1 goto buildfail
 rem 给 exe 加上发布签名,并确认签完还能正常启动;不行就保留没签名的版本(只是不参与自动更新)

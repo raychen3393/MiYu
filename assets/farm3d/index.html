@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; worker-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>萌宠小农场 3D</title>
+<style>
+/* 密语 · 萌宠小农场 3D 卡通画面宿主页（本地离线，脚本由 farm3d.bundle.js 提供）
+   尺寸以 680×436 为基准，html 字号随同比例缩放，所有提示层用 rem 跟着放大缩小 */
+*{box-sizing:border-box;margin:0}
+html,body{width:100%;height:100%;overflow:hidden;background:transparent;user-select:none;-webkit-user-select:none}
+body{font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;color:#3b2d26}
+#stage{position:absolute;inset:0;border-radius:1.1rem;overflow:hidden;--sky-a:#bfe6ff;--sky-b:#effaff;
+  background:linear-gradient(180deg,var(--sky-a),var(--sky-b))}
+#stage.night::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.8;
+  background-image:radial-gradient(1.5px 1.5px at 12% 18%,#fff 50%,transparent 51%),radial-gradient(1.2px 1.2px at 28% 8%,#fff 50%,transparent 51%),
+  radial-gradient(1.6px 1.6px at 47% 14%,#fff 50%,transparent 51%),radial-gradient(1.2px 1.2px at 63% 6%,#fff 50%,transparent 51%),
+  radial-gradient(1.4px 1.4px at 78% 20%,#fff 50%,transparent 51%),radial-gradient(1.2px 1.2px at 90% 9%,#fff 50%,transparent 51%)}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#badges,#pops{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.badge{position:absolute;left:0;top:0;padding:.14rem .5rem;border-radius:99rem;font-size:.7rem;font-weight:700;white-space:nowrap;
+  background:rgba(255,255,255,.95);color:#3b2d26;box-shadow:0 .12rem .35rem rgba(59,45,38,.22);border:.09rem solid #fff}
+.badge.k-harvest{background:#fff3bf;border-color:#ffd43b;color:#7a5200}
+.badge.k-steal{background:#ffe8cc;border-color:#ffa94d;color:#8a3c00}
+.badge.k-dew{background:#ffdeeb;border-color:#f783ac;color:#a61e4d}
+.badge.k-water{background:#e3fafc;border-color:#66d9e8;color:#0b7285}
+.badge.k-protect{background:#e7f5ff;border-color:#74c0fc;color:#1864ab}
+.badge.k-dead,.badge.k-empty_steal{background:#f1f3f5;color:#6c757d}
+.badge.hot{outline:.12rem solid #ff8c42}
+.pop{position:absolute;left:0;top:0;font-weight:900;font-size:.82rem;white-space:nowrap;
+  text-shadow:0 .09rem 0 #3b2d26,0 -.06rem 0 #3b2d26,.06rem 0 0 #3b2d26,-.06rem 0 0 #3b2d26}
+.pop.big{font-size:1.02rem}
+#tip{position:absolute;left:.85rem;right:.85rem;top:.6rem;padding:.32rem .8rem;border-radius:.7rem;font-size:.7rem;font-weight:600;
+  background:rgba(255,255,255,.93);color:#212529;box-shadow:0 .12rem .45rem rgba(59,45,38,.15);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#stage.night #tip{background:rgba(18,24,38,.85);color:#f8f9fa}
+#tip[hidden],#quick[hidden],#guard[hidden]{display:none}
+#guard{position:absolute;left:0;top:0;padding:.12rem .55rem;border-radius:.55rem;font-size:.58rem;font-weight:700;color:#ffd43b;
+  background:rgba(28,34,48,.82);border:.06rem solid rgba(255,255,255,.6);white-space:nowrap;pointer-events:none}
+#quick{position:absolute;left:50%;bottom:.55rem;transform:translateX(-50%);min-height:2.1rem;padding:0 1.3rem;border-radius:99rem;
+  border:.14rem solid #fff9db;color:#fff;font:inherit;font-size:.78rem;font-weight:900;cursor:pointer;
+  background:linear-gradient(180deg,#ffe066,#f08c00);box-shadow:0 .2rem 0 rgba(0,0,0,.22);text-shadow:0 .06rem 0 rgba(0,0,0,.2)}
+#quick.k-harvest{background:linear-gradient(180deg,#8ce99a,#2f9e44)}
+#quick.k-steal{background:linear-gradient(180deg,#ff922b,#e03131)}
+#quick.k-water{background:linear-gradient(180deg,#4dabf7,#1971c2)}
+#quick.k-disabled,#quick:disabled{background:linear-gradient(180deg,#adb5bd,#6c757d);border-color:#dee2e6;cursor:default}
+#quick:not(:disabled):hover{transform:translateX(-50%) scale(1.04)}
+#quick:not(:disabled):active{transform:translateX(-50%) translateY(.12rem)}
+#reset{position:absolute;right:.55rem;bottom:.55rem;width:1.9rem;height:1.9rem;border-radius:50%;border:.1rem solid #fff;
+  background:rgba(255,255,255,.85);color:#3b2d26;font-size:.95rem;font-weight:900;cursor:pointer;box-shadow:0 .12rem .35rem rgba(0,0,0,.18)}
+#stage.night #reset{background:rgba(24,30,52,.75);color:#f1f3f5}
+button:focus{outline:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="scene"></canvas>
+  <div id="badges"></div>
+  <div id="pops"></div>
+  <div id="guard" hidden></div>
+  <div id="tip" hidden></div>
+  <button id="quick" type="button" hidden></button>
+  <button id="reset" type="button" title="复位视角">⟲</button>
+</div>
+<script src="farm3d.bundle.js"></script>
+</body>
+</html>

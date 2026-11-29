@@ -15,3 +15,8 @@ release_key*
 
 # 打包时内置的二进制附件（由 build.bat 生成）
 assets/Uninstall.exe
+assets/farm3d/farm3d.bundle.js
+assets/farm3d/THREE-LICENSE.txt
+
+# 萌宠小农场 3D 画面的前端依赖（npm install 生成）
+web/farm3d/node_modules/
