@@ -2,7 +2,7 @@
 // 与 MiYu 内嵌版共用 world.js 及全部资产模块；画面状态由本文件按与软件相同的格式模拟生成。
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createStrokedToon } from './toon.js';
+import { createPainterlyLook } from './look-painterly.js';
 import { makeKit, CAM_AZIMUTH } from './kit.js';
 import { createWorld } from './world.js';
 import { CROP_BY_ID, FORM_NAMES } from './crops.js';
@@ -85,9 +85,9 @@ function stateAt(t) {
 
 // ---------------------------------------------------------------- 渲染器与镜头
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-const look = createStrokedToon(renderer);
+const look = createPainterlyLook(renderer, { quality: 'high', style: 'clay' });   // 与软件内 4.4 画面一致
 const K = makeKit(look);
-const world = createWorld(K);
+const world = createWorld(K, look, { high: true });
 const FOV = 26;
 const ELEV = 30 * Math.PI / 180;
 const TARGET = new THREE.Vector3(0, 0.45, 0.2);
@@ -109,7 +109,7 @@ function resetView() {
 let sized = false;
 new ResizeObserver(() => {
   const w = Math.max(1, stage.clientWidth), h = Math.max(1, stage.clientHeight);
-  renderer.setSize(w, h, false);
+  look.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   fitDist = fit(camera.aspect);

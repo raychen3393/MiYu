@@ -70,17 +70,18 @@ class WarehouseDialog(Dialog):
 
         self.bl.addWidget(label("✨ 巨型与稀有变异藏品（单独陈列）", "section"))
         if not self.model.special_inv:
-            self.bl.addWidget(label("暂无巨型或稀有变异作物，租沃土以上土地冲击 10× / 30× 超级大丰收！", "faint"))
+            self.bl.addWidget(label("暂无巨型或稀有变异作物，租沃土以上土地冲击巨型（10 倍）和变异（最高 50 倍）大丰收！", "faint"))
         else:
             for it in list(self.model.special_inv):
                 cr = CFG.CROP_BY_ID[it["crop"]]
                 val = int(round(it["base_value"] * self.model.price_multiplier(cr.id, day)))
-                fname = CFG.FORM_NAMES.get(it["form"], it["form"])
+                giant, traits = CFG.item_variant(it)
+                fname = CFG.variant_name(giant, traits)
                 row_f = QFrame(self.box)
                 row_f.setObjectName("plainCard")
                 rl = QHBoxLayout(row_f)
                 rl.setContentsMargins(10, 6, 10, 6)
-                tag = "🌈" if it["form"] in CFG.MUTATION_FORMS else "✨"
+                tag = CFG.TRAIT_ICONS.get(traits[0], "🌈") if traits else "✨"
                 rl.addWidget(label(f"{tag} 【{fname}】{cr.ico}{cr.name} · 估值 {val:,} 💰", "cardTitle"), 1)
                 rl.addWidget(button("出售", "primary", lambda _=False, u=it["uid"]: self._sell_special(u), 64))
                 self.bl.addWidget(row_f)
@@ -126,8 +127,119 @@ class WarehouseDialog(Dialog):
             self._rebuild()
 
 
+class GalleryDialog(Dialog):
+    """4.4 个人展览馆：最多 24 个展位。展出时从仓库拿出 1 份收成，撤展时原样放回仓库；好友串门可以看到。
+    readonly_list 不为 None 时是串门查看好友的展览馆（只看不改）。"""
+
+    def __init__(self, parent, model: FarmModel, on_change=None, *, readonly_list: list | None = None,
+                 owner: str = "我") -> None:
+        super().__init__(parent, "个人展览馆")
+        self.model = model
+        self.on_change = on_change
+        self.readonly = readonly_list is not None
+        self.ro_list = readonly_list or []
+        self.owner = str(owner or "我")[:12]
+        self.setFixedWidth(560)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+        self.title_lab = label("", "dialogTitle")
+        lay.addWidget(self.title_lab)
+        lay.addWidget(label("巨型、变异和高级作物都可以摆进来展示，好友串门时能看到（3D 画面里点「🏛️ 展览馆」进去逛）。"
+                            "展出时从仓库拿出 1 份，撤展时原样放回仓库，不会丢。" if not self.readonly else
+                            "好友的展品只能看，不能拿走哦。", "faint", wrap=True))
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFixedHeight(360)
+        self.box = QWidget()
+        self.bl = QVBoxLayout(self.box)
+        self.bl.setContentsMargins(6, 6, 6, 6)
+        self.bl.setSpacing(6)
+        self.scroll.setWidget(self.box)
+        lay.addWidget(self.scroll)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        foot.addWidget(button("关闭", "primary", self.accept, 80))
+        lay.addLayout(foot)
+        self._rebuild()
+
+    def _row(self, text: str, btn_text: str = "", cb=None, kind: str = "") -> None:
+        row_f = QFrame(self.box)
+        row_f.setObjectName("plainCard")
+        rl = QHBoxLayout(row_f)
+        rl.setContentsMargins(10, 6, 10, 6)
+        rl.addWidget(label(text, "fileSub"), 1)
+        if btn_text and cb is not None:
+            rl.addWidget(button(btn_text, kind, cb, 72))
+        self.bl.addWidget(row_f)
+
+    def _rebuild(self) -> None:
+        while self.bl.count():
+            it = self.bl.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        if self.readonly:
+            items = []
+            for e in self.ro_list[:CFG.GALLERY_SLOTS]:
+                if isinstance(e, dict) and e.get("c") in CFG.CROP_BY_ID:
+                    items.append((e["c"], e.get("z") == "g", CFG.clean_traits(e.get("t"))))
+            self.title_lab.setText(f"🏛️ {self.owner}的展览馆 · {len(items)}/{CFG.GALLERY_SLOTS} 个展位")
+            if not items:
+                self.bl.addWidget(label("还没有摆出任何展品~", "faint"))
+            for cid, giant, traits in items:
+                cr = CFG.CROP_BY_ID[cid]
+                vn = CFG.variant_name(giant, traits)
+                self._row(f"{cr.ico} {cr.name}" + ("" if vn == "普通" else f" · 【{vn}】"))
+            self.bl.addStretch(1)
+            return
+
+        m = self.model
+        self.title_lab.setText(f"🏛️ 我的展览馆 · {len(m.gallery)}/{CFG.GALLERY_SLOTS} 个展位")
+        self.bl.addWidget(label("🏛️ 正在展出", "section"))
+        if not m.gallery:
+            self.bl.addWidget(label("还没有展品，从下面的仓库里挑几件摆进来吧~", "faint"))
+        for e in list(m.gallery):
+            cr = CFG.CROP_BY_ID[e["crop"]]
+            vn = CFG.variant_name(e.get("size") == "giant", e.get("traits") or [])
+            self._row(f"{cr.ico} {cr.name}" + ("" if vn == "普通" else f" · 【{vn}】"), "撤展", lambda _=False, u=e["uid"]: self._remove(u))
+
+        full = m.gallery_full()
+        self.bl.addWidget(label("📦 仓库里可以展出的收成" + ("（展位已满，先撤下一件）" if full else ""), "section"))
+        any_cand = False
+        for it in list(m.special_inv):
+            cr = CFG.CROP_BY_ID[it["crop"]]
+            giant, traits = CFG.item_variant(it)
+            any_cand = True
+            self._row(f"{CFG.TRAIT_ICONS.get(traits[0], '✨') if traits else '✨'} 【{CFG.variant_name(giant, traits)}】{cr.ico}{cr.name}",
+                      "" if full else "展出", None if full else (lambda _=False, u=it["uid"]: self._add_special(u)), "primary")
+        rank = {r[0]: r[3] for r in CFG.RARITIES}
+        for cid, qty in sorted(m.normal_inv.items(), key=lambda kv: (-rank.get(CFG.CROP_BY_ID[kv[0]].rarity, 0), -CFG.CROP_BY_ID[kv[0]].unit_price)):
+            cr = CFG.CROP_BY_ID[cid]
+            any_cand = True
+            r_name = CFG.RARITY_BY_ID[cr.rarity][1]
+            self._row(f"{cr.ico} {cr.name} · {r_name} · 仓库 ×{qty}",
+                      "" if full else "展出 1 份", None if full else (lambda _=False, c=cid: self._add_normal(c)))
+        if not any_cand:
+            self.bl.addWidget(label("仓库是空的，先去收获吧~", "faint"))
+        self.bl.addStretch(1)
+
+    def _changed(self, ok: bool, msg: str) -> None:
+        if ok and self.on_change:
+            self.on_change(msg)
+        self._rebuild()
+
+    def _add_normal(self, cid: str) -> None:
+        self._changed(*self.model.add_exhibit_normal(cid))
+
+    def _add_special(self, uid: str) -> None:
+        self._changed(*self.model.add_exhibit_special(uid))
+
+    def _remove(self, uid: str) -> None:
+        self._changed(*self.model.remove_exhibit(uid))
+
+
 class CodexDialog(Dialog):
-    """作物图鉴弹窗：按「作物 × 5 形态（普通/巨型/彩虹/双生/发光）」展示收集进度与熟练度。"""
+    """作物图鉴弹窗：按「作物 × 9 形态」展示收集进度与熟练度（集齐奖励仍按原 5 种形态计算）。"""
 
     def __init__(self, parent, model: FarmModel) -> None:
         super().__init__(parent, "作物图鉴与熟练度")
@@ -142,7 +254,8 @@ class CodexDialog(Dialog):
             f"📖 作物图鉴 · 已收集 {got_slots}/{total_slots} 形态 · 集齐全形态 {len(model.codex_completed)}/{len(CFG.ALL_CROPS)} 种",
             "dialogTitle",
         ))
-        lay.addWidget(label("集齐任意作物全部 5 种形态，立奖 15,000💰 + 2 张宠物扭蛋券！熟练度每级 -1% 成长时长、+1% 售价。", "faint", wrap=True))
+        lay.addWidget(label("集齐任意作物的普通、巨型、彩虹、双生、发光 5 种形态，立奖 15,000💰 + 2 张宠物扭蛋券！"
+                            "冰晶、熔岩、黄金、星月是 4.4 新增的收藏形态（首次种出也有奖励）。熟练度每级 -1% 成长时长、+1% 售价。", "faint", wrap=True))
 
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
@@ -163,9 +276,11 @@ class CodexDialog(Dialog):
             r_name = CFG.RARITY_BY_ID[cr.rarity][1]
             cl.addWidget(label(f"{cr.ico} {cr.name}{pool_tag} · {r_name} · 熟练 Lv.{mlv}", "cardTitle"))
             marks = []
-            for fkey, short in (("normal", "普通"), ("giant", "巨型"), ("rainbow", "彩虹"), ("twin", "双生"), ("glow", "发光")):
+            for fkey in CFG.ALL_CODEX_FORMS:
+                short = {"normal": "普通", "giant": "巨型"}.get(fkey) or CFG.TRAIT_SHORT[fkey]
                 marks.append(f"{'✅' if fkey in got else '⬜'}{short}")
-            cl.addWidget(label("  ".join(marks), "fileSub"))
+            cl.addWidget(label("  ".join(marks[:5]), "fileSub"))
+            cl.addWidget(label("  ".join(marks[5:]), "fileSub"))
             grid.addWidget(card, idx // 2, idx % 2)
         scroll.setWidget(box)
         lay.addWidget(scroll)

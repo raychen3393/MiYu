@@ -81,12 +81,15 @@ class Scene3DStateTests(unittest.TestCase):
         self.assertTrue(st3["plots"][0]["withered"])
 
     def test_outcome_to_visual_form(self):
-        self.assertEqual(S3._visual("mature", "giant", ""), (3, "giant", False))
-        self.assertEqual(S3._visual("mature", "mutation", "glow"), (3, "glow", False))
-        self.assertEqual(S3._visual("mature", "mutation", "bogus"), (3, "rainbow", False))
-        self.assertEqual(S3._visual("dead", "dead", ""), (3, "normal", True))
-        self.assertEqual(S3._visual("growing", "giant", ""), (2, "normal", False))   # 成熟前不泄露结果
-        self.assertEqual(S3._visual("seed", "", ""), (0, "normal", False))
+        self.assertEqual(S3._visual("mature", "giant", ""), (3, "giant", False, "giant", []))
+        self.assertEqual(S3._visual("mature", "mutation", "glow"), (3, "glow", False, "normal", ["glow"]))
+        self.assertEqual(S3._visual("mature", "mutation", "bogus"), (3, "rainbow", False, "normal", ["rainbow"]))
+        # 4.4：新词条 + 第二词条 + 巨大化体型；旧字段 form 退回彩虹，老版本也能画
+        self.assertEqual(S3._visual("mature", "mutation", "gold", "frost", True), (3, "rainbow", False, "giant", ["gold", "frost"]))
+        self.assertEqual(S3._visual("mature", "mutation", "twin", "twin", False), (3, "twin", False, "normal", ["twin"]))
+        self.assertEqual(S3._visual("dead", "dead", ""), (3, "normal", True, "normal", []))
+        self.assertEqual(S3._visual("growing", "giant", ""), (2, "normal", False, "normal", []))   # 成熟前不泄露结果
+        self.assertEqual(S3._visual("seed", "", ""), (0, "normal", False, "normal", []))
 
     def test_visit_state_badges_quick_and_sanitizing(self):
         fm = FarmModel(now=T0)

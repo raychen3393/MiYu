@@ -140,17 +140,14 @@ class FarmCoreTests(unittest.TestCase):
         fm.rng = random.Random(1)
         fm.rng.random = lambda: 0.99  # type: ignore[method-assign]
         t_open = fm.plots[0].matured_at() + 40.0
-        # 同一访客连采 3 次巨型露珠：前 2 次成功，第 3 次被拒
+        # 4.4 偷菜放开：同一访客可以一直采，直到这块地满 5 滴（主人保底）；巨型本体始终不可偷
         r1 = fm.handle_steal_request("p1", "同事1", 0, guard_pet={"level": 1}, now=t_open)
         r2 = fm.handle_steal_request("p1", "同事1", 0, guard_pet={"level": 1}, now=t_open)
         r3 = fm.handle_steal_request("p1", "同事1", 0, guard_pet={"level": 1}, now=t_open)
-        self.assertTrue(r1["ok"] and r2["ok"] and r1["kind"] == "dew" and r2["kind"] == "dew")
-        self.assertEqual(r3["code"], "already_stolen")
-        # 其他访客继续采到满 5 滴，第 6 次被拒；巨型本体始终不可偷
+        self.assertTrue(r1["ok"] and r2["ok"] and r3["ok"] and r1["kind"] == "dew" and r2["kind"] == "dew")
+        self.assertTrue(fm.handle_steal_request("p1", "同事1", 0, guard_pet={"level": 1}, now=t_open)["ok"])
         self.assertTrue(fm.handle_steal_request("p2", "同事2", 0, guard_pet={"level": 1}, now=t_open)["ok"])
-        self.assertTrue(fm.handle_steal_request("p2", "同事2", 0, guard_pet={"level": 1}, now=t_open)["ok"])
-        self.assertTrue(fm.handle_steal_request("p3", "同事3", 0, guard_pet={"level": 1}, now=t_open)["ok"])
-        r6 = fm.handle_steal_request("p4", "同事4", 0, guard_pet={"level": 1}, now=t_open)
+        r6 = fm.handle_steal_request("p1", "同事1", 0, guard_pet={"level": 1}, now=t_open)
         self.assertEqual(r6["code"], "plot_limit")
         self.assertEqual(fm.plots[0].outcome, "giant")
         # 收获巨型：本体完整归主人，售价精确扣减 5 滴露珠价值
@@ -243,20 +240,19 @@ class FarmSocialAndConsistencyTests(unittest.TestCase):
         host.rng.random = lambda: 0.99  # type: ignore[method-assign]
         t_open = host.plots[0].matured_at() + 40.0
 
-        # 同一访客连偷 3 次（含改昵称）：前 2 次成功，第 3 次被拒
+        # 同一访客连偷（含改昵称）：4.4 起不限每人份数，按节点 ID 记账
         r1 = host.handle_steal_request("node_A", "小王", 0, guard_pet={"level": 1}, now=t_open)
         r2 = host.handle_steal_request("node_A", "小王改名了", 0, guard_pet={"level": 1}, now=t_open)
-        r3_dup = host.handle_steal_request("node_A", "小王又改名", 0, guard_pet={"level": 1}, now=t_open)
         self.assertTrue(r1["ok"] and r2["ok"])
-        self.assertEqual(r3_dup["code"], "already_stolen")
+        self.assertEqual(host.plots[0].stolen_by.count("node_A"), 2)
 
         # 主人重启后被偷记录与每日计数均不丢失
         host2 = FarmModel(host.to_dict(now=t_open), now=t_open + 1.0)
         host2.rng = random.Random(1)
         host2.rng.random = lambda: 0.99  # type: ignore[method-assign]
         self.assertEqual(host2.daily_thief_counts.get("node_A"), 2)
-        self.assertEqual(host2.handle_steal_request("node_A", "小王", 0, guard_pet={"level": 1}, now=t_open + 2.0)["code"], "already_stolen")
-        self.assertTrue(host2.handle_steal_request("node_B", "小李", 0, guard_pet={"level": 1}, now=t_open + 2.0)["ok"])
+        self.assertEqual(host2.plots[0].stolen_qty, 2)
+        self.assertTrue(host2.handle_steal_request("node_A", "小王又改名", 0, guard_pet={"level": 1}, now=t_open + 2.0)["ok"])
         self.assertTrue(host2.handle_steal_request("node_B", "小李", 0, guard_pet={"level": 1}, now=t_open + 2.0)["ok"])
         self.assertTrue(host2.handle_steal_request("node_C", "小张", 0, guard_pet={"level": 1}, now=t_open + 2.0)["ok"])
         # 累计到 5 份后，第 6 次被拒
@@ -273,16 +269,14 @@ class FarmSocialAndConsistencyTests(unittest.TestCase):
         self.assertEqual(host2.plots[0].stolen_by, [])
         self.assertEqual(host2.plots[0].watered_by, [])
 
-    def test_daily_host_limit_20_daily_total_40_midnight_reset_and_old_save(self):
-        """单主人每日 20 次上限 + 全天总计 40 次上限 + 本地 0 点重置 + 旧存档默认值兼容。"""
-        # 1) 旧存档缺少 steal_total / steal_total_day 时安全取默认值 0
+    def test_steal_unlimited_daily_but_owner_floor_and_old_save(self):
+        """4.4：不再限制每天次数和同一主人次数；每块地仍最多被偷 5 份（主人保底 50%）；旧存档兼容。"""
         t0 = _dt.datetime(2026, 11, 28, 10, 0).timestamp()
-        old_save = {"v": 2, "level": 5, "gold": 500, "last_ts": t0}
+        old_save = {"v": 2, "level": 5, "gold": 500, "last_ts": t0, "steal_total": 40, "steal_total_day": "2026-11-28"}
         thief = FarmModel(old_save, now=t0)
-        self.assertEqual(thief.daily_steal_total, 0)
-        self.assertEqual(thief.remaining_daily_steal_total(now=t0), CFG.MAX_STEAL_DAILY_TOTAL)
+        self.assertEqual(thief.remaining_daily_steal_total(now=t0), CFG.STEAL_UNLIMITED_REMAINING)
+        self.assertTrue(thief.can_attempt_steal(now=t0)[0])
 
-        # 2) 同一访客偷同一主人第 21 次被拒，偷另一位主人仍成功
         def _ready_host(ts: float) -> FarmModel:
             h = FarmModel(now=ts)
             h.level = 35
@@ -294,54 +288,34 @@ class FarmSocialAndConsistencyTests(unittest.TestCase):
             h.rng.random = lambda: 0.99  # type: ignore[method-assign]
             return h
 
-        h1, h2, h3 = _ready_host(t0), _ready_host(t0), _ready_host(t0)
+        h1, h3 = _ready_host(t0), _ready_host(t0)
         t_open = h1.plots[0].matured_at() + 40.0
-        for i in range(10):
-            self.assertTrue(thief.reserve_request("steal", "host_1", i, now=t_open)[0])
-            self.assertTrue(thief.reserve_request("steal", "host_1", i, now=t_open)[0])
-            r_a = h1.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
-            r_b = h1.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
-            self.assertTrue(r_a["ok"] and r_b["ok"])
-            thief.apply_steal_response("host_1", "主人1", r_a, now=t_open)
-            thief.apply_steal_response("host_1", "主人1", r_b, now=t_open)
-        # 对主人 1 第 21 次被拒
-        r21 = h1.handle_steal_request("thief_x", "侠客", 10, guard_pet={"level": 1}, now=t_open)
-        self.assertEqual(r21["code"], "daily_limit")
-        # 重启主人 1 后每日计数仍保留，第 21 次依旧被拒
-        h1_re = FarmModel(h1.to_dict(now=t_open), now=t_open + 1.0)
-        h1_re.rng = random.Random(7)
-        h1_re.rng.random = lambda: 0.99  # type: ignore[method-assign]
-        self.assertEqual(h1_re.handle_steal_request("thief_x", "侠客", 10, guard_pet={"level": 1}, now=t_open + 2.0)["code"], "daily_limit")
+        ok_cnt = 0
+        for i in range(12):
+            for _ in range(CFG.MAX_STOLEN_PER_PLOT):
+                self.assertTrue(thief.reserve_request("steal", "host_1", i, now=t_open)[0])
+                r = h1.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
+                self.assertTrue(r["ok"])
+                thief.apply_steal_response("host_1", "主人1", r, now=t_open)
+                ok_cnt += 1
+            # 第 6 份：主人保底，被拒
+            self.assertEqual(h1.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)["code"], "plot_limit")
+        self.assertEqual(ok_cnt, 60)                     # 远超旧版每天 20 / 40 次上限
+        self.assertEqual(thief.daily_steal_total, 40 + 60)            # 旧存档里已偷 40 次也不再拦
+        self.assertTrue(thief.can_attempt_steal(now=t_open)[0])
+        # 主人收获仍剩 50%
+        ok_h, _, hinfo = h1.harvest(0, now=t_open + 1.0)
+        self.assertTrue(ok_h and hinfo["qty"] == CFG.NORMAL_HARVEST_QTY - CFG.MAX_STOLEN_PER_PLOT)
 
-        # 偷主人 2 再拿 20 次（总计达 40 次）
-        for i in range(10):
-            self.assertTrue(thief.reserve_request("steal", "host_2", i, now=t_open)[0])
-            self.assertTrue(thief.reserve_request("steal", "host_2", i, now=t_open)[0])
-            r_a = h2.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
-            r_b = h2.handle_steal_request("thief_x", "侠客", i, guard_pet={"level": 1}, now=t_open)
-            self.assertTrue(r_a["ok"] and r_b["ok"])
-            thief.apply_steal_response("host_2", "主人2", r_a, now=t_open)
-            thief.apply_steal_response("host_2", "主人2", r_b, now=t_open)
-        self.assertEqual(thief.daily_steal_total, CFG.MAX_STEAL_DAILY_TOTAL)
-        ok_41, msg_41 = thief.can_attempt_steal(now=t_open)
-        self.assertFalse(ok_41)
-        self.assertIn("偷满", msg_41)
-
-        # P2P 层拦截第 41 次请求，不发出网络包
+        # P2P 层照常发出请求
         bus = _MemBus()
         ad_t = _MockAdapter(bus, "thief_x", "侠客")
         ad_3 = _MockAdapter(bus, "host_3", "主人3")
         bus.nodes["thief_x"] = FarmP2PService(thief, ad_t)
         bus.nodes["host_3"] = FarmP2PService(h3, ad_3)
         bus.online = {"thief_x", "host_3"}
-        self.assertFalse(bus.nodes["thief_x"].request_steal("host_3", 0, now=t_open))
-        self.assertEqual(h3.plots[0].stolen_qty, 0)
-
-        # 跨过本地 0 点后计数自动重置，次日可继续偷
-        t_next_day = _dt.datetime(2026, 11, 29, 0, 5).timestamp()
-        self.assertEqual(thief.remaining_daily_steal_total(now=t_next_day), CFG.MAX_STEAL_DAILY_TOTAL)
-        self.assertTrue(thief.can_attempt_steal(now=t_next_day)[0])
-        self.assertTrue(h1_re.handle_steal_request("thief_x", "侠客", 10, guard_pet={"level": 1}, now=t_next_day)["ok"])
+        self.assertTrue(bus.nodes["thief_x"].request_steal("host_3", 0, now=t_open))
+        self.assertEqual(h3.plots[0].stolen_qty, 1)
 
     def test_concurrent_steal_and_harvest_atomic(self):
         t0 = 1_795_700_000.0
@@ -534,16 +508,16 @@ class FarmForgedReceiptTests(unittest.TestCase):
         m = FarmModel(now=self.T0)
         # 超时的回执被忽略，名额也随之释放
         m.reserve_request("steal", "host", 0, now=self.T0)
-        self.assertEqual(m.remaining_daily_steal_total(now=self.T0), CFG.MAX_STEAL_DAILY_TOTAL - 1)
+        self.assertEqual(m.pending_count("steal", now=self.T0), 1)
         late = self.T0 + CFG.PENDING_REQ_TIMEOUT_S + 1
         self.assertTrue(m.apply_steal_response("host", "主人", {"ok": True, "plot": 0, "crop": "radish"}, now=late).get("ignored"))
-        self.assertEqual(m.remaining_daily_steal_total(now=late), CFG.MAX_STEAL_DAILY_TOTAL)
-        # 回执还没回来时连发：第 41 个登记被拒
-        for i in range(CFG.MAX_STEAL_DAILY_TOTAL):
+        self.assertEqual(m.pending_count("steal", now=late), 0)
+        # 回执还没回来时连发：未回执的请求最多 40 条，第 41 条被拒（不限每日次数，但防连点刷屏）
+        for i in range(CFG.PENDING_MAX_OUTSTANDING):
             self.assertTrue(m.reserve_request("steal", f"h{i % 5}", i, now=late)[0])
         ok, msg = m.reserve_request("steal", "h9", 99, now=late)
         self.assertFalse(ok)
-        self.assertIn("偷满", msg)
+        self.assertIn("手太快", msg)
         # 退回一个登记后又能发
         m.release_request("steal", "h0", 0)
         self.assertTrue(m.reserve_request("steal", "h9", 99, now=late)[0])
@@ -569,7 +543,7 @@ class FarmForgedReceiptTests(unittest.TestCase):
         self.assertFalse(svc.request_water("evil", 1))
         self.assertEqual(thief.pending_count("water", now=self.T0), 0)
         self.assertEqual(thief.pending_count("steal", now=self.T0), 0)
-        self.assertEqual(thief.remaining_daily_steal_total(now=self.T0), CFG.MAX_STEAL_DAILY_TOTAL)
+        self.assertEqual(thief.remaining_daily_steal_total(now=self.T0), CFG.STEAL_UNLIMITED_REMAINING)
 
 
 if __name__ == "__main__":

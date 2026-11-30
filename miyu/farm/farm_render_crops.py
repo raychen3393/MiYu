@@ -490,6 +490,18 @@ def paint_crop_on_mound(
             elif mutation == "glow":
                 glow = QColor(115, 232, 255, 145)
                 body = body.lighter(128)
+            elif mutation == "frost":
+                glow = QColor(150, 220, 255, 150)
+                body = QColor(196, 236, 255)
+            elif mutation == "lava":
+                glow = QColor(255, 110, 40, 150)
+                body = QColor(70, 34, 30)
+            elif mutation == "gold":
+                glow = QColor(255, 205, 70, 155)
+                body = QColor(255, 201, 77)
+            elif mutation == "star":
+                glow = QColor(170, 140, 255, 150)
+                body = QColor(92, 72, 170)
             else:
                 glow = QColor(255, 155, 215, 135)
         else:
