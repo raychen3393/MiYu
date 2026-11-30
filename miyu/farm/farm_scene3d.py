@@ -158,11 +158,13 @@ def hover_tip(model, visit_snap: dict | None, idx: int, now: float, rem_daily_st
             if pub.get("can"):
                 if rem_daily_steal <= 0:
                     return f"#{idx + 1} {cname} · 🚫 今日已偷满 {CFG.MAX_STEAL_DAILY_TOTAL} 次（已被偷 {sq}/{max_sq} 份）"
+                if CFG.MAX_STEAL_DAILY_TOTAL <= 0:
+                    return f"#{idx + 1} {cname} · 点击顺走 1 份（已被偷 {sq}/{max_sq} 份，主人保底 50%）"
                 return (f"#{idx + 1} {cname} · 点击顺走 1 份（已被偷 {sq}/{max_sq} 份 · "
                         f"你已顺 {my_sq}/{CFG.MAX_STEAL_PER_PLOT_PER_THIEF} · 今日剩 {rem_daily_steal} 次）")
             if float(pub.get("prot", 0) or 0) > 0:
                 return f"#{idx + 1} {cname} · 🛡️ 保护期中（剩余 {fmt_secs(float(pub.get('prot', 0) or 0))}）"
-            return f"#{idx + 1} {cname} · 已被偷 {sq}/{max_sq} 份（已顺满或被偷光）"
+            return f"#{idx + 1} {cname} · 已被偷 {sq}/{max_sq} 份（被偷光了，主人保底 50%）"
         w_hint = " · 点击可💧帮浇(-5%)" if pub.get("can_w") else ""
         return f"#{idx + 1} {cname} 成长中 · 剩余 {fmt_secs(float(pub.get('rem', 0) or 0))}{w_hint}"
 
@@ -209,17 +211,35 @@ def guard_tag(pet_info: dict) -> str:
 
 
 # ---------------------------------------------------------------- 3D 画面状态
-def _visual(stage: str, outcome: str, mutation: str) -> tuple[int, str, bool]:
-    """农场阶段字符串 → 3D 阶段序号、形态、是否枯萎。"""
+def _visual(stage: str, outcome: str, mutation: str, mutation2: str = "", giant_body: bool = False):
+    """农场阶段字符串 → 3D 阶段序号、形态（兼容旧字段）、是否枯萎、体型、词条。"""
     st_i = {"seed": 0, "sprout": 1, "growing": 2, "mature": 3, "dead": 3}.get(stage, -1)
     if stage == "dead" or (stage == "mature" and outcome == "dead"):
-        return 3, "normal", True
+        return 3, "normal", True, "normal", []
     if st_i == 3:
         if outcome == "giant":
-            return 3, "giant", False
+            return 3, "giant", False, "giant", []
         if outcome == "mutation":
-            return 3, mutation if mutation in CFG.MUTATION_FORMS else "rainbow", False
-    return st_i, "normal", False
+            traits = CFG.clean_traits([mutation, mutation2]) or ["rainbow"]
+            form = traits[0] if traits[0] in CFG.LEGACY_MUTATION_FORMS else "rainbow"
+            return 3, form, False, "giant" if giant_body else "normal", traits
+    return st_i, "normal", False, "normal", []
+
+
+def gallery_state(model, visit_snap: dict | None) -> list[dict]:
+    """展览馆展品（我的 / 正在串门的好友的），逐条校验后交给 3D 画面。"""
+    out: list[dict] = []
+    if visit_snap is not None:
+        raw = visit_snap.get("gal") if isinstance(visit_snap.get("gal"), list) else []
+        for e in raw[:CFG.GALLERY_SLOTS]:
+            if isinstance(e, dict) and e.get("c") in CFG.CROP_BY_ID:
+                out.append({"crop": e["c"], "size": "giant" if e.get("z") == "g" else "normal",
+                            "traits": CFG.clean_traits(e.get("t"))})
+    else:
+        for e in model.gallery[:CFG.GALLERY_SLOTS]:
+            out.append({"crop": e["crop"], "size": "giant" if e.get("size") == "giant" else "normal",
+                        "traits": CFG.clean_traits(e.get("traits"))})
+    return out
 
 
 def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float, hover: int, selected: int,
@@ -245,6 +265,8 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
             stage = str(pub.get("st") or "empty")
             outcome = str(pub.get("vo") or "normal")
             mutation = str(pub.get("vm") or "")
+            mutation2 = str(pub.get("vm2") or "")
+            giant_body = bool(pub.get("vg"))
             watered = int(pub.get("wb_n", 0) or 0) > 0
             fert = str(pub.get("ft") or "")
             badge = plot_badge(model, idx, now, visit_snap, rem_daily_steal, pub_plot=pub)
@@ -255,6 +277,8 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
             stage = pl.stage(now)
             outcome = pl.outcome
             mutation = pl.mutation
+            mutation2 = pl.mutation2
+            giant_body = pl.giant_body
             watered = (not pl.empty) and (len(pl.watered_stages) > 0 or len(pl.watered_by) > 0)
             fert = pl.fertilized
             badge = plot_badge(model, idx, now, None, rem_daily_steal)
@@ -262,9 +286,10 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
             soil = "normal"
         item["soil"] = soil
         if cid in CFG.CROP_BY_ID and stage != "empty":
-            st_i, form, withered = _visual(stage, outcome, mutation)
+            st_i, form, withered, size, traits = _visual(stage, outcome, mutation, mutation2, giant_body)
             if st_i >= 0:
-                item.update({"crop": cid, "stage": st_i, "form": form, "withered": withered})
+                item.update({"crop": cid, "stage": st_i, "form": form, "withered": withered,
+                             "size": size, "traits": traits})
         item["watered"] = bool(watered)
         item["fert"] = fert if fert in ("normal", "super") else ""
         if badge is not None:
@@ -292,7 +317,10 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
         "sign": sign_text(visit_snap, fc),
         "pet": {"species": str(pet.get("species") or "cat"), "name": str(pet.get("name") or "萌宠")[:10]},
         "guardTag": guard_tag(pet) if visit_snap is not None else "",
-        "night": bool(dark),
+        "night": CFG.is_game_night(now),
+        "level": max(1, min(CFG.FARM_MAX_LEVEL, int((visit_snap or {}).get("level", 1) or 1) if visit_snap is not None else model.level)),
+        "gallery": gallery_state(model, visit_snap),
+        "galOwner": (str(visit_snap.get("nick") or "好友")[:8] if visit_snap is not None else "我"),
         "weather": weather if weather in WEATHER_IDS else "sunny",
         "quick": q,
         "tip": hover_tip(model, visit_snap, hover, now, rem_daily_steal, fc) if hover >= 0 else "",

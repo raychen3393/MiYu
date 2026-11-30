@@ -35,7 +35,7 @@ class FarmPlot:
     """单块农田状态（成长进度模型 + 加速状态 + 偷菜/帮浇原子记录）。"""
     __slots__ = (
         "idx", "soil", "last_soil", "crop_id", "planted_at", "base_duration_s", "duration_s",
-        "bonus_prog", "time_penalty_s", "outcome", "mutation",
+        "bonus_prog", "time_penalty_s", "outcome", "mutation", "mutation2", "giant_body",
         "watered_stages", "watered_by", "fertilized",
         "stolen_qty", "stolen_by", "protect_start_at",
     )
@@ -51,7 +51,9 @@ class FarmPlot:
         self.bonus_prog: float = 0.0         # 浇水/帮浇/化肥累计折算的进度增幅 (0..1)
         self.time_penalty_s: float = 0.0
         self.outcome: str = ""               # "", "dead", "normal", "giant", "mutation"
-        self.mutation: str = ""              # "", "rainbow", "twin", "glow"
+        self.mutation: str = ""              # "", 或 7 种词条之一（rainbow / twin / glow / frost / lava / gold / star）
+        self.mutation2: str = ""             # 4.4：第二个词条（10% 概率），没有则为 ""
+        self.giant_body: bool = False        # 4.4：变异作物是否保留巨大化体型（「巨型 + 彩虹」）
         self.watered_stages: list[int] = []  # 已自行浇水的阶段序号 (0=种子, 1=发芽, 2=长大)
         self.watered_by: list[str] = []      # 帮浇过的好友节点 ID（每茬最多 2 人、同人限 1 次）
         self.fertilized: str = ""            # "", "normal", "super"
@@ -142,6 +144,11 @@ class FarmPlot:
         start = max(self.matured_at(), self.protect_start_at)
         return max(0.0, prot_dur - max(0.0, now - start))
 
+    def traits(self) -> list[str]:
+        if self.outcome != "mutation":
+            return []
+        return CFG.clean_traits([self.mutation, self.mutation2])
+
     def clear_crop(self) -> None:
         self.crop_id = None
         self.planted_at = 0.0
@@ -151,6 +158,8 @@ class FarmPlot:
         self.time_penalty_s = 0.0
         self.outcome = ""
         self.mutation = ""
+        self.mutation2 = ""
+        self.giant_body = False
         self.watered_stages.clear()
         self.watered_by.clear()
         self.fertilized = ""
@@ -172,6 +181,8 @@ class FarmPlot:
                 "p": round(self.time_penalty_s, 2),
                 "o": self.outcome,
                 "m": self.mutation,
+                "m2": self.mutation2,
+                "mg": self.giant_body,
                 "ws": list(self.watered_stages[:3]),
                 "wb": list(self.watered_by[:CFG.MAX_FRIEND_WATER_PER_PLOT]),
                 "ft": self.fertilized,
@@ -204,6 +215,9 @@ class FarmPlot:
             pl.outcome = oc if oc in ("dead", "normal", "giant", "mutation") else "normal"
             mt = raw.get("m")
             pl.mutation = mt if mt in CFG.MUTATION_FORMS else (CFG.MUTATION_FORMS[0] if pl.outcome == "mutation" else "")
+            m2 = raw.get("m2")
+            pl.mutation2 = m2 if (pl.outcome == "mutation" and m2 in CFG.MUTATION_FORMS and m2 != pl.mutation) else ""
+            pl.giant_body = bool(raw.get("mg")) and pl.outcome == "mutation"
             ws = raw.get("ws")
             pl.watered_stages = sorted({int(x) for x in ws if type(x) is int and 0 <= x <= 2}) if isinstance(ws, list) else []
             wb = raw.get("wb")
@@ -239,6 +253,7 @@ class FarmModel:
 
         self.normal_inv: dict[str, int] = {}
         self.special_inv: list[dict] = []
+        self.gallery: list[dict] = []        # 4.4 个人展览馆：最多 24 件展品
         self.mastery_counts: dict[str, int] = {}
         self.codex: dict[str, set[str]] = {}
         self.codex_completed: set[str] = set()
@@ -348,14 +363,28 @@ class FarmModel:
         if isinstance(raw_si, list):
             self.special_inv = []
             for it in raw_si[:300]:
-                if isinstance(it, dict) and it.get("crop") in CFG.CROP_BY_ID and it.get("form") in ("giant",) + CFG.MUTATION_FORMS:
-                    self.special_inv.append({
-                        "uid": str(it.get("uid") or uuid.uuid4().hex[:10])[:20],
-                        "crop": it["crop"],
-                        "form": it["form"],
-                        "base_value": max(1, int(it.get("base_value", 1))),
-                        "ts": float(it.get("ts", now) or now),
-                    })
+                if not (isinstance(it, dict) and it.get("crop") in CFG.CROP_BY_ID):
+                    continue
+                if it.get("form") not in ("giant",) + CFG.MUTATION_FORMS and not CFG.clean_traits(it.get("traits")):
+                    continue
+                giant, traits = CFG.item_variant(it)
+                self.special_inv.append({
+                    "uid": str(it.get("uid") or uuid.uuid4().hex[:10])[:20],
+                    "crop": it["crop"],
+                    "form": traits[0] if traits else "giant",
+                    "size": "giant" if giant else "normal",
+                    "traits": traits,
+                    "base_value": max(1, int(it.get("base_value", 1))),
+                    "ts": float(it.get("ts", now) or now),
+                })
+
+        raw_gal = d.get("gallery")
+        if isinstance(raw_gal, list):
+            self.gallery = []
+            for it in raw_gal[:CFG.GALLERY_SLOTS]:
+                ex = self._clean_exhibit(it, now)
+                if ex is not None:
+                    self.gallery.append(ex)
 
         raw_mc = d.get("mastery")
         if isinstance(raw_mc, dict):
@@ -473,6 +502,7 @@ class FarmModel:
             "plots": [p.to_dict() for p in self.plots],
             "normal_inv": dict(self.normal_inv),
             "special_inv": list(self.special_inv),
+            "gallery": list(self.gallery),
             "mastery": dict(self.mastery_counts),
             "codex": {k: sorted(v) for k, v in self.codex.items()},
             "codex_done": sorted(self.codex_completed),
@@ -625,12 +655,17 @@ class FarmModel:
             surv = max(0.05, min(1.0, soil.survival + (fc["normal_surv_delta"] if soil.id == "normal" else 0.0)))
             giant_rate = max(0.0, min(1.0, soil.giant_rate + fc["giant_bonus"]))
 
+            mut2 = ""
+            giant_body = False
             if self._next_rand() >= surv:
                 outcome, mut = "dead", ""
             elif self._next_rand() < giant_rate:
                 if self._next_rand() < CFG.MUTATION_CHANCE_OF_GIANT:
                     outcome = "mutation"
                     mut = self._next_choice(CFG.MUTATION_FORMS)
+                    if self._next_rand() < CFG.MUTATION_SECOND_TRAIT_CHANCE:
+                        mut2 = self._next_choice(tuple(f for f in CFG.MUTATION_FORMS if f != mut))
+                    giant_body = self._next_rand() < CFG.MUTATION_GIANT_BODY_CHANCE
                 else:
                     outcome, mut = "giant", ""
             else:
@@ -646,6 +681,8 @@ class FarmModel:
             pl.duration_s = self.crop_grow_secs(crop_id, chosen, day=day)
             pl.outcome = outcome
             pl.mutation = mut
+            pl.mutation2 = mut2
+            pl.giant_body = giant_body
             self.stats["planted"] += 1
 
         return True, f"已种下 {crop.ico}{crop.name}（{soil.name}）", {
@@ -784,7 +821,7 @@ class FarmModel:
                 bonus_gold += CFG.CODEX_FIRST_GIANT_GOLD
             elif form in CFG.MUTATION_FORMS:
                 bonus_gold += CFG.CODEX_FIRST_MUTATION_GOLD
-        if crop_id not in self.codex_completed and all(f in forms for f in CFG.ALL_CODEX_FORMS):
+        if crop_id not in self.codex_completed and all(f in forms for f in CFG.CODEX_REQUIRED_FORMS):
             self.codex_completed.add(crop_id)
             bonus_gold += CFG.CODEX_COMPLETE_CROP_GOLD
             bonus_tickets += CFG.CODEX_COMPLETE_CROP_TICKETS
@@ -816,6 +853,8 @@ class FarmModel:
             crop = CFG.CROP_BY_ID[crop_id]
             outcome = pl.outcome
             mut = pl.mutation
+            traits = pl.traits()
+            giant_body = pl.giant_body
             stolen = pl.stolen_qty
             pl.clear_crop()
 
@@ -858,21 +897,35 @@ class FarmModel:
             self.stats["giants"] += 1
             self.stats["mutations"] += 1
             self.season["giant"] += 1
-            form = mut if mut in CFG.MUTATION_FORMS else CFG.MUTATION_FORMS[0]
-            base_val = max(crop.unit_price, base_normal_total * CFG.GIANT_VALUE_MULT * CFG.MUTATION_VALUE_MULT - dew_deduct)
-            xp_gain = int(round(crop.xp * 3.0))
+            if not traits:
+                traits = [mut if mut in CFG.MUTATION_FORMS else CFG.MUTATION_FORMS[0]]
+            form = traits[0]
+            mult = CFG.special_value_mult(giant_body, traits)
+            base_val = max(crop.unit_price, base_normal_total * CFG.GIANT_VALUE_MULT * mult - dew_deduct)
+            xp_gain = int(round(crop.xp * (3.0 + 0.5 * (mult - 3))))
 
-        item = {"uid": uuid.uuid4().hex[:10], "crop": crop_id, "form": form, "base_value": base_val, "ts": t_now}
+        is_giant_body = outcome == "giant" or giant_body
+        item_traits = traits if outcome != "giant" else []
+        item = {"uid": uuid.uuid4().hex[:10], "crop": crop_id, "form": form,
+                "size": "giant" if is_giant_body else "normal", "traits": list(item_traits),
+                "base_value": base_val, "ts": t_now}
         self.special_inv.append(item)
         self.mastery_counts[crop_id] = self.mastery_counts.get(crop_id, 0) + 3
         cx = self._record_codex(crop_id, form)
+        for extra in ((["giant"] if (is_giant_body and form != "giant") else []) + item_traits[1:]):
+            more = self._record_codex(crop_id, extra)
+            cx["codex_gold"] += more["codex_gold"]
+            cx["codex_tickets"] += more["codex_tickets"]
+            cx["new_codex"] = cx["new_codex"] or more["new_codex"]
+            cx["codex_completed"] = cx["codex_completed"] or more["codex_completed"]
         ups = self._add_xp(xp_gain)
-        fname = CFG.FORM_NAMES[form]
+        fname = CFG.FORM_NAMES[form] if not item_traits else CFG.variant_name(is_giant_body, item_traits)
         dew_note = f"（被采露珠 {stolen} 滴）" if stolen > 0 else ""
         self.add_log("giant_harvest", f"收获了【{fname}】{crop.ico}{crop.name}（基础估值 {base_val:,}💰）", now=t_now)
         achs = self.check_achievements(t_now)
         return True, f"✨ 收获【{fname}】{crop.ico}{crop.name}{dew_note}！(基础估值 {base_val:,} 💰)", {
-            "crop": crop_id, "outcome": outcome, "form": form, "item": item, "stolen": stolen,
+            "crop": crop_id, "outcome": outcome, "form": form, "traits": list(item_traits),
+            "size": item["size"], "fname": fname, "item": item, "stolen": stolen,
             "xp": xp_gain, "level_ups": ups,
             "mastery_up": self.mastery_level(crop_id) > mlv_before, "new_achs": achs, **cx,
         }
@@ -1121,6 +1174,10 @@ class FarmModel:
         key = (str(host_id)[:64], int(plot_idx))
         with self._pending_lock:
             self._purge_pending(kind, t_now)
+            if kind == "steal":
+                outstanding = sum(len(v) for v in self._pending_reqs[kind].values())
+                if outstanding >= CFG.PENDING_MAX_OUTSTANDING:
+                    return False, "手太快啦，等主人回应几个再继续顺菜吧"
             self._pending_reqs[kind].setdefault(key, []).append(t_now)
         return True, "ok"
 
@@ -1161,6 +1218,8 @@ class FarmModel:
         """偷菜者本机今日剩余偷菜总次数（每日 0 点重置，上限 40 次；已发出未回执的请求也占名额）。"""
         t_now = time.time() if now is None else float(now)
         self._roll_day_and_week(t_now)
+        if CFG.MAX_STEAL_DAILY_TOTAL <= 0:      # 4.4 起不限次数
+            return CFG.STEAL_UNLIMITED_REMAINING
         used = self.daily_steal_total + self.pending_count("steal", now=t_now)
         return max(0, CFG.MAX_STEAL_DAILY_TOTAL - used)
 
@@ -1169,6 +1228,8 @@ class FarmModel:
         rem = self.remaining_daily_steal_total(now=now)
         if rem <= 0:
             return False, f"今日已偷满 {CFG.MAX_STEAL_DAILY_TOTAL} 次啦，明天再来顺菜吧！"
+        if CFG.MAX_STEAL_DAILY_TOTAL <= 0:
+            return True, "偷菜不限次数"
         return True, f"今日还可偷 {rem} 次"
 
     def stealable_count(self, viewer_id: str = "", *, now: float | None = None) -> int:
@@ -1242,6 +1303,10 @@ class FarmModel:
                     row["vo"] = pl.outcome
                     if pl.outcome == "mutation":
                         row["vm"] = pl.mutation
+                        if pl.mutation2:
+                            row["vm2"] = pl.mutation2
+                        if pl.giant_body:
+                            row["vg"] = True
                     row["prot"] = round(prot_rem, 1)
                     row["left"] = left
                     row["sq"] = pl.stolen_qty
@@ -1269,7 +1334,84 @@ class FarmModel:
             "waterable": waterable,
             "ts": round(t_now, 2),
             "plots": plots_pub,
+            "gal": [self._exhibit_pub(e) for e in self.gallery[:CFG.GALLERY_SLOTS]],
         }
+
+    # ---------------------------------------------------------------- 4.4 个人展览馆
+    def _clean_exhibit(self, it, now: float) -> dict | None:
+        if not isinstance(it, dict) or it.get("crop") not in CFG.CROP_BY_ID:
+            return None
+        traits = CFG.clean_traits(it.get("traits"))
+        size = "giant" if it.get("size") == "giant" else "normal"
+        ex = {
+            "uid": str(it.get("uid") or uuid.uuid4().hex[:10])[:20],
+            "crop": it["crop"], "size": size, "traits": traits,
+            "src": "special" if it.get("src") == "special" else "normal",
+            "ts": float(it.get("ts", now) or now),
+        }
+        if ex["src"] == "special":
+            ex["base_value"] = max(1, int(it.get("base_value", 1) or 1))
+        return ex
+
+    @staticmethod
+    def _exhibit_pub(e: dict) -> dict:
+        return {"c": e["crop"], "z": "g" if e.get("size") == "giant" else "n", "t": list(e.get("traits") or [])[:2]}
+
+    def gallery_full(self) -> bool:
+        return len(self.gallery) >= CFG.GALLERY_SLOTS
+
+    def add_exhibit_normal(self, crop_id: str, *, now: float | None = None) -> tuple[bool, str]:
+        """把 1 份普通收成摆进展览馆（从仓库拿出 1 份）。"""
+        t_now = time.time() if now is None else float(now)
+        with self._op_lock:
+            if self.gallery_full():
+                return False, f"展览馆已经摆满 {CFG.GALLERY_SLOTS} 个展位啦，先撤下一件吧"
+            if crop_id not in CFG.CROP_BY_ID or self.normal_inv.get(crop_id, 0) <= 0:
+                return False, "仓库里没有这种收成"
+            self.normal_inv[crop_id] -= 1
+            if self.normal_inv[crop_id] <= 0:
+                del self.normal_inv[crop_id]
+            self.gallery.append({"uid": uuid.uuid4().hex[:10], "crop": crop_id, "size": "normal", "traits": [],
+                                 "src": "normal", "ts": t_now})
+        crop = CFG.CROP_BY_ID[crop_id]
+        return True, f"🏛️ {crop.ico}{crop.name} 已摆进展览馆"
+
+    def add_exhibit_special(self, uid: str, *, now: float | None = None) -> tuple[bool, str]:
+        """把一件巨型 / 变异收成摆进展览馆（从仓库拿出这一件）。"""
+        t_now = time.time() if now is None else float(now)
+        with self._op_lock:
+            if self.gallery_full():
+                return False, f"展览馆已经摆满 {CFG.GALLERY_SLOTS} 个展位啦，先撤下一件吧"
+            idx = next((i for i, it in enumerate(self.special_inv) if it.get("uid") == uid), -1)
+            if idx < 0:
+                return False, "仓库里找不到这件收成"
+            it = self.special_inv.pop(idx)
+            giant, traits = CFG.item_variant(it)
+            self.gallery.append({"uid": it["uid"], "crop": it["crop"], "size": "giant" if giant else "normal",
+                                 "traits": traits, "src": "special", "base_value": int(it.get("base_value", 1)),
+                                 "ts": t_now})
+        crop = CFG.CROP_BY_ID[it["crop"]]
+        return True, f"🏛️ 【{CFG.variant_name(giant, traits)}】{crop.ico}{crop.name} 已摆进展览馆"
+
+    def remove_exhibit(self, uid: str, *, now: float | None = None) -> tuple[bool, str]:
+        """撤展：展品原样放回仓库（不会丢失，也不会变多）。"""
+        t_now = time.time() if now is None else float(now)
+        with self._op_lock:
+            idx = next((i for i, e in enumerate(self.gallery) if e.get("uid") == uid), -1)
+            if idx < 0:
+                return False, "没有这件展品"
+            e = self.gallery.pop(idx)
+            crop = CFG.CROP_BY_ID[e["crop"]]
+            if e.get("src") == "special":
+                traits = list(e.get("traits") or [])
+                self.special_inv.append({
+                    "uid": e["uid"], "crop": e["crop"], "form": traits[0] if traits else "giant",
+                    "size": e.get("size", "giant"), "traits": traits,
+                    "base_value": max(1, int(e.get("base_value", 1) or 1)), "ts": t_now,
+                })
+            else:
+                self.normal_inv[e["crop"]] = self.normal_inv.get(e["crop"], 0) + 1
+        return True, f"已把 {crop.ico}{crop.name} 放回仓库"
 
     def handle_steal_request(self, thief_id: str, thief_nick: str, plot_idx: int,
                              *, guard_pet: dict | None = None, now: float | None = None) -> dict:
@@ -1302,13 +1444,13 @@ class FarmModel:
                 mm, ss = int(prot_left // 60), int(prot_left % 60)
                 return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "protected", "plot": plot_idx,
                         "prot_left": round(prot_left, 1), "msg": f"🛡️ 保护期内（剩余 {mm}分{ss:02d}秒）"}
-            if pl.stolen_by.count(tid) >= CFG.MAX_STEAL_PER_PLOT_PER_THIEF:
-                return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "already_stolen", "plot": plot_idx,
-                        "msg": f"这块地你已经顺手牵羊满 {CFG.MAX_STEAL_PER_PLOT_PER_THIEF} 次啦"}
             if pl.stolen_qty >= CFG.MAX_STOLEN_PER_PLOT:
                 return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "plot_limit", "plot": plot_idx,
                         "msg": "🚫 已被偷光（主人保留 50% 保底）"}
-            if self.daily_thief_counts.get(tid, 0) >= CFG.MAX_STEAL_PER_HOST_DAILY:
+            if pl.stolen_by.count(tid) >= CFG.MAX_STEAL_PER_PLOT_PER_THIEF:
+                return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "already_stolen", "plot": plot_idx,
+                        "msg": f"这块地你已经顺手牵羊满 {CFG.MAX_STEAL_PER_PLOT_PER_THIEF} 次啦"}
+            if CFG.MAX_STEAL_PER_HOST_DAILY > 0 and self.daily_thief_counts.get(tid, 0) >= CFG.MAX_STEAL_PER_HOST_DAILY:
                 return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "daily_limit", "plot": plot_idx,
                         "msg": f"今天来这位主人家已经偷满 {CFG.MAX_STEAL_PER_HOST_DAILY} 次啦，明天再来！"}
 

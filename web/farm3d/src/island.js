@@ -1,0 +1,331 @@
+// 萌宠小农场 4.4 · 浮空生态岛屿：农场收成一块漂浮在云海上的切面浮岛
+// 岛面是圆角方形（超椭圆），侧面露出分层的草皮 / 黑土 / 黄土 / 岩石，底下收成岩石尖底；
+// 根须和藤蔓从断面垂下，池塘的小溪从岛边流成瀑布；周围有几块小浮石，下面是会随天色变色的云海。
+import * as THREE from 'three';
+import { TAU, rand } from './kit.js';
+
+// 更方的切面浮岛；后边收近一点，默认镜头就能看到围墙后面的断崖和云海
+export const ISLAND = { cx: 0, cz: 0.3, rx: 6.85, rzBack: 5.5, rzFront: 6.5, p: 5 };
+const N = 84;
+
+function edgeR(a) {
+  // 岛边轻微起伏，避免死板的几何形
+  return 1 + Math.sin(a * 3 + 0.7) * 0.022 + Math.sin(a * 7 + 1.9) * 0.014 + (rand(Math.round(a * 100)) - 0.5) * 0.01;
+}
+function outline(a) {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const k = 2 / ISLAND.p;
+  const e = edgeR(a);
+  const rz = s < 0 ? ISLAND.rzBack : ISLAND.rzFront;
+  return [ISLAND.cx + ISLAND.rx * e * Math.sign(c) * Math.abs(c) ** k, ISLAND.cz + rz * e * Math.sign(s) * Math.abs(s) ** k];
+}
+const CREEK = { x1: -4.85, z1: 3.6 };
+export function nearCreek(x, z, w = 0.42) {
+  const [fx, fz] = outline(Math.atan2(0.82, -1));
+  const vx = fx - CREEK.x1, vz = fz - CREEK.z1;
+  const u = Math.max(0, Math.min(1, ((x - CREEK.x1) * vx + (z - CREEK.z1) * vz) / (vx * vx + vz * vz)));
+  return Math.hypot(x - (CREEK.x1 + vx * u), z - (CREEK.z1 + vz * u)) < w;
+}
+export function insideIsland(x, z, margin = 0.45) {
+  const u = Math.abs((x - ISLAND.cx) / (ISLAND.rx - margin));
+  const v = Math.abs((z - ISLAND.cz) / ((z < ISLAND.cz ? ISLAND.rzBack : ISLAND.rzFront) - margin));
+  return u ** ISLAND.p + v ** ISLAND.p < 0.96;
+}
+
+const BANDS = [
+  // s: 相对岛边的缩放；y: 高度；c: 这一层往下的颜色；j: 岩石的凹凸程度
+  { s: 1.0, y: -0.16, c: 0x6fae55, j: 0.0 },
+  { s: 1.012, y: -0.32, c: 0x5f9a4a, j: 0.01 },
+  { s: 0.99, y: -0.44, c: 0x6a4630, j: 0.02 },
+  { s: 0.97, y: -1.02, c: 0x87593a, j: 0.03 },
+  { s: 0.94, y: -1.16, c: 0xb47c50, j: 0.04 },
+  { s: 0.89, y: -1.86, c: 0xa16a45, j: 0.06 },
+  { s: 0.84, y: -2.02, c: 0x9497a6, j: 0.08 },
+  { s: 0.67, y: -3.2, c: 0x83879a, j: 0.14 },
+  { s: 0.43, y: -4.6, c: 0x737789, j: 0.18 },
+  { s: 0.19, y: -6.0, c: 0x63677a, j: 0.2 },
+];
+
+function bandColor(i) { return new THREE.Color(BANDS[Math.min(i, BANDS.length - 1)].c); }
+
+export function buildIsland(K, { high = true } = {}) {
+  const group = new THREE.Group();
+  const anims = [];
+  const ring = [];
+  for (let k = 0; k < N; k++) ring.push(outline((k / N) * TAU));
+
+  // ---- 岛面：从中心往外一圈圈三角面，边缘往下圆一点
+  {
+    const fr = [0, 0.18, 0.36, 0.54, 0.7, 0.82, 0.9, 0.955, 1.0];
+    const pos = [];
+    const colA = [];
+    const cA = new THREE.Color(0x92d071);
+    const cB = new THREE.Color(0x7cbd5f);
+    const cEdge = new THREE.Color(0x77b65a);
+    const yAt = (f) => (f < 0.9 ? -0.02 : -0.02 - ((f - 0.9) / 0.1) ** 2 * 0.14);
+    const P = (ri, k) => {
+      const [ex, ez] = ring[k % N];
+      const f = fr[ri];
+      return [ISLAND.cx + (ex - ISLAND.cx) * f, yAt(f), ISLAND.cz + (ez - ISLAND.cz) * f];
+    };
+    const c = new THREE.Color();
+    for (let ri = 0; ri < fr.length - 1; ri++) {
+      for (let k = 0; k < N; k++) {
+        const a = P(ri, k), b = P(ri, k + 1), cc = P(ri + 1, k + 1), d = P(ri + 1, k);
+        const tris = ri === 0 ? [[a, cc, d]] : [[a, b, cc], [a, cc, d]];
+        for (const t of tris) {
+          c.copy(cA).lerp(cB, rand(ri * 131 + k * 7.1) * 0.7);
+          if (fr[ri] > 0.85) c.lerp(cEdge, 0.5);
+          c.multiplyScalar(0.97 + rand(k * 3.3 + ri) * 0.05);
+          for (const v of t) { pos.push(...v); colA.push(c.r, c.g, c.b); }
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colA, 3));
+    const uv = new Float32Array((pos.length / 3) * 2);
+    for (let i = 0; i < pos.length / 3; i++) { uv[i * 2] = pos[i * 3] * 0.35; uv[i * 2 + 1] = pos[i * 3 + 2] * 0.35; }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    const mat = K.toon(0xffffff, { brush: 'grass' }).clone();
+    mat.vertexColors = true;
+    if (mat.map) { mat.map = mat.map.clone(); mat.map.repeat.set(1, 1); mat.map.needsUpdate = true; }
+    const top = new THREE.Mesh(geo, mat);
+    top.receiveShadow = true;
+    group.add(top);
+  }
+
+  // ---- 侧面断层：一圈圈往下收，分层上色，最后收成尖底
+  {
+    const rings = BANDS.map((b, bi) => ring.map(([ex, ez], k) => {
+      const a = (k / N) * TAU;
+      const jit = 1 + (rand(bi * 977 + k * 13.7) - 0.5) * 2 * b.j;
+      const s = b.s * jit;
+      const y = b.y + (bi > 5 ? (rand(bi * 31 + k * 5.3) - 0.5) * 0.22 : 0);
+      return [ISLAND.cx + (ex - ISLAND.cx) * s + Math.cos(a) * 0.0, y, ISLAND.cz + (ez - ISLAND.cz) * s];
+    }));
+    const tip = [ISLAND.cx + 0.35, -7.7, ISLAND.cz + 0.4];
+    const pos = [];
+    const colA = [];
+    const c = new THREE.Color();
+    const push = (v, col) => { pos.push(...v); colA.push(col.r, col.g, col.b); };
+    for (let bi = 0; bi < rings.length - 1; bi++) {
+      for (let k = 0; k < N; k++) {
+        const a = rings[bi][k], b = rings[bi][(k + 1) % N], cc = rings[bi + 1][(k + 1) % N], d = rings[bi + 1][k];
+        c.copy(bandColor(bi + (bi === 0 ? 0 : 0))).multiplyScalar(0.92 + rand(bi * 71 + k * 2.9) * 0.14);
+        push(a, c); push(b, c); push(cc, c);
+        push(a, c); push(cc, c); push(d, c);
+      }
+    }
+    const last = rings[rings.length - 1];
+    for (let k = 0; k < N; k++) {
+      c.copy(bandColor(BANDS.length - 1)).multiplyScalar(0.9 + rand(k * 4.4) * 0.12);
+      push(last[k], c); push(last[(k + 1) % N], c); push(tip, c);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colA, 3));
+    const uv = new Float32Array((pos.length / 3) * 2);
+    for (let i = 0; i < pos.length / 3; i++) { uv[i * 2] = (pos[i * 3] + pos[i * 3 + 2]) * 0.4; uv[i * 2 + 1] = pos[i * 3 + 1] * 0.5; }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    const mat = K.toon(0xffffff).clone();
+    mat.vertexColors = true;
+    mat.flatShading = true;
+    const sides = new THREE.Mesh(geo, mat);
+    sides.castShadow = false;
+    sides.receiveShadow = true;
+    group.add(sides);
+
+    // 几根副尖岩，让底部更有层次
+    const rock = K.toon(0x767a8c);
+    for (let i = 0; i < 6; i++) {
+      const a = i * 1.05 + 0.4;
+      const r = 1.6 + rand(i * 3.1) * 1.4;
+      const h = 1.6 + rand(i * 5.7) * 1.8;
+      group.add(K.mesh(K.cone(0.5 + rand(i) * 0.35, h, 5), rock, ISLAND.cx + Math.cos(a) * r, -3.6 - rand(i * 2) * 0.9 - h / 2, ISLAND.cz + Math.sin(a) * r * 0.8, { r: [Math.PI, a, 0], shadow: false }));
+    }
+  }
+
+  // ---- 垂下来的根须和藤蔓
+  {
+    const root = K.toon(0x5a3d29);
+    const vine = K.toon(0x5c9e57);
+    const leaf = K.toon(0x6fb35e);
+    for (let i = 0; i < 26; i++) {
+      const k = Math.floor(rand(i * 7.7) * N);
+      const [ex, ez] = ring[k];
+      const a = (k / N) * TAU;
+      const inx = ISLAND.cx + (ex - ISLAND.cx) * 0.965;
+      const inz = ISLAND.cz + (ez - ISLAND.cz) * 0.965;
+      const len = 0.4 + rand(i * 3.3) * 0.9;
+      group.add(K.mesh(K.cone(0.035, len, 4), root, inx + Math.cos(a) * 0.02, -1.0 - len / 2, inz + Math.sin(a) * 0.02, { r: [Math.PI + (rand(i) - 0.5) * 0.3, 0, (rand(i * 2) - 0.5) * 0.3], shadow: false }));
+    }
+    for (let i = 0; i < 14; i++) {
+      const k = Math.floor(rand(i * 11.3 + 2) * N);
+      const [ex, ez] = ring[k];
+      const a = (k / N) * TAU;
+      const len = 0.5 + rand(i * 2.9) * 0.9;
+      const vx = ex + Math.cos(a) * 0.08;
+      const vz = ez + Math.sin(a) * 0.08;
+      group.add(K.mesh(K.caps(0.018, len, 4), vine, vx, -0.2 - len / 2, vz, { shadow: false }));
+      for (let j = 0; j < 4; j++) group.add(K.mesh(K.sph(0.05, 5, 3), leaf, vx + Math.cos(a + j) * 0.04, -0.3 - (j / 4) * len, vz + Math.sin(a + j) * 0.04, { s: [1, 0.5, 1], shadow: false }));
+    }
+  }
+
+  // ---- 小溪 + 瀑布：从池塘那一角流到岛边，再从断面落进云海
+  {
+    const aFall = Math.atan2(0.82, -1);            // 左前角
+    const [fx, fz] = outline(aFall);
+    const dir = new THREE.Vector2(fx - ISLAND.cx, fz - ISLAND.cz).normalize();
+    const start = new THREE.Vector2(-4.85, 3.6);
+    const end = new THREE.Vector2(fx - dir.x * 0.12, fz - dir.y * 0.12);
+    const water = K.toon(0x86cdf2, { roughness: 0.15, emissive: 0x3b8fc4, emissiveIntensity: 0.12, noBrush: true });
+    const stone = K.toon(0xd6cfc2);
+    const n = 9;
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      const x = start.x + (end.x - start.x) * u + Math.sin(u * 5) * 0.08;
+      const z = start.y + (end.y - start.y) * u;
+      group.add(K.mesh(K.sph(0.3, 8, 4), water, x, 0.0, z, { s: [1.0, 0.04, 0.62], r: [0, -Math.atan2(end.y - start.y, end.x - start.x), 0], shadow: false }));
+      if (i % 2 === 0) for (const sd of [-1, 1]) group.add(K.mesh(K.sph(0.07, 6, 4), stone, x - dir.y * sd * 0.26, 0.02, z + dir.x * sd * 0.26, { s: [1.2, 0.6, 1], shadow: false }));
+    }
+    group.add(K.mesh(K.sph(0.22, 7, 5), stone, start.x - 0.18, 0.06, start.y - 0.12, { s: [1.3, 0.7, 1] }));
+
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 256;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = 'rgba(210,238,255,0.55)';
+    ctx.fillRect(0, 0, 64, 256);
+    for (let i = 0; i < 70; i++) {
+      const x = rand(i * 2.1) * 64;
+      ctx.strokeStyle = `rgba(255,255,255,${0.35 + rand(i * 3.7) * 0.5})`;
+      ctx.lineWidth = 1.5 + rand(i) * 3;
+      const y0 = rand(i * 5.3) * 256;
+      ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x + (rand(i * 7) - 0.5) * 3, y0 + 30 + rand(i * 9) * 60); ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 2.5);
+    const fallM = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: true });
+    fallM.userData.outlineParameters = { visible: false };
+    const fallH = 6.2;
+    const fall = new THREE.Mesh(new THREE.PlaneGeometry(0.42, fallH, 1, 8), fallM);
+    // 上端贴着岛边，往下略微向外飘
+    const fp = fall.geometry.attributes.position;
+    for (let i = 0; i < fp.count; i++) {
+      const y = fp.getY(i);
+      const u = (fallH / 2 - y) / fallH;
+      fp.setZ(i, Math.sqrt(u) * 0.55);
+      fp.setX(i, fp.getX(i) * (1 + u * 0.8));
+    }
+    fall.geometry.computeVertexNormals();
+    fall.position.set(fx + dir.x * 0.04, -0.08 - fallH / 2, fz + dir.y * 0.04);
+    fall.rotation.y = Math.atan2(dir.x, dir.y);
+    group.add(fall);
+    const foamM = K.toon(0xffffff, { noBrush: true });
+    for (let i = 0; i < 3; i++) group.add(K.mesh(K.sph(0.09, 6, 4), foamM, fx + (rand(i) - 0.5) * 0.25, -0.02, fz + (rand(i * 3) - 0.5) * 0.2, { s: [1, 0.6, 1], shadow: false }));
+    const mistM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false });
+    const mist = [];
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(K.sph(0.4, 8, 6), mistM);
+      m.position.set(fx + dir.x * 0.6 + (rand(i) - 0.5) * 0.8, -fallH - 0.2, fz + dir.y * 0.6 + (rand(i * 2) - 0.5) * 0.8);
+      group.add(m);
+      mist.push(m);
+    }
+    anims.push((t) => {
+      tex.offset.y = (t * 0.9) % 1;
+      mist.forEach((m, i) => { const k = (t * 0.25 + i / 6) % 1; m.scale.setScalar(0.6 + k * 1.2); m.position.y = -fallH - 0.3 + k * 0.6; });
+      mistM.opacity = 0.32;
+    });
+  }
+
+  // ---- 周围的小浮石（慢慢上下漂）
+  {
+    const rock = K.toon(0xa3a6b6);
+    const soil = K.toon(0x8f6140);
+    const turf = K.toon(0x86c565);
+    const spots = [[-10.8, -1.5, -1.6, 0.95], [10.6, -3.2, -1.2, 0.8], [11.8, 3.4, -2.4, 0.6], [-11.6, 4.2, -2.8, 0.55]];
+    spots.forEach(([x, z, y, s], i) => {
+      const g = new THREE.Group();
+      g.add(K.mesh(K.cone(0.9, 1.9, 6), rock, 0, -1.15, 0, { r: [Math.PI, i, 0], shadow: false }));
+      g.add(K.mesh(K.cyl(0.98, 0.9, 0.28, 7), soil, 0, -0.16, 0, { shadow: false }));
+      g.add(K.mesh(K.cyl(1.0, 0.98, 0.12, 7), turf, 0, 0.02, 0));
+      if (i % 2 === 0) {
+        g.add(K.mesh(K.cyl(0.07, 0.1, 0.5, 5), K.toon(0x7a5a3c), 0.15, 0.3, 0));
+        g.add(K.mesh(K.sph(0.38, 7, 5), K.toon(0x5fae63), 0.15, 0.7, 0));
+      } else {
+        g.add(K.mesh(K.sph(0.22, 6, 4), K.toon(0x6cb85e), -0.25, 0.15, 0.1));
+        g.add(K.mesh(K.sph(0.05, 5, 3), K.toon(0xffb3c6), -0.2, 0.33, 0.15));
+      }
+      g.position.set(x, y, z);
+      g.scale.setScalar(s);
+      group.add(g);
+      anims.push((t) => { g.position.y = y + Math.sin(t * 0.45 + i * 1.7) * 0.18; g.rotation.y = Math.sin(t * 0.1 + i) * 0.15; });
+    });
+  }
+
+  // ---- 云海：一大片缓慢漂移的云团 + 云海底色，随天色变色
+  const sea = new THREE.Group();
+  {
+    const ico = new THREE.IcosahedronGeometry(1, high ? 2 : 1);
+    const cloudM = K.toon(0xffffff, { noBrush: true, roughness: 1 }).clone();
+    cloudM.vertexColors = false;
+    cloudM.flatShading = !K.CLAY;
+    cloudM.emissive = new THREE.Color(0xffffff);
+    cloudM.emissiveIntensity = 0.18;
+    const NC = high ? 320 : 150;
+    const clouds = new THREE.InstancedMesh(ico, cloudM, NC);
+    clouds.castShadow = false;
+    clouds.receiveShadow = false;
+    clouds.frustumCulled = false;
+    const d = new THREE.Object3D();
+    let ci = 0;
+    for (let c = 0; ci < NC; c++) {
+      const a = rand(c * 3.7) * TAU;
+      const r = 12 + rand(c * 5.1) ** 0.7 * 60;
+      const cx = Math.cos(a) * r;
+      const cz = Math.sin(a) * r;
+      const cy = -7.0 - rand(c * 2.3) * 2.2 + Math.min(1, r / 60) * 1.6;
+      const big = 1.1 + rand(c * 7.9) * 1.5 + r * 0.035;
+      const puffs = 3 + Math.floor(rand(c * 1.3) * 3);
+      for (let p = 0; p < puffs && ci < NC; p++, ci++) {
+        const pa = rand(c * 11 + p) * TAU;
+        const pr = big * (0.4 + rand(c * 13 + p) * 0.7);
+        d.position.set(cx + Math.cos(pa) * pr, cy + rand(c * 17 + p) * big * 0.35, cz + Math.sin(pa) * pr * 0.7);
+        const sc = big * (0.55 + rand(c * 19 + p) * 0.5);
+        d.scale.set(sc, sc * 0.62, sc);
+        d.rotation.set(0, pa, 0);
+        d.updateMatrix();
+        clouds.setMatrixAt(ci, d.matrix);
+      }
+    }
+    sea.add(clouds);
+    const baseM = new THREE.MeshBasicMaterial({ color: 0xeef4fb, fog: true });
+    const base = new THREE.Mesh(new THREE.CircleGeometry(170, 48), baseM);
+    base.rotation.x = -Math.PI / 2;
+    base.position.y = -9.2;
+    sea.add(base);
+    sea.userData = { cloudM, baseM };
+  }
+  group.add(sea);
+
+  const cHor = new THREE.Color();
+  const cKey = new THREE.Color();
+  function update(t, S) {
+    anims.forEach(fn => fn(t));
+    sea.rotation.y = t * 0.004;
+    if (S) {
+      cHor.set(S.hor);
+      cKey.set(S.keyCol);
+      const { cloudM, baseM } = sea.userData;
+      cloudM.emissive.copy(cHor).lerp(cKey, 0.2).lerp(new THREE.Color(0xffffff), 0.35);
+      cloudM.emissiveIntensity = 0.12 + 0.18 * (1 - S.star);
+      baseM.color.copy(cHor).lerp(new THREE.Color(0xffffff), 0.25 * (1 - S.star)).multiplyScalar(0.9 + 0.1 * (1 - S.star));
+    }
+  }
+
+  return { group, inside: (x, z) => insideIsland(x, z) && !nearCreek(x, z), update };
+}

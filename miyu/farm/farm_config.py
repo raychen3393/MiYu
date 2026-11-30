@@ -20,9 +20,19 @@ BANKRUPTCY_THRESHOLD = 25               # 低于此值且无存活作物/空仓�
 NORMAL_HARVEST_QTY = 10                 # 普通收获固定 10 份
 GIANT_VALUE_MULT = 10                   # 巨型售价 = 10 × 普通总价（即 100 份）
 MUTATION_CHANCE_OF_GIANT = 0.05         # 巨型中有 5% 升级为稀有变异
-MUTATION_VALUE_MULT = 3                 # 稀有变异售价 = 3 × 巨型（即 300 份）
-MUTATION_FORMS: tuple[str, ...] = ("rainbow", "twin", "glow")
-ALL_CODEX_FORMS: tuple[str, ...] = ("normal", "giant", "rainbow", "twin", "glow")
+MUTATION_VALUE_MULT = 3                 # 单词条变异售价 = 3 × 巨型（即 300 份）；4.4 起按下方倍率相加
+# 4.4 变异词条：原 3 种 + 新 4 种；一株最多叠 2 个词条，可再叠「巨大化」体型
+LEGACY_MUTATION_FORMS: tuple[str, ...] = ("rainbow", "twin", "glow")
+MUTATION_FORMS: tuple[str, ...] = ("rainbow", "twin", "glow", "frost", "lava", "gold", "star")
+MUTATION_SECOND_TRAIT_CHANCE = 0.10     # 变异作物有 10% 概率再多一个词条（最多 2 个）
+MUTATION_GIANT_BODY_CHANCE = 0.25       # 变异作物有 25% 概率保留巨大化体型（「巨型 + 彩虹」）
+MUTATION_TRAIT_MULT_FIRST = 3           # 倍率相加（单位 = 巨型售价）：第 1 个词条 3 倍
+MUTATION_TRAIT_MULT_EXTRA = 2           # 第 2 个词条 +2 倍
+MUTATION_GIANT_BODY_MULT = 1            # 巨大化体型 +1 倍
+MUTATION_MULT_CAP = 5                   # 封顶 5 倍巨型
+# 图鉴：展示 9 种形态；「集齐」仍按原 5 种计算，老玩家已集齐的不受影响
+ALL_CODEX_FORMS: tuple[str, ...] = ("normal", "giant") + MUTATION_FORMS
+CODEX_REQUIRED_FORMS: tuple[str, ...] = ("normal", "giant") + LEGACY_MUTATION_FORMS
 
 FORM_NAMES: dict[str, str] = {
     "normal": "普通",
@@ -30,7 +40,62 @@ FORM_NAMES: dict[str, str] = {
     "rainbow": "彩虹变异",
     "twin": "双生变异",
     "glow": "发光变异",
+    "frost": "冰晶变异",
+    "lava": "熔岩变异",
+    "gold": "黄金变异",
+    "star": "星月变异",
 }
+TRAIT_SHORT: dict[str, str] = {
+    "rainbow": "彩虹", "twin": "双生", "glow": "发光", "frost": "冰晶", "lava": "熔岩", "gold": "黄金", "star": "星月",
+}
+TRAIT_ICONS: dict[str, str] = {
+    "rainbow": "🌈", "twin": "👯", "glow": "✨", "frost": "❄️", "lava": "🔥", "gold": "🪙", "star": "🌙",
+}
+
+
+def clean_traits(traits) -> list[str]:
+    """校验并去重词条（最多 2 个，只认识的词条）。"""
+    out: list[str] = []
+    if isinstance(traits, (list, tuple)):
+        for t in traits:
+            if isinstance(t, str) and t in MUTATION_FORMS and t not in out:
+                out.append(t)
+            if len(out) >= 2:
+                break
+    return out
+
+
+def special_value_mult(giant_body: bool, traits) -> int:
+    """特殊收成售价倍率（单位 = 巨型售价）：巨型 1；词条 3 / +2；巨大化 +1；封顶 5。"""
+    tr = clean_traits(traits)
+    if not tr:
+        return 1
+    m = MUTATION_TRAIT_MULT_FIRST + MUTATION_TRAIT_MULT_EXTRA * (len(tr) - 1)
+    if giant_body:
+        m += MUTATION_GIANT_BODY_MULT
+    return min(MUTATION_MULT_CAP, m)
+
+
+def variant_name(giant_body: bool, traits) -> str:
+    """「巨型 + 彩虹 + 冰晶」样式的形态名。"""
+    parts = (["巨型"] if giant_body else []) + [TRAIT_SHORT[t] for t in clean_traits(traits)]
+    return " + ".join(parts) if parts else "普通"
+
+
+def item_variant(item: dict) -> tuple[bool, list[str]]:
+    """特殊收成（新旧格式）→ (是否巨大化体型, 词条列表)。旧格式：form = giant / 单个词条。"""
+    traits = clean_traits(item.get("traits"))
+    form = str(item.get("form") or "")
+    if not traits and form in MUTATION_FORMS:
+        traits = [form]
+    if "size" in item:
+        giant = item.get("size") == "giant"
+    else:
+        giant = form == "giant"
+    if not traits:
+        giant = True
+    return giant, traits
+
 
 RARITIES: tuple[tuple[str, str, str, int], ...] = (
     ("common", "普通", "#868E96", 0),
@@ -98,9 +163,9 @@ FRIEND_WATER_XP = 5                     # 帮好友浇水单次经验
 FRIEND_WATER_XP_DAILY_CAP = 120         # 每日帮浇经验上限
 
 FERT_NORMAL_BONUS = 0.25                # 普通化肥：剩余时间 -25%
-FERT_NORMAL_MULT = 0.30                 # 普通化肥价格 = 种子价 × 0.30
+FERT_NORMAL_MULT = 0.15                 # 普通化肥价格 = 种子价 × 0.15（4.4 由 0.30 降价）
 FERT_SUPER_BONUS = 0.50                 # 高级化肥：剩余时间 -50%
-FERT_SUPER_MULT = 0.80                  # 高级化肥价格 = 种子价 × 0.80
+FERT_SUPER_MULT = 0.40                  # 高级化肥价格 = 种子价 × 0.40（4.4 由 0.80 降价）
 FERT_SUPER_UNLOCK_LV = 15               # Lv.15 解锁高级化肥
 
 MIN_DURATION_FLOOR_RATIO = 0.40         # 无论怎么叠加加速，成熟时刻绝不早于 播种 + 40% × 基础时长
@@ -119,13 +184,62 @@ PROTECT_RATIO = 0.10                    # 动态保护期 = 基础时长 × 10%
 PROTECT_SECS = 120                      # 兼容常量（最大保护期）
 
 MAX_STOLEN_PER_PLOT = 5                 # 每块地每茬最多被偷 5 份（主人保底 50%）/ 巨型露珠最多被采 5 次
-MAX_STEAL_PER_PLOT_PER_THIEF = 2        # 每人每块地每茬最多偷 2 份 / 采 2 次露珠（分 2 次请求，每次 1 份）
-MAX_STEAL_PER_HOST_DAILY = 20           # 每人每天偷同一主人上限 20 次
-MAX_STEAL_DAILY_TOTAL = 40              # 每人每天偷菜总次数上限 40 次（偷菜者本机计数）
+# 4.4 偷菜全面放开：不再限制每天次数、每天同一主人次数、每人每块地份数；
+# 仍保留：主人保底 50%（每块地每茬最多被偷 5 份）、成熟后动态保护期 15 秒～2 分钟、请求频率限制 14 次 / 10 秒
+MAX_STEAL_PER_PLOT_PER_THIEF = MAX_STOLEN_PER_PLOT   # 只受主人保底约束
+MAX_STEAL_PER_HOST_DAILY = 0            # 0 = 不限
+MAX_STEAL_DAILY_TOTAL = 0               # 0 = 不限
+STEAL_UNLIMITED_REMAINING = 9999        # 不限次数时「剩余次数」返回这个数（界面不再显示次数）
+PENDING_MAX_OUTSTANDING = 40            # 已发出、还没等到回执的偷菜请求最多 40 条（防连点刷屏；回执到了或 60 秒超时即释放）
 PENDING_REQ_TIMEOUT_S = 60.0            # 偷菜 / 帮浇请求发出后等待主人回执的最长时间，超时的回执一律忽略
 STEAL_XP_DAILY_CAP = 200                # 每日偷菜经验上限
 STEAL_XP_REWARD = 6
 DEW_XP_REWARD = 8
+# ---------------------------------------------------------------- 4.4 个人展览馆 / 游戏内昼夜
+GALLERY_SLOTS = 24                      # 最多 24 个展位；收藏时从仓库拿出 1 份收成，撤展时放回仓库
+GAME_DAY_REAL_SECS = 24 * 60            # 1 个游戏日 = 现实 24 分钟（按 Unix 时间换算，局域网每台电脑天色一致）
+
+
+def game_hour(ts: float) -> float:
+    """游戏内时刻 0~24（与 3D 画面 sky.js 的 gameHour 完全一致）。"""
+    return (float(ts) * (24 * 3600 / GAME_DAY_REAL_SECS) / 3600.0) % 24.0
+
+
+def game_phase(ts: float) -> str:
+    h = game_hour(ts)
+    if 5.0 <= h < 7.0:
+        return "清晨"
+    if 7.0 <= h < 17.3:
+        return "白天"
+    if 17.3 <= h < 19.8:
+        return "黄昏"
+    return "黑夜"
+
+
+def is_game_night(ts: float) -> bool:
+    h = game_hour(ts)
+    return h >= 19.8 or h < 5.0
+
+
+# 农场等级 → 庄园档位（房子、围栏、小路、路灯随等级变豪华）
+ESTATE_TIERS: tuple[tuple[int, str], ...] = (
+    (1, "开荒小院"), (6, "田园木屋"), (13, "红砖农舍"), (21, "花园洋房"), (31, "梦幻庄园"),
+)
+
+
+def estate_tier(level: int) -> int:
+    lv = int(level or 1)
+    t = 0
+    for i, (need, _name) in enumerate(ESTATE_TIERS):
+        if lv >= need:
+            t = i
+    return t
+
+
+def estate_tier_name(level: int) -> str:
+    return ESTATE_TIERS[estate_tier(level)][1]
+
+
 CLOCK_BACKWARD_TOLERANCE = 120.0
 CLOCK_FORWARD_TOLERANCE = 300.0
 
@@ -299,9 +413,9 @@ def protect_secs_for(crop_id: str) -> float:
 def fertilizer_cost(crop_id: str, kind: str) -> int:
     cr = CROP_BY_ID[crop_id]
     if kind == "normal":
-        return max(5, int(round(cr.seed_price * FERT_NORMAL_MULT)))
+        return max(2, int(round(cr.seed_price * FERT_NORMAL_MULT)))
     if kind == "super":
-        return max(10, int(round(cr.seed_price * FERT_SUPER_MULT)))
+        return max(4, int(round(cr.seed_price * FERT_SUPER_MULT)))
     return 0
 
 

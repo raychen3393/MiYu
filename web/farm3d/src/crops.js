@@ -40,6 +40,41 @@ export const CROPS = [
 export const CROP_BY_ID = Object.fromEntries(CROPS.map(c => [c.id, c]));
 
 export const FORM_NAMES = { normal: '普通', giant: '巨型', rainbow: '彩虹变异', twin: '双生变异', glow: '发光变异' };
+// 4.4 变异词条：体型（普通 / 巨型）+ 最多 2 个变异
+let _beamTex = null;
+function beamFade() {
+  if (_beamTex) return _beamTex;
+  const cv = document.createElement('canvas');
+  cv.width = 4; cv.height = 128;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0, 'rgb(0,0,0)');
+  g.addColorStop(0.45, 'rgb(70,70,70)');
+  g.addColorStop(0.85, 'rgb(190,190,190)');
+  g.addColorStop(1, 'rgb(255,255,255)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 4, 128);
+  _beamTex = new THREE.CanvasTexture(cv);
+  return _beamTex;
+}
+
+export const TRAITS = {
+  rainbow: { name: '彩虹', ico: '🌈' }, twin: { name: '双生', ico: '👯' }, glow: { name: '发光', ico: '✨' },
+  frost: { name: '冰晶', ico: '❄️' }, lava: { name: '熔岩', ico: '🔥' }, gold: { name: '黄金', ico: '🪙' }, star: { name: '星月', ico: '🌙' },
+};
+export function variantName(size, traits = []) {
+  const parts = [];
+  if (size === 'giant') parts.push('巨型');
+  for (const t of traits) if (TRAITS[t]) parts.push(TRAITS[t].name);
+  return parts.length ? parts.join(' + ') : '普通';
+}
+// 旧格式 form → 新格式（体型 + 词条）
+export function normalizeVariant(form = 'normal', size, traits) {
+  if (size || traits) return { size: size === 'giant' ? 'giant' : 'normal', traits: (traits || []).filter(t => TRAITS[t]).slice(0, 2) };
+  if (form === 'giant') return { size: 'giant', traits: [] };
+  if (TRAITS[form]) return { size: 'normal', traits: [form] };
+  return { size: 'normal', traits: [] };
+}
 
 const DEFAULT_LEAF = 0x40c057;
 const WITHER_BODY = 0x8d7b68;
@@ -47,7 +82,7 @@ const WITHER_LEAF = 0x9a8f6a;
 const BARK = 0x8a5a3b;
 
 // ---------------------------------------------------------------- 主入口
-export function buildCrop(K, spec, { stage = 3, form = 'normal', withered = false, soilTop = 0xc4744f } = {}) {
+export function buildCrop(K, spec, { stage = 3, form = 'normal', size, traits, withered = false, soilTop = 0xc4744f } = {}) {
   const root = new THREE.Group();
   root.userData.kind = 'crop';
   const sway = new THREE.Group();          // 摇摆枢轴在土包表面
@@ -116,7 +151,7 @@ export function buildCrop(K, spec, { stage = 3, form = 'normal', withered = fals
     return root;
   }
 
-  applyForm(ctx, root, form);
+  applyVariant(ctx, root, normalizeVariant(form, size, traits), soilTop);
   return root;
 }
 
@@ -153,61 +188,153 @@ function addFallenLeaves(K, root, leafC) {
 }
 
 // ---------------------------------------------------------------- 形态
-function applyForm(ctx, root, form) {
+const BODY_PRIORITY = ['gold', 'lava', 'frost', 'star', 'rainbow', 'glow'];
+const SHINE = { frost: 0x9be7ff, lava: 0xff6a2a, gold: 0xffd43b, star: 0x9d8cff, rainbow: 0xff8fd8, glow: null, twin: null };
+
+function applyVariant(ctx, root, { size, traits }, soilTop) {
   const { K } = ctx;
-  if (form === 'twin') {
+  const ud = root.userData;
+  ud.traits = traits;
+  ud.size = size;
+  ud.fx = [];
+  if (traits.includes('twin')) {
     const twin = ctx.fruit.clone(true);
     twin.position.set(0.13, 0, -0.06);
     twin.scale.setScalar(0.86);
     ctx.fruit.position.x -= 0.07;
     ctx.fruit.parent.add(twin);
-    if (ctx.face) {
-      const f = ctx.face;
-      K.face(ctx.fruit, f.x, f.y, f.z, f.r);
-      K.face(twin, f.x, f.y, f.z, f.r);
-    }
+    ctx.twin = twin;
   }
-  if (form === 'giant') {
-    root.userData.sway.scale.setScalar(1.6);
-    if (ctx.face) K.face(ctx.fruit, ctx.face.x, ctx.face.y, ctx.face.z, ctx.face.r);
-    const ring = K.mesh(K.tor(0.44, 0.022, 40), K.flat(0xffd43b), 0, 0.03, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
-    root.add(ring);
-    const orbit = new THREE.Group();
-    const sm = K.flat(0xfff3bf);
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * TAU;
-      orbit.add(K.mesh(K.octa(0.035), sm, Math.cos(a) * 0.5, 0.55 + i * 0.08, Math.sin(a) * 0.5, { shadow: false }));
-    }
-    root.add(orbit);
-    root.userData.orbit = orbit;
+  const giant = size === 'giant';
+  if (giant) root.userData.sway.scale.setScalar(2.2);
+  if (ctx.face && (giant || traits.length)) {
+    K.face(ctx.fruit, ctx.face.x, ctx.face.y, ctx.face.z, ctx.face.r);
+    if (ctx.twin) K.face(ctx.twin, ctx.face.x, ctx.face.y, ctx.face.z, ctx.face.r);
   }
   const bodies = [];
   root.traverse(o => { if (o.isMesh && o.userData.body) bodies.push(o); });
-  if (form === 'rainbow' || form === 'glow') {
+  ud.bodyMeshes = bodies;
+  const bodyTrait = BODY_PRIORITY.find(t => traits.includes(t));
+  if (bodyTrait || traits.includes('glow')) {
     for (const m of bodies) {
       m.material = m.material.clone();
-      if (form === 'glow') {
-        m.material.emissive = new THREE.Color(ctx.spec.body);
-        m.material.emissiveIntensity = 0.55;
+      const mt = m.material;
+      if (bodyTrait === 'gold') { mt.color.set(0xffc94d); mt.metalness = 0.95; mt.roughness = 0.22; }
+      else if (bodyTrait === 'lava') { mt.color.set(0x3a1610); mt.emissive = new THREE.Color(0xff4d12); mt.emissiveIntensity = 0.9; mt.roughness = 0.7; }
+      else if (bodyTrait === 'frost') { mt.color.set(0xc4ecff); mt.roughness = 0.12; mt.metalness = 0.15; mt.transparent = true; mt.opacity = 0.86; mt.emissive = new THREE.Color(0x3fb8ff); mt.emissiveIntensity = 0.18; }
+      else if (bodyTrait === 'star') { mt.color.set(0x2e2668); mt.emissive = new THREE.Color(0x6c5cff); mt.emissiveIntensity = 0.45; mt.roughness = 0.4; }
+      if (traits.includes('glow') && bodyTrait !== 'lava') {
+        mt.emissive = new THREE.Color(bodyTrait ? mt.color : ctx.spec.body);
+        mt.emissiveIntensity = Math.max(mt.emissiveIntensity || 0, 0.55);
       }
     }
-    root.userData.bodyMeshes = bodies;
-    root.userData.form = form;
   }
-  if (form === 'glow') {
-    const box = new THREE.Box3().setFromObject(ctx.fruit);
-    const c = box.getCenter(new THREE.Vector3());
-    const h = K.halo(ctx.spec.body, 0.9, 0.55);
+  const box = new THREE.Box3().setFromObject(root.userData.sway);
+  const c = box.getCenter(new THREE.Vector3());
+  const top = box.max.y;
+  const rad = Math.max(0.18, (box.max.x - box.min.x) * 0.5);
+  const fx = new THREE.Group();
+  root.add(fx);
+
+  if (giant) {
+    // 根部隆起的土堆 + 裂纹
+    const dirt = K.toon(lerpHex(soilTop, 0x3b2a1e, 0.18));
+    root.add(K.mesh(K.sph(0.5, 9, 5), dirt, 0, -0.02, 0, { s: [0.96, 0.32, 0.96] }));
+    const crack = K.toon(lerpHex(soilTop, 0x1b120c, 0.55), { noBrush: true });
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU + 0.3;
+      root.add(K.mesh(K.box(0.02, 0.012, 0.22, 0.004), crack, Math.cos(a) * 0.36, 0.1, Math.sin(a) * 0.36, { r: [0, -a + Math.PI / 2, 0], shadow: false }));
+    }
+    // 金色光环（地上一圈 + 淡淡光柱）
+    const ringM = K.toon(0xffd43b, { emissive: 0xffc61a, emissiveIntensity: 1.4, noBrush: true });
+    const ring = K.mesh(K.tor(0.62, 0.025, 36), ringM, 0, 0.06, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
+    root.add(ring);
+    // 柔和光柱：底部亮、往上渐隐，不再是一根实心的黄柱子
+    const colM = new THREE.MeshBasicMaterial({ color: 0xfff0b8, alphaMap: beamFade(), transparent: true, opacity: K.CLAY ? 0.18 : 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    colM.userData.outlineParameters = { visible: false };
+    const column = new THREE.Mesh(K.geo(`beam${(top + 0.4).toFixed(2)}`, () => new THREE.CylinderGeometry(0.46, 0.6, top + 0.4, 20, 1, true)), colM);
+    column.position.y = (top + 0.4) / 2;
+    column.renderOrder = 2;
+    root.add(column);
+    // 霸气小皇冠
+    const crown = new THREE.Group();
+    const goldM = K.toon(0xffc94d, { metalness: 0.95, roughness: 0.2, emissive: 0x7a5200, emissiveIntensity: 0.25 });
+    crown.add(K.mesh(K.cyl(0.13, 0.12, 0.08, 10), goldM, 0, 0, 0));
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU;
+      crown.add(K.mesh(K.cone(0.035, 0.12, 4), goldM, Math.cos(a) * 0.12, 0.09, Math.sin(a) * 0.12));
+      crown.add(K.mesh(K.sph(0.022, 6, 4), goldM, Math.cos(a) * 0.12, 0.16, Math.sin(a) * 0.12));
+    }
+    const gem = K.toon(0xff4d6d, { emissive: 0xff2a55, emissiveIntensity: 0.8, roughness: 0.15, noBrush: true });
+    crown.add(K.mesh(K.octa(0.035), gem, CAM_DIR.x * 0.13, 0.01, CAM_DIR.z * 0.13, { shadow: false }));
+    crown.position.set(c.x, top + 0.2, c.z);
+    root.add(crown);
+    ud.crown = crown;
+    ud.ring = ring;
+    // 晶莹露珠 + 闪光
+    const dewM = K.toon(0xe3f8ff, { roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.75, emissive: 0x9fe3ff, emissiveIntensity: 0.25, noBrush: true });
+    const glints = [];
+    for (let i = 0; i < 7; i++) {
+      const a = i * 2.4 + 0.5;
+      const y = c.y + (rand(i * 3.3) - 0.3) * (top - c.y);
+      const d = K.mesh(K.sph(0.035, 6, 4), dewM, c.x + Math.cos(a) * rad * 0.9, y, c.z + Math.sin(a) * rad * 0.9, { s: [1, 1.25, 1], shadow: false });
+      root.add(d);
+      const gl = K.mesh(K.octa(0.03), K.flat(0xffffff), d.position.x, d.position.y + 0.03, d.position.z, { shadow: false });
+      root.add(gl);
+      glints.push(gl);
+    }
+    ud.glints = glints;
+    const h = K.halo(0xffe08a, (top + 0.5) * 1.3, 0.45);
+    h.position.set(c.x, c.y, c.z);
+    root.add(h);
+    ud.billboards.push(h);
+  }
+
+  // 词条特效（第二个词条只加特效，不再改主体颜色）
+  const motes = [];
+  const addMotes = (col, n, kind) => {
+    const m = K.flat(col, kind === 'frost' ? { transparent: true, opacity: 0.85 } : {});
+    for (let i = 0; i < n; i++) {
+      const o = K.mesh(kind === 'gold' || kind === 'star' ? K.octa(0.03) : K.sph(0.022, 5, 3), m, 0, 0, 0, { shadow: false });
+      o.userData = { kind, i, n };
+      fx.add(o);
+      motes.push(o);
+    }
+  };
+  if (traits.includes('glow')) addMotes(lerpHex(ctx.spec.body, 0xffffff, 0.5), 5, 'glow');
+  if (traits.includes('frost')) {
+    const ice = K.toon(0xd8f4ff, { roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.7, emissive: 0x59c8ff, emissiveIntensity: 0.3, noBrush: true });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU + 0.4;
+      const sh = K.mesh(K.octa(0.07), ice, c.x + Math.cos(a) * rad * 1.05, 0.06 + rand(i) * 0.08, c.z + Math.sin(a) * rad * 1.05, { s: [0.6, 1.6 + rand(i * 2), 0.6], r: [rand(i) * 0.4, a, rand(i * 3) * 0.4] });
+      root.add(sh);
+    }
+    addMotes(0xf1fbff, 8, 'frost');
+  }
+  if (traits.includes('lava')) addMotes(0xff8a2a, 9, 'lava');
+  if (traits.includes('gold')) addMotes(0xfff3bf, 6, 'gold');
+  if (traits.includes('star')) {
+    addMotes(0xffffff, 7, 'star');
+    const moonM = K.toon(0xfff3bf, { emissive: 0xffe9a8, emissiveIntensity: 0.9, noBrush: true });
+    const moon = new THREE.Group();
+    const disc = K.mesh(K.cyl(0.07, 0.07, 0.025, 12), moonM, 0, 0, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
+    const cut = K.mesh(K.cyl(0.062, 0.062, 0.03, 12), K.toon(0x2e2668, { noBrush: true }), 0.035, 0.012, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
+    moon.add(disc, cut);
+    root.add(moon);
+    ud.moon = moon;
+  }
+  ud.motes = motes;
+  ud.fxCenter = c;
+  ud.fxTop = top;
+  ud.fxRad = rad;
+  const shine = traits.map(t => SHINE[t]).find(v => v != null);
+  if (shine != null || traits.includes('glow')) {
+    const h = K.halo(shine ?? ctx.spec.body, Math.max(0.9, (top - box.min.y) * 1.4), giant ? 0.35 : 0.5);
     h.position.copy(c);
     root.add(h);
-    root.userData.billboards.push(h);
-    const motes = new THREE.Group();
-    const mm = K.flat(lerpHex(ctx.spec.body, 0xffffff, 0.5));
-    for (let i = 0; i < 4; i++) motes.add(K.mesh(K.sph(0.018, 6, 5), mm, 0, 0, 0, { shadow: false }));
-    motes.userData.center = c;
-    root.add(motes);
-    root.userData.motes = motes;
+    ud.billboards.push(h);
   }
+  ud.form = traits.includes('rainbow') && bodyTrait === 'rainbow' ? 'rainbow' : (traits.includes('glow') || bodyTrait === 'lava' || bodyTrait === 'star') ? 'pulse' : '';
 }
 
 // 逐帧动画（纯 t 函数）
@@ -218,18 +345,47 @@ export function animateCrop(group, t, seed, camera) {
     ud.sway.rotation.x = (ud.sway.userData.baseX ??= ud.sway.rotation.x) + Math.sin(t * 1.3 + seed) * 0.025;
   }
   if (ud.form === 'rainbow') {
-    ud.bodyMeshes.forEach((m, i) => m.material.color.setHSL((t * 0.12 + i * 0.11 + seed * 0.07) % 1, 0.78, 0.62));
-  } else if (ud.form === 'glow') {
-    const k = 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2.6 + seed));
+    ud.bodyMeshes.forEach((m, i) => m.material.color.setHSL((t * 0.12 + i * 0.11 + seed * 0.07) % 1, 0.78, 0.6));
+  } else if (ud.form === 'pulse') {
+    const k = 0.6 + 0.5 * (0.5 + 0.5 * Math.sin(t * 2.6 + seed));
     ud.bodyMeshes.forEach(m => { m.material.emissiveIntensity = k; });
   }
-  if (ud.orbit) ud.orbit.rotation.y = t * 0.9 + seed;
-  if (ud.motes) {
-    const c = ud.motes.userData.center;
-    ud.motes.children.forEach((m, i) => {
-      const a = t * 0.8 + i * 1.7 + seed;
-      m.position.set(c.x + Math.cos(a) * 0.28, c.y + ((t * 0.25 + i * 0.27) % 1) * 0.5 - 0.15, c.z + Math.sin(a) * 0.28);
-    });
+  if (ud.crown) {
+    ud.crown.rotation.y = t * 0.8 + seed;
+    ud.crown.position.y = ud.fxTop + 0.2 + Math.sin(t * 2 + seed) * 0.04;
+  }
+  if (ud.ring) ud.ring.rotation.z = t * 0.6;
+  if (ud.glints) ud.glints.forEach((g, i) => g.scale.setScalar(Math.max(0, Math.sin(t * 3 + i * 1.9 + seed)) * 1.4));
+  if (ud.moon) {
+    const a = t * 0.9 + seed;
+    ud.moon.position.set(ud.fxCenter.x + Math.cos(a) * ud.fxRad * 1.5, ud.fxTop + 0.05, ud.fxCenter.z + Math.sin(a) * ud.fxRad * 1.5);
+    if (camera) ud.moon.quaternion.copy(camera.quaternion);
+  }
+  if (ud.motes && ud.motes.length) {
+    const c = ud.fxCenter;
+    const R = ud.fxRad;
+    const H = ud.fxTop;
+    for (const m of ud.motes) {
+      const { kind, i, n } = m.userData;
+      const ph = (i / n) * TAU + seed;
+      if (kind === 'lava') {
+        const u = (t * 0.45 + i / n) % 1;
+        m.position.set(c.x + Math.cos(ph) * R * 0.6 * (1 - u * 0.5), 0.1 + u * (H + 0.4), c.z + Math.sin(ph) * R * 0.6);
+        m.scale.setScalar(1.2 - u);
+      } else if (kind === 'frost') {
+        const u = (t * 0.18 + i / n) % 1;
+        m.position.set(c.x + Math.cos(ph + t * 0.3) * R * 1.1, H + 0.3 - u * (H + 0.2), c.z + Math.sin(ph + t * 0.3) * R * 1.1);
+        m.scale.setScalar(0.8 + 0.4 * Math.sin(t * 2 + i));
+      } else if (kind === 'gold' || kind === 'star') {
+        const a = ph + t * (kind === 'star' ? 0.7 : 0.4);
+        m.position.set(c.x + Math.cos(a) * R * 1.3, c.y + Math.sin(t * 1.3 + i) * R * 0.6, c.z + Math.sin(a) * R * 1.3);
+        m.scale.setScalar(0.5 + Math.max(0, Math.sin(t * 3.2 + i * 2.1)) * 0.9);
+        m.rotation.y = t * 2;
+      } else {
+        const a = t * 0.8 + i * 1.7 + seed;
+        m.position.set(c.x + Math.cos(a) * 0.28, c.y + ((t * 0.25 + i * 0.27) % 1) * 0.5 - 0.15, c.z + Math.sin(a) * 0.28);
+      }
+    }
   }
   if (camera) for (const b of ud.billboards) b.quaternion.copy(camera.quaternion);
 }

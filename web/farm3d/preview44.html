@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>萌宠小农场 4.4 预览</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 电影感的美术验收台，安静、克制，让画面自己说话
+   IDEA: 像在暗房里看一张张样片：大幅取景框 + 旁边一张写满参数的工作卡
+   PICTURE: 全幅 3D 农场 / 对比台 / 展览馆，取景框四角留出电影黑边的气质
+   COLOUR and TYPE: 深炭灰工作卡 #1c1a17 + 暖金 #f2b84b 点睛 + 草绿 #6fb44a；标题 ZCOOL KuaiLe，正文系统中文黑体
+   LAYOUT: 左大取景框 + 右窄工作卡；900px 以下上下堆叠 */
+:root{color-scheme:light dark;--bg:light-dark(#efe9de,#121110);--card:light-dark(#fffaf1,#1c1a17);--ink:light-dark(#2e2620,#f1e8da);
+  --muted:light-dark(#7a6a5c,#a99b8a);--line:light-dark(#e6dccb,#332e28);--gold:#f2b84b;--green:#5fa63a;--chip:light-dark(#fffdf8,#26231f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.5 "PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;height:100vh;padding:14px}
+#stage{position:relative;border-radius:18px;overflow:hidden;min-height:420px;background:#1b2238;box-shadow:0 12px 34px rgba(0,0,0,.25)}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;
+  background:rgba(20,18,16,.72);color:#ffe8a3;border:1px solid rgba(255,232,163,.45);backdrop-filter:blur(3px)}
+.hud{position:absolute;left:14px;top:12px;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.hud b{font-family:"ZCOOL KuaiLe","PingFang SC",sans-serif;font-weight:400;font-size:22px;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.45)}
+.hud span{font-size:13px;color:#fff;background:rgba(0,0,0,.35);padding:3px 10px;border-radius:999px;width:max-content}
+#status{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;font-weight:700;background:rgba(20,18,16,.9);color:#f1e8da}
+#status[hidden]{display:none}
+.mark{position:absolute;right:14px;bottom:14px;font-size:12px;color:#f1e8da;background:rgba(0,0,0,.4);padding:3px 10px;border-radius:999px}
+#reset{position:absolute;right:14px;top:12px;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.35);color:#fff;font-size:18px;cursor:pointer}
+aside{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 16px;overflow-y:auto}
+h1{font-family:"ZCOOL KuaiLe","PingFang SC",sans-serif;font-weight:400;font-size:30px;line-height:1.05;margin:0 0 6px;color:var(--gold);text-wrap:balance}
+.sub{margin:0 0 14px;color:var(--muted);font-size:12.5px}
+.grp{margin:0 0 15px}
+.lab{font-size:13px;font-weight:700;margin:0 0 6px;display:flex;justify-content:space-between;gap:8px}
+.lab output{font-weight:600;color:var(--gold)}
+.seg,.row{display:flex;flex-wrap:wrap;gap:6px}
+button,select{font:inherit}
+.seg button,.act{min-height:38px;padding:5px 11px;border-radius:11px;border:1px solid var(--line);background:var(--chip);color:var(--ink);font-size:13.5px;font-weight:600;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#fff}
+.seg.gold button[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:#2e2620}
+select{width:100%;min-height:40px;border-radius:11px;border:1px solid var(--line);background:var(--chip);color:var(--ink);padding:0 10px;font-size:15px}
+input[type=range]{width:100%;accent-color:var(--gold);height:28px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.note{font-size:12.5px;color:var(--muted);margin:6px 0 0;line-height:1.6}
+.note b{color:var(--ink)}
+[hidden]{display:none!important}
+@media (max-width:900px){.app{grid-template-columns:1fr;height:auto}#stage{height:64vh}aside{overflow:visible}}
+@media (max-width:600px){.app{padding:8px;gap:8px}#stage{height:60vh;min-height:340px}h1{font-size:26px}.hud b{font-size:18px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div class="app">
+  <main id="stage" aria-label="萌宠小农场 4.4 效果预览">
+    <canvas id="scene"></canvas>
+    <div id="labels"></div>
+    <div class="hud"><b id="stageTitle">萌宠小农场</b><span id="clock">游戏时间 --:--</span></div>
+    <button id="reset" type="button" title="复位视角">⟲</button>
+    <div class="mark">演示数据 · 原项目未改动</div>
+    <div id="status">正在加载 3D 引擎…</div>
+  </main>
+  <aside>
+    <h1>萌宠小农场 4.4 · 效果预览</h1>
+    <p class="sub">三种画风 × 两种地形随意组合对比。全部代码建模，零外部模型和图片；切换画风会刷新页面重建场景。</p>
+
+    <div class="grp">
+      <div class="lab">看什么</div>
+      <div class="seg" id="views"><button type="button" data-view="farm" aria-pressed="true">农场</button><button type="button" data-view="compare" aria-pressed="false">变异对比台</button><button type="button" data-view="gallery" aria-pressed="false">个人展览馆</button></div>
+    </div>
+    <div class="grp" id="cropRow" hidden>
+      <div class="lab"><label for="crop">对比用的作物</label></div>
+      <select id="crop"></select>
+      <p class="note">同一种作物的 16 种形态：普通、巨型、7 种单变异，以及「巨型 + 变异」「巨型 + 两个变异」。</p>
+    </div>
+    <div class="grp">
+      <div class="lab">画风</div>
+      <div class="seg gold"><button type="button" data-style="clay">软陶微缩手办</button><button type="button" data-style="paint">水彩油画厚涂</button><button type="button" data-style="lowpoly">原低多边形</button></div>
+      <p class="note"><b>软陶</b>：圆鼓鼓的倒角、哑光磨砂、移轴微距（前景远景柔焦）。<b>厚涂</b>：草地竖笔、屋顶横笔、树冠团笔 + 油画滤镜 + 冷暖撞色 + 画布纹。</p>
+    </div>
+    <div class="grp">
+      <div class="lab">地形</div>
+      <div class="seg"><button type="button" data-land="island">浮空岛屿</button><button type="button" data-land="flat">无限平地</button></div>
+      <p class="note">浮岛：农场漂在云海上，岛边露出草皮、黑土、黄土、岩石分层和尖底，小溪从池塘那角流成瀑布。拉远一点看最明显。</p>
+    </div>
+    <div class="grp">
+      <div class="lab"><label for="lv">农场等级</label><output id="lvOut">Lv.24</output></div>
+      <input id="lv" type="range" min="1" max="40" value="24" step="1">
+      <div class="seg gold"><button type="button" data-tier="0">开荒小院</button><button type="button" data-tier="1">田园木屋</button><button type="button" data-tier="2">红砖农舍</button><button type="button" data-tier="3">花园洋房</button><button type="button" data-tier="4">梦幻庄园</button></div>
+    </div>
+    <div class="grp">
+      <div class="lab"><label for="time">游戏时间（1 天 = 现实 24 分钟）</label></div>
+      <input id="time" type="range" min="0" max="23.99" step="0.01" value="12">
+      <div class="seg"><button type="button" data-hour="6.3">清晨</button><button type="button" data-hour="12">正午</button><button type="button" data-hour="18.1">黄昏</button><button type="button" data-hour="19.4">蓝调时刻</button><button type="button" data-hour="23">深夜</button></div>
+      <div class="seg" style="margin-top:6px"><button type="button" data-speed="60" aria-pressed="true">实时同步</button><button type="button" data-speed="600" aria-pressed="false">快进 10 倍</button><button type="button" data-speed="0" aria-pressed="false">暂停</button></div>
+      <p class="note">「实时同步」就是软件里的样子：按当前时刻换算游戏时间，局域网里每台电脑看到同样的天色。</p>
+    </div>
+    <div class="grp">
+      <div class="lab">商店装饰（改成摆件）</div>
+      <div class="seg gold"><button type="button" data-decor="gold_mill" aria-pressed="true">黄金风车</button><button type="button" data-decor="waterwheel" aria-pressed="true">花园水车</button><button type="button" data-decor="star_house" aria-pressed="false">星空温室</button><button type="button" data-decor="fountain" aria-pressed="false">喷泉花坛</button><button type="button" data-decor="scarecrow" aria-pressed="false">稻草人</button></div>
+    </div>
+    <div class="grp">
+      <div class="lab">画质</div>
+      <div class="seg"><button type="button" data-q="high">高（泛光、柔阴影）</button><button type="button" data-q="low">低（模拟一般电脑）</button></div>
+    </div>
+    <p class="note"><b>巨型植物</b>：2.2 倍体型溢出田埂、根部土堆隆起开裂、地上金色光环和光柱、头顶小皇冠、身上挂晶莹露珠。<b>新变异</b>：冰晶（半透明结霜 + 冰棱 + 雪粒）、熔岩（黑红发光 + 火星）、黄金（金属反光 + 闪光）、星月（夜空紫 + 星星 + 小月亮）。</p>
+  </aside>
+</div>
+<script>
+window.addEventListener('error',function(ev){ if(window.__farmReady) return; var s=document.getElementById('status'); if(s){ s.hidden=false; s.style.whiteSpace='pre-wrap'; s.textContent='加载出错：'+(ev.error&&ev.error.stack?ev.error.stack.split('\n').slice(0,3).join('\n'):ev.message); } });
+setTimeout(function(){ if(!window.__farmReady){ var s=document.getElementById('status'); if(s){ s.hidden=false; s.textContent='3D 引擎加载失败：无法从 jsDelivr 获取 Three.js，或浏览器不支持 WebGL。请刷新重试。'; } } }, 20000);
+</script>
+<script type="module" src="./src/preview44.js"></script>
+</body>
+</html>

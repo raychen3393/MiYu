@@ -56,25 +56,64 @@ export function makeKit(look) {
     return m;
   }
 
+  const LP = !!look.lowPoly;          // 4.4 低多边形画风：降面数 + 每个面一点深浅差，像手工雕刻再上色
+
+  function facetize(g, key) {
+    const n = g.index ? g.toNonIndexed() : g;
+    if (n !== g) g.dispose();
+    const cnt = n.attributes.position.count;
+    const col = new Float32Array(cnt * 3);
+    let h = 0;
+    for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
+    for (let f = 0; f < cnt; f += 3) {
+      const v = 0.955 + rand(h * 0.001 + f * 0.37) * 0.075;
+      for (let k = 0; k < 3 && f + k < cnt; k++) col.set([v, v, v * 0.995], (f + k) * 3);
+    }
+    n.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    n.computeVertexNormals();
+    return n;
+  }
+
   function geo(key, make) {
     let g = geos.get(key);
     if (!g) {
       g = make();
+      if (LP && g.attributes && g.attributes.position) g = facetize(g, key);
       geos.set(key, g);
     }
     return g;
   }
+  const seg = (n, lo) => (LP ? Math.max(lo + 1, Math.min(n, Math.round(n * 0.66))) : n);
 
-  const sph = (r, ws = 18, hs = 14) => geo(`s${r}|${ws}|${hs}`, () => new THREE.SphereGeometry(r, ws, hs));
-  const hemi = (r, ws = 18) => geo(`h${r}|${ws}`, () => new THREE.SphereGeometry(r, ws, 9, 0, TAU, 0, Math.PI / 2));
+  const sph = (r, ws = 18, hs = 14) => { ws = seg(ws, 6); hs = seg(hs, 4); return geo(`s${r}|${ws}|${hs}`, () => new THREE.SphereGeometry(r, ws, hs)); };
+  const hemi = (r, ws = 18) => { ws = seg(ws, 7); return geo(`h${r}|${ws}`, () => new THREE.SphereGeometry(r, ws, LP ? 5 : 9, 0, TAU, 0, Math.PI / 2)); };
+  const CLAY = !!look.clay;           // 软陶：所有方块的倒角放大成圆鼓鼓的，圆柱上下沿也变圆
   const box = (w, h, d, r = 0.04) => {
-    const rr = Math.max(0.002, Math.min(r, w / 2 - 0.002, h / 2 - 0.002, d / 2 - 0.002));
-    return geo(`b${w}|${h}|${d}|${rr}`, () => new RoundedBoxGeometry(w, h, d, 3, rr));
+    const lim = Math.min(w, h, d) / 2 - 0.002;
+    const want = CLAY ? Math.max(r * 2.2, Math.min(w, h, d) * 0.24) : r;
+    const rr = Math.max(0.002, Math.min(want, lim * (CLAY ? 0.94 : 1)));
+    return geo(`b${w}|${h}|${d}|${rr.toFixed(4)}`, () => new RoundedBoxGeometry(w, h, d, LP ? 1 : 3, rr));
   };
-  const cyl = (rt, rb, h, s = 18) => geo(`c${rt}|${rb}|${h}|${s}`, () => new THREE.CylinderGeometry(rt, rb, h, s));
-  const cone = (r, h, s = 16) => geo(`k${r}|${h}|${s}`, () => new THREE.ConeGeometry(r, h, s));
-  const caps = (r, l, s = 12) => geo(`p${r}|${l}|${s}`, () => new THREE.CapsuleGeometry(r, l, 4, s));
-  const tor = (R, r, s = 28, arc = TAU) => geo(`o${R}|${r}|${s}|${arc}`, () => new THREE.TorusGeometry(R, r, 8, s, arc));
+  const cyl = (rt, rb, h, s = 18) => {
+    s = seg(s, 6);
+    if (CLAY) {
+      const b = Math.min(rt, rb, h / 2) * 0.32;
+      if (b > 0.003) {
+        return geo(`cr${rt}|${rb}|${h}|${s}`, () => {
+          const pts = [new THREE.Vector2(0, -h / 2)];
+          const arc = (cx, cy, a0, a1) => { for (let k = 0; k <= 4; k++) { const a = a0 + (a1 - a0) * (k / 4); pts.push(new THREE.Vector2(cx + Math.cos(a) * b, cy + Math.sin(a) * b)); } };
+          arc(rb - b, -h / 2 + b, -Math.PI / 2, 0);
+          arc(rt - b, h / 2 - b, 0, Math.PI / 2);
+          pts.push(new THREE.Vector2(0, h / 2));
+          return new THREE.LatheGeometry(pts, s);
+        });
+      }
+    }
+    return geo(`c${rt}|${rb}|${h}|${s}`, () => new THREE.CylinderGeometry(rt, rb, h, s));
+  };
+  const cone = (r, h, s = 16) => { s = s <= 6 ? s : seg(s, 5); return geo(`k${r}|${h}|${s}`, () => new THREE.ConeGeometry(r, h, s)); };
+  const caps = (r, l, s = 12) => { s = seg(s, 6); return geo(`p${r}|${l}|${s}`, () => new THREE.CapsuleGeometry(r, l, LP ? 2 : 4, s)); };
+  const tor = (R, r, s = 28, arc = TAU) => { s = seg(s, 10); return geo(`o${R}|${r}|${s}|${arc}`, () => new THREE.TorusGeometry(R, r, LP ? 5 : 8, s, arc)); };
   const octa = (r) => geo(`q${r}`, () => new THREE.OctahedronGeometry(r, 0));
   const disc = (r, s = 28, start = 0, len = TAU) => geo(`d${r}|${s}|${start}|${len}`, () => {
     const g = new THREE.CircleGeometry(r, s, start, len);
@@ -97,7 +136,7 @@ export function makeKit(look) {
     g.center();
     return g;
   });
-  const lathe = (key, pts, s = 28) => geo(`l${key}`, () => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), s));
+  const lathe = (key, pts, s = 28) => { s = seg(s, 10); return geo(`l${key}|${s}`, () => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), s)); };
 
   function mesh(g, m, x = 0, y = 0, z = 0, { s, r, shadow = true } = {}) {
     const o = new THREE.Mesh(g, m);
@@ -175,12 +214,17 @@ export function makeKit(look) {
   }
 
   function textPlane(text, { w = 1, h = 0.4, color = '#5C3D2E', bg = null, font = 'bold 54px sans-serif' } = {}) {
+    // 高分辨率画布 + 自动缩小字号，长名字不再被截断、远看也不发糊
     const cv = document.createElement('canvas');
-    cv.width = 256;
-    cv.height = Math.round(256 * (h / w));
+    cv.width = Math.min(1024, Math.round(512 * Math.max(1, w)));
+    cv.height = Math.max(32, Math.round(cv.width * (h / w)));
+    const scale = cv.width / 256;
+    const fm = /(\d+)px/.exec(font);
+    const basePx = fm ? +fm[1] : 54;
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
+    tex.anisotropy = 4;
+    const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false });
     m.userData.outlineParameters = { visible: false };
     const o = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
     o.userData.setText = (t) => {
@@ -191,10 +235,15 @@ export function makeKit(look) {
         ctx.fillRect(0, 0, cv.width, cv.height);
       }
       ctx.fillStyle = color;
-      ctx.font = font;
+      let px = Math.min(basePx * scale, cv.height * 0.78);
+      ctx.font = font.replace(/\d+px/, `${Math.round(px)}px`);
+      while (px > 8 && ctx.measureText && ctx.measureText(t).width > cv.width * 0.92) {
+        px *= 0.9;
+        ctx.font = font.replace(/\d+px/, `${Math.round(px)}px`);
+      }
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(t, cv.width / 2, cv.height / 2 + 2);
+      ctx.fillText(t, cv.width / 2, cv.height / 2 + px * 0.04);
       tex.needsUpdate = true;
     };
     o.userData.setText(text);
@@ -235,5 +284,5 @@ export function makeKit(look) {
     return g;
   }
 
-  return { toon, flat, geo, sph, hemi, box, cyl, cone, caps, tor, octa, disc, star, lathe, mesh, leaf, contactShadow, halo, textPlane, face };
+  return { LP, CLAY, toon, flat, geo, sph, hemi, box, cyl, cone, caps, tor, octa, disc, star, lathe, mesh, leaf, contactShadow, halo, textPlane, face };
 }

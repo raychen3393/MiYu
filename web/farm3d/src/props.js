@@ -76,6 +76,14 @@ export function buildFieldBed(K, dim = 4) {
   g.add(K.mesh(K.box(L, 0.13, 0.14, 0.04), plank, cx, 0.065, cz + half + 0.13));
   g.add(K.mesh(K.box(0.14, 0.13, L, 0.04), plank, cx - half - 0.13, 0.065, cz));
   g.add(K.mesh(K.box(0.14, 0.13, L, 0.04), plank, cx + half + 0.13, 0.065, cz));
+  // 木板接缝和钉子
+  const seam = K.toon(WOOD_DARK, { noBrush: true });
+  for (const sz of [-1, 1]) {
+    for (const u of [-0.5, 0, 0.5]) {
+      g.add(K.mesh(K.box(0.012, 0.135, 0.145, 0.003), seam, cx + u * L * 0.66, 0.066, cz + sz * (half + 0.13), { shadow: false }));
+      g.add(K.mesh(K.box(0.145, 0.135, 0.012, 0.003), seam, cx + sz * (half + 0.13), 0.066, cz + u * L * 0.66, { shadow: false }));
+    }
+  }
   const nail = K.toon(WOOD_DARK, { outline: false });
   for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
     g.add(K.mesh(K.box(0.2, 0.16, 0.2, 0.05), K.toon(WOOD_DARK), cx + x * (half + 0.13), 0.08, cz + z * (half + 0.13)));
@@ -118,8 +126,15 @@ export function buildMound(K, soilId, { locked = false, lockLv = 25, watered = f
     const fm = K.toon(fert === 'super' ? 0xffd43b : 0xffffff, { outline: false });
     for (let i = 0; i < 7; i++) g.add(K.mesh(K.sph(0.018, 6, 5), fm, (rand(i * 2.3 + 1) - 0.5) * 0.8, MOUND_TOP + 0.008, (rand(i * 4.1 + 2) - 0.5) * 0.8, { shadow: false }));
   }
-  const ridge = K.toon(lerpHex(s.top, s.side, 0.35));
-  for (const z of [-0.3, 0.3]) g.add(K.mesh(K.caps(0.04, 0.72, 8), ridge, 0, MOUND_TOP, z, { r: [0, 0, Math.PI / 2], s: [1, 1, 0.6] }));
+  // 垄沟：4 道细土垄 + 几颗小土块，看起来像真的翻过的地
+  const ridge = K.toon(lerpHex(s.top, s.side, 0.3));
+  const furrow = K.toon(lerpHex(topCol, 0x2b1d14, 0.16), { noBrush: true });
+  for (const z of [-0.33, -0.11, 0.11, 0.33]) {
+    g.add(K.mesh(K.caps(0.032, 0.74, 8), ridge, 0, MOUND_TOP - 0.004, z, { r: [0, 0, Math.PI / 2], s: [1, 1, 0.62] }));
+  }
+  for (const z of [-0.22, 0, 0.22]) g.add(K.mesh(K.box(0.8, 0.006, 0.05, 0.002), furrow, 0, MOUND_TOP - 0.012, z, { shadow: false }));
+  const clod = K.toon(lerpHex(s.top, s.side, 0.55));
+  for (let i = 0; i < 6; i++) g.add(K.mesh(K.sph(0.022 + rand(i * 1.7) * 0.012, 5, 3), clod, (rand(i * 2.9 + 3) - 0.5) * 0.82, MOUND_TOP + 0.004, (rand(i * 6.3 + 1) - 0.5) * 0.82, { s: [1, 0.7, 1], shadow: false }));
   if (soilId === 'starlight' || soilId === 'gold') {
     const sp = K.toon(s.hi, { emissive: s.hi, emissiveIntensity: soilId === 'starlight' ? 0.8 : 0.35, outline: false });
     for (let i = 0; i < 6; i++) {
@@ -512,8 +527,14 @@ export function buildPond(K) {
     const a = (i / 16) * TAU;
     g.add(K.mesh(K.sph(0.14, 10, 8), stone, Math.cos(a) * 0.82, 0.03, Math.sin(a) * 0.62, { s: [1.2, 0.55, 1], r: [0, a, 0] }));
   }
-  const water = K.toon(0x74c0fc, { outline: false });
+  const water = K.toon(0x7cc6f2, { outline: false, roughness: 0.15, emissive: 0x2a7ab0, emissiveIntensity: 0.1, noBrush: true }).clone();
   g.add(K.mesh(K.disc(0.8, 32), water, 0, 0.02, 0, { s: [1, 1, 0.78], shadow: false }));
+  const glints = [];
+  for (let i = 0; i < 6; i++) {
+    const gl = K.mesh(K.octa(0.025), K.flat(0xffffff), (rand(i * 3.3) - 0.5) * 1.0, 0.035, (rand(i * 5.1) - 0.5) * 0.7, { s: [1.6, 0.3, 0.6], shadow: false });
+    glints.push(gl);
+    g.add(gl);
+  }
   const pad = K.toon(0x51cf66);
   g.add(K.mesh(K.disc(0.16, 20, 0.3, 5.7), pad, -0.3, 0.03, 0.1));
   g.add(K.mesh(K.disc(0.12, 20, 2, 5.6), pad, 0.32, 0.03, -0.18));
@@ -531,6 +552,8 @@ export function buildPond(K) {
     g.add(f);
   }
   g.userData.anim = (t) => {
+    water.emissiveIntensity = 0.08 + 0.05 * Math.sin(t * 1.3);
+    glints.forEach((gl, i) => gl.scale.setScalar(Math.max(0, Math.sin(t * 2.2 + i * 1.7)) * 1.2));
     fish.forEach((f, i) => {
       const a = t * (0.6 + i * 0.2) + i * 3;
       const r = 0.42 - i * 0.12;
@@ -541,7 +564,7 @@ export function buildPond(K) {
   return g;
 }
 
-export function buildLantern(K, reg) {
+export function buildLantern(K, reg, { light: withLight = true } = {}) {
   const g = new THREE.Group();
   const dark = K.toon(0x495057);
   g.add(K.mesh(K.cyl(0.035, 0.05, 1.0, 8), dark, 0, 0.5, 0));
@@ -550,10 +573,12 @@ export function buildLantern(K, reg) {
   reg.night(lamp, 0.05, 1.6);
   g.add(K.mesh(K.box(0.16, 0.2, 0.16, 0.04), lamp, 0, 1.14, 0));
   g.add(K.mesh(K.cone(0.15, 0.1, 4), dark, 0, 1.29, 0, { r: [0, Math.PI / 4, 0] }));
-  const light = new THREE.PointLight(0xffc078, 0, 4.2, 1.6);
-  light.position.set(0, 1.14, 0);
-  reg.light(light, 0, 3.2);
-  g.add(light);
+  if (withLight) {
+    const light = new THREE.PointLight(0xffc078, 0, 4.2, 1.6);
+    light.position.set(0, 1.14, 0);
+    reg.light(light, 0, 3.2);
+    g.add(light);
+  }
   const h = K.halo(0xffc078, 0.9, 0.0);
   h.position.set(0, 1.14, 0);
   reg.haloNight(h, 0, 0.55);

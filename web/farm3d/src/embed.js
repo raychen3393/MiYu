@@ -2,9 +2,10 @@
 // 通信：Python → 网页调用 window.MIYU3D.*；网页 → Python 只通过 console 白名单消息（MIYU3D: + JSON），
 // Python 端逐条校验，网页不能打开任何新通道。
 // 功耗：有交互或动画时 30 FPS；8 秒无操作且萌宠回到休息位后降到 1 FPS；隐藏 / 老板键时完全停止。
+// 4.4 画风：软陶微缩手办 + 浮空生态岛屿 + 游戏内昼夜（1 游戏日 = 现实 24 分钟，局域网天色一致）。
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createStrokedToon } from './toon.js';
+import { createPainterlyLook } from './look-painterly.js';
 import { makeKit, CAM_AZIMUTH } from './kit.js';
 import { createWorld } from './world.js';
 import { layoutBadges } from './badges.js';
@@ -32,15 +33,21 @@ try {
 }
 canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); send({ t: 'lost' }); });
 
-const look = createStrokedToon(renderer, { maxDpr: 1.5 });
+const look = createPainterlyLook(renderer, { quality: 'high', style: 'clay', maxDpr: 1.5 });
 const K = makeKit(look);
-const world = createWorld(K);
+const world = createWorld(K, look, { high: true });
+const galBtn = $('galBtn');
+const labelLayer = $('labels');
 
-// ---------------------------------------------------------------- 镜头：长焦三分之四视角 + 限定角度环绕
-const FOV = 26;
-const ELEV = 30 * Math.PI / 180;
-const TARGET = new THREE.Vector3(0, 0.45, 0.2);
-const camera = new THREE.PerspectiveCamera(FOV, 680 / 436, 0.5, 200);
+// ---------------------------------------------------------------- 镜头：近景俯视（田地占画面大半，方便种菜）
+const FOV = 30;
+const VIEWS = {
+  farm: { target: new THREE.Vector3(0, 0.35, 0.35), elev: 44, az: CAM_AZIMUTH * 0.8, r: 3.7 },
+  gallery: { target: new THREE.Vector3(0, 1.0, 0.1), elev: 24, az: 0.22, r: 6.6 },
+};
+let view = 'farm';
+let TARGET = VIEWS.farm.target.clone();
+const camera = new THREE.PerspectiveCamera(FOV, 680 / 436, 0.3, 400);
 
 // Ctrl+滚轮交给软件做「同比例缩放窗口」，并屏蔽浏览器自身的页面缩放；必须先于 OrbitControls 注册
 canvas.addEventListener('wheel', (ev) => {
@@ -63,29 +70,52 @@ controls.enablePan = false;
 controls.enableDamping = true;
 controls.dampingFactor = 0.12;
 controls.rotateSpeed = 0.55;
-controls.minPolarAngle = Math.PI / 2 - 54 * Math.PI / 180;
-controls.maxPolarAngle = Math.PI / 2 - 14 * Math.PI / 180;
-controls.minAzimuthAngle = CAM_AZIMUTH - 0.9;
-controls.maxAzimuthAngle = CAM_AZIMUTH + 0.85;
 controls.target.copy(TARGET);
 controls.addEventListener('change', () => poke());
 
-let fitDist = 24;
+let fitDist = 12;
 function computeFit(aspect) {
   const tanV = Math.tan((FOV * Math.PI / 180) / 2);
-  return (6.6 / Math.min(tanV, tanV * aspect)) * 0.86;
+  return (VIEWS[view].r / Math.min(tanV, tanV * aspect)) * 0.9;
+}
+function applyLimits() {
+  const farm = view === 'farm';
+  controls.minDistance = fitDist * 0.5;
+  controls.maxDistance = fitDist * (farm ? 1.3 : 1.5);           // 不能拉得太远
+  controls.minPolarAngle = 0.35;
+  controls.maxPolarAngle = farm ? 1.1 : Math.PI / 2 - 0.08;      // 农场不许压到地平线
+  const az = VIEWS[view].az;
+  controls.minAzimuthAngle = farm ? az - 1.1 : -0.9;
+  controls.maxAzimuthAngle = farm ? az + 1.0 : 0.9;
 }
 function resetView() {
+  const v = VIEWS[view];
+  TARGET = v.target.clone();
   const d = fitDist;
+  const e = v.elev * Math.PI / 180;
   camera.position.set(
-    TARGET.x + Math.sin(CAM_AZIMUTH) * Math.cos(ELEV) * d,
-    TARGET.y + Math.sin(ELEV) * d,
-    TARGET.z + Math.cos(CAM_AZIMUTH) * Math.cos(ELEV) * d,
+    TARGET.x + Math.sin(v.az) * Math.cos(e) * d,
+    TARGET.y + Math.sin(e) * d,
+    TARGET.z + Math.cos(v.az) * Math.cos(e) * d,
   );
   controls.target.copy(TARGET);
+  applyLimits();
   controls.update();
   poke();
 }
+function setView(v) {
+  if (v === view || !VIEWS[v]) return;
+  view = v;
+  fitDist = computeFit(camera.aspect);
+  if (view === 'gallery') world.gallery();
+  galBtn.textContent = view === 'gallery' ? '🌾 回农场' : '🏛️ 展览馆';
+  stage.classList.toggle('gal', view === 'gallery');
+  if (view === 'gallery') setHover(-1);
+  if (lastState) applyChrome(lastState);
+  resetView();
+}
+let lastState = null;
+galBtn.addEventListener('click', () => setView(view === 'gallery' ? 'farm' : 'gallery'));
 $('reset').addEventListener('click', resetView);
 
 let sized = false;
@@ -93,13 +123,12 @@ function resize() {
   const w = Math.max(1, stage.clientWidth);
   const h = Math.max(1, stage.clientHeight);
   document.documentElement.style.fontSize = `${(16 * w / 680).toFixed(2)}px`;   // 提示层随同比例缩放
-  renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   const prev = fitDist;
   fitDist = computeFit(camera.aspect);
-  controls.minDistance = fitDist * 0.62;
-  controls.maxDistance = fitDist * 1.2;
+  look.setSize(w, h);
+  applyLimits();
   if (!sized) { resetView(); sized = true; } else if (Math.abs(prev - fitDist) > 0.01) {
     const dir = camera.position.clone().sub(controls.target);
     dir.setLength(dir.length() * (fitDist / prev));
@@ -131,6 +160,7 @@ let downAt = null;
 let hover = -1;
 let selected = -1;
 function pick(ev) {
+  if (view !== 'farm') return -1;
   const r = canvas.getBoundingClientRect();
   ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
@@ -174,7 +204,35 @@ function toScreen(p) {
 }
 const badgeEls = new Map();
 const popEls = new Map();
+const galEls = [];
+function syncGalleryLabels() {
+  const list = view === 'gallery' ? world.gallery().labelAnchors() : [];
+  while (galEls.length < list.length) { const el = document.createElement('div'); el.className = 'tag'; labelLayer.appendChild(el); galEls.push(el); }
+  const items = [];
+  galEls.forEach((el, i) => {
+    const a = list[i];
+    if (!a) { el.style.display = 'none'; return; }
+    const s = toScreen(a.pos);
+    if (!s.vis) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    if (el.textContent !== a.text) el.textContent = a.text;
+    items.push({ el, x: s.x, y: s.y, w: el.offsetWidth || 50 });
+  });
+  items.sort((a, b) => b.y - a.y);
+  const placed = [];
+  for (const it of items) {
+    for (let k = 0; k < 6; k++) {
+      const hit = placed.find(p => Math.abs(p.x - it.x) < (p.w + it.w) / 2 + 3 && Math.abs(p.y - it.y) < 18);
+      if (!hit) break;
+      it.y = hit.y - 19;
+    }
+    placed.push(it);
+    it.el.style.transform = `translate(${it.x.toFixed(1)}px, ${it.y.toFixed(1)}px) translate(-50%, -100%)`;
+  }
+}
 function syncOverlays() {
+  syncGalleryLabels();
+  if (view !== 'farm') return;          // 展览馆里农场的气泡 / 飘字 / 铭牌由 CSS（#stage.gal）整体隐藏
   layoutBadges(badgeLayer, world.badgeAnchors(), new Set([hover, selected]), toScreen, badgeEls);
 
   const seenP = new Set();
@@ -203,11 +261,7 @@ function syncOverlays() {
 
 function applyChrome(state) {
   selected = Number.isInteger(state.selected) ? state.selected : -1;
-  const sky = world.sky();
-  stage.style.setProperty('--sky-a', sky[0]);
-  stage.style.setProperty('--sky-b', sky[1]);
-  stage.classList.toggle('night', world.night);
-  const tipText = String(state.tip || '');
+  const tipText = view === 'farm' ? String(state.tip || '') : '';
   if (tip.textContent !== tipText) tip.textContent = tipText;
   tip.hidden = !tipText;
   const q = state.quick;
@@ -222,6 +276,7 @@ function applyChrome(state) {
     quick.hidden = true;
     quick.dataset.act = '';
   }
+  if (view !== 'farm') quick.hidden = true;
   const g = String(state.guardTag || '');
   if (guardTag.textContent !== g) guardTag.textContent = g;
   guardTag.hidden = !g;
@@ -235,11 +290,24 @@ function renderOnce(now) {
   const active = isActive(now);
   controls.update();
   world.update(t, dt, camera, active);
-  look.render(scene(), camera);
+  if (view === 'gallery') {
+    const g = world.gallery();
+    g.update(t, camera);
+    look.setTilt(0);
+    look.setGrade({ bloomStrength: 0.4, vignette: 0.3 });
+    renderer.toneMappingExposure = 1.0;
+    look.render(g.scene, camera, t);
+  } else {
+    look.setTilt();
+    look.render(world.scene, camera, t);
+  }
+  const sky = world.sky();
+  stage.style.setProperty('--sky-a', sky[0]);
+  stage.style.setProperty('--sky-b', sky[1]);
+  stage.classList.toggle('night', world.night);
   syncOverlays();
   return active;
 }
-const scene = () => world.scene;
 let lastFrame = 0;
 function frame(now) {
   raf = 0;
@@ -256,6 +324,7 @@ let readySent = false;
 window.MIYU3D = {
   apply(state) {
     if (!state || typeof state !== 'object') return;
+    lastState = state;
     world.apply(state);
     applyChrome(state);
     if (!paused && !raf && !timer) frame(performance.now());
@@ -280,6 +349,7 @@ window.MIYU3D = {
     }
   },
   resetView,
+  setView,
 };
 
 resize();

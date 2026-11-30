@@ -27,7 +27,8 @@ from ..theme import T, is_dark
 from ..ui import button, label
 from . import farm_config as CFG
 from .farm_dialogs import (
-    AchievementsDialog, ActivityLogDialog, CodexDialog, CoopOrderDialog, FarmShopDialog, SeasonDialog, WarehouseDialog,
+    AchievementsDialog, ActivityLogDialog, CodexDialog, CoopOrderDialog, FarmShopDialog, GalleryDialog, SeasonDialog,
+    WarehouseDialog,
 )
 from .farm_model import FarmModel, FarmPlot
 from .farm_p2p import FarmP2PService
@@ -447,6 +448,48 @@ class _FarmCanvas(QWidget):
         p.drawText(rect, f"{ico} {label_txt}", QTextOption(Qt.AlignmentFlag.AlignCenter))
         p.restore()
 
+    def _paint_day_tint(self, p: QPainter, now: float) -> None:
+        """2D 画面不逐个重画作物，只叠一层随游戏时刻变化的天色。"""
+        h = CFG.game_hour(now)
+        # (时刻, r, g, b, alpha)：清晨粉、正午无、黄昏橙紫、夜里深蓝
+        keys = ((0.0, 24, 32, 86, 96), (4.8, 24, 32, 86, 96), (6.0, 255, 176, 160, 46), (7.6, 255, 230, 200, 0),
+                (16.4, 255, 230, 200, 0), (18.0, 255, 132, 84, 58), (19.3, 120, 90, 190, 70), (21.0, 24, 32, 86, 96),
+                (24.0, 24, 32, 86, 96))
+        for i in range(len(keys) - 1):
+            a, b = keys[i], keys[i + 1]
+            if a[0] <= h <= b[0]:
+                u = (h - a[0]) / max(1e-6, b[0] - a[0])
+                u = u * u * (3 - 2 * u)
+                c = [a[k] + (b[k] - a[k]) * u for k in range(1, 5)]
+                break
+        else:
+            c = [0, 0, 0, 0]
+        if c[3] < 2:
+            return
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(int(c[0]), int(c[1]), int(c[2]), int(c[3])))
+        p.drawRect(QRectF(0, 0, self.W, self.H))
+        p.restore()
+
+    def _paint_tier_chip(self, p: QPainter, now: float) -> None:
+        lv = int(self.visit_snap.get("level", 1) or 1) if self.visit_snap is not None else self.model.level
+        h = CFG.game_hour(now)
+        txt = f"Lv.{lv} {CFG.estate_tier_name(lv)} · {CFG.game_phase(now)} {int(h):02d}:{int((h % 1) * 60):02d}"
+        p.save()
+        f = QFont(self.font())
+        f.setPixelSize(11)
+        f.setWeight(QFont.Weight.Bold)
+        p.setFont(f)
+        w = p.fontMetrics().horizontalAdvance(txt) + 18
+        r = QRectF(8, 8, w, 20)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(20, 18, 16, 150))
+        p.drawRoundedRect(r, 10, 10)
+        p.setPen(QColor("#FFE8A3"))
+        p.drawText(r, txt, QTextOption(Qt.AlignmentFlag.AlignCenter))
+        p.restore()
+
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -472,6 +515,10 @@ class _FarmCanvas(QWidget):
         paint_live_scenic_fx(p, self._phase, decor_eq, guard_pet, dark, chase_active=(self._chase is not None))
         if self.visit_snap is not None:
             self._paint_guard_pet_tag(p, guard_pet)
+
+        # 2.5) 4.4 游戏内昼夜（与 3D 同一时钟，局域网天色一致）+ 庄园档位小标签
+        self._paint_day_tint(p, now)
+        self._paint_tier_chip(p, now)
 
         # 3) 按等距深度（从后向前）绘制饱满土包与分层作物，收集悬浮气泡稍后统一置顶绘制
         unlocked = self._active_unlocked()
@@ -738,6 +785,9 @@ class FarmDialog(Dialog):
         act2.addWidget(self.btn_warehouse)
         act2.addWidget(self.btn_shop)
         act2.addWidget(self.btn_codex)
+        self.btn_gallery = button("🏛️ 展览馆", "", self._open_gallery)
+        self.btn_gallery.setToolTip("个人展览馆：把巨型、变异和高级作物摆出来，好友串门时能看到（最多 24 个展位）")
+        act2.addWidget(self.btn_gallery)
         act2.addWidget(button("🏆 赛季", "", self._open_season))
         act2.addWidget(button("🤝 合作", "", self._open_coop))
         act2.addWidget(button("📜 日志", "", self._open_log))
@@ -1062,7 +1112,7 @@ class FarmDialog(Dialog):
             self.btn_visit_steal.setText("今日已偷满")
             self.btn_visit_steal.setEnabled(False)
         else:
-            self.visit_quota_lab.setText(f"今日还可偷 {rem_total} 次")
+            self.visit_quota_lab.setText("偷菜不限次数 · 主人保底 50%" if CFG.MAX_STEAL_DAILY_TOTAL <= 0 else f"今日还可偷 {rem_total} 次")
             self.btn_visit_steal.setText("🖐 一键偷菜")
             self.btn_visit_steal.setEnabled(True)
         snap = self.canvas.visit_snap
@@ -1104,7 +1154,8 @@ class FarmDialog(Dialog):
                 if self.p2p.request_steal(self.visiting_pid, int(pl["i"])):
                     sent += 1
         if sent > 0:
-            self.status_lab.setText(f"🖐 已向 {sent} 块成熟菜地伸出援手（今日剩余 {max(0, rem - sent)} 次）…")
+            tail = "" if CFG.MAX_STEAL_DAILY_TOTAL <= 0 else f"（今日剩余 {max(0, rem - sent)} 次）"
+            self.status_lab.setText(f"🖐 已向 {sent} 块成熟菜地伸出援手{tail}…")
         else:
             self.status_lab.setText("当前没有可直接偷取的成熟作物（可能在保护期内或已顺满）~")
 
@@ -1282,7 +1333,7 @@ class FarmDialog(Dialog):
                 oc = info.get("outcome")
                 big = oc in ("giant", "mutation")
                 col = "#CC5DE8" if oc == "mutation" else ("#FFD43B" if oc == "giant" else "#51CF66")
-                pop_t = f"🌈 {CFG.FORM_NAMES[info['form']]}!" if oc == "mutation" else (
+                pop_t = f"🌈 {info.get('fname') or CFG.FORM_NAMES.get(info['form'], '变异')}!" if oc == "mutation" else (
                     "✨ 巨型大丰收!" if oc == "giant" else (f"+{info['xp']} XP" if oc == "dead" else f"+{info['qty']} 果实")
                 )
                 self.canvas.trigger_plot_fx(idx, pop_t, col, burst=(oc != "dead"), big=big)
@@ -1432,6 +1483,19 @@ class FarmDialog(Dialog):
 
     def _open_codex(self) -> None:
         CodexDialog(self, self.model).exec()
+
+    def _open_gallery(self) -> None:
+        snap = self.canvas.visit_snap
+        if snap is not None:
+            nick = self.p2p.adapter.peer_nick(self.visiting_pid or "") if self.p2p else "好友"
+            gal = snap.get("gal") if isinstance(snap.get("gal"), list) else []
+            GalleryDialog(self, self.model, readonly_list=gal, owner=nick or "好友").exec()
+            return
+
+        def _on_change(msg: str) -> None:
+            self.status_lab.setText(msg)
+            self._on_sub_changed()
+        GalleryDialog(self, self.model, _on_change).exec()
 
     def _open_season(self) -> None:
         if self.p2p is not None:
