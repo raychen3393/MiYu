@@ -198,7 +198,7 @@ class StickerStore:
                 paths.append((os.path.getmtime(p), p))
             except OSError:
                 continue
-        paths.sort(key=lambda x: -x[0])
+        paths.sort(key=lambda x: (-x[0], x[1]))            # 修改时间一样时按文件名，顺序每次都一致
         for _mt, path in paths[:MAX_STICKERS]:
             try:
                 with open(path, "rb") as f:
