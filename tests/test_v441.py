@@ -34,10 +34,14 @@ class StickerRecoveryTests(unittest.TestCase):
         src = ST.StickerStore(self.old, search=[])
         ids = [src.add(_png(i)) for i in range(5)]
         self.assertTrue(all(ids))
+        # Windows 上连续写的几个文件修改时间可能一样：给每个文件定一个明确的先后时间
+        base = 1_700_000_000
+        for k, sid in enumerate(ids):
+            os.utime(os.path.join(self.old, sid + ".bin"), (base + k * 10, base + k * 10))
         st = ST.StickerStore(self.new, search=[self.old, self.new])
         st.load()
         self.assertEqual(len(st.items), 5)
-        self.assertEqual([it["id"] for it in st.items], [it["id"] for it in src.items])   # 先后顺序不变
+        self.assertEqual([it["id"] for it in st.items], list(reversed(ids)))              # 先后顺序不变（最新的在前）
         self.assertEqual(st.stats["recovered"], 5)
         self.assertEqual(len(os.listdir(self.old)), 5)                                     # 原文件不动
         self.assertIn("找回 5 个", st.describe())
