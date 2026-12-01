@@ -688,7 +688,7 @@ class SystemMixin:
         store = self.store if self.remember else None
 
         def work():
-            res = selfcheck.run_checks(core=self.core, store=store)
+            res = selfcheck.run_checks(core=self.core, store=store)   # 后台线程：表情包只读统计，不碰界面里的那份
             self._check_relay.done.emit((res, show_problems))
         threading.Thread(target=work, name="miyu-check", daemon=True).start()
 
@@ -736,7 +736,8 @@ class SystemMixin:
             intro = "软件各项基础功能的状态和本次运行的出错记录。遇到问题时点「复制」发给开发者。没有聊天内容。"
 
         def refresh() -> str:
-            self.check_results = selfcheck.run_checks(core=self.core, store=self.store if self.remember else None)
+            self.check_results = selfcheck.run_checks(core=self.core, store=self.store if self.remember else None,
+                                                      stickers=self.stickers)
             return self.diagnostics_text()
         dlg = ReportTextDialog(self, title, intro, self.diagnostics_text(), refresh=refresh)
         if problems:

@@ -89,7 +89,7 @@ export function buildIsland(K, { high = true } = {}) {
     for (let i = 0; i < pos.length / 3; i++) { uv[i * 2] = pos[i * 3] * 0.35; uv[i * 2 + 1] = pos[i * 3 + 2] * 0.35; }
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.computeVertexNormals();
-    const mat = K.toon(0xffffff, { brush: 'grass' }).clone();
+    const mat = K.toon(0xffffff).clone();
     mat.vertexColors = true;
     if (mat.map) { mat.map = mat.map.clone(); mat.map.repeat.set(1, 1); mat.map.needsUpdate = true; }
     const top = new THREE.Mesh(geo, mat);

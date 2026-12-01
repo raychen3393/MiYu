@@ -26,8 +26,8 @@ from miyu.farm.farm_p2p import (  # noqa: E402
 
 class FarmCoreTests(unittest.TestCase):
     def test_no_qt_imported_by_logic_modules(self):
-        """工程硬约束：farm_config / farm_model / farm_p2p 绝不依赖 PySide6。"""
-        for fname in ("farm_config.py", "farm_model.py", "farm_p2p.py"):
+        """工程硬约束：纯逻辑模块（配置 / 模型 / 联机 / 赛季）绝不依赖 PySide6。"""
+        for fname in ("farm_config.py", "farm_model.py", "farm_social.py", "farm_season.py", "farm_p2p.py"):
             with open(os.path.join(ROOT, "miyu", "farm", fname), encoding="utf-8") as f:
                 self.assertNotIn("PySide6", f.read(), f"{fname} must not import PySide6")
 

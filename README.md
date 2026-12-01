@@ -258,9 +258,10 @@ miyu/arcade.py           萌宠游乐厅入口与 6 款小游戏的统一底座�
 miyu/arcade_common/     游乐厅通用模块：确定性种子（sha256）、回放、局域网验分排行榜、每日 / 每周词条、特效强度
 miyu/td/ pvz/ merge/ cloud/  游乐厅 3.0 四款游戏的逻辑与画面（cloud_core.py 是云端跳跳乐的确定性核心）
 miyu/farm/               萌宠小农场：数值配置、纯逻辑模型、偷菜 / 帮浇联机、田园场景与作物绘制、各个弹窗
-                         （farm_scene3d.py 是 2D/3D 共用的画面状态，farm_canvas3d.py 是 3D 画布容器）
+                         （farm_scene3d.py 是 2D/3D 共用的画面状态，farm_canvas2d.py / farm_canvas3d.py 是 2D / 3D 画布；
+                          farm_model.py 是种植收获主体，farm_social.py 是偷菜帮浇与展览馆，farm_season.py 是赛季合作成就）
 web/farm3d/              农场 3D 画面的前端源码（Three.js r170），build.bat 打包成 assets/farm3d/farm3d.bundle.js；
-                         preview.html 是独立的美术预览页
+                         preview.html 是独立的美术预览页（可切换等级、昼夜、地形、变异对比台和展览馆）
 
 界面
 miyu/ui.py               界面基础：常量、格式化、头像缓存、label / button 等小部件工厂

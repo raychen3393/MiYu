@@ -3440,7 +3440,7 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         if self.store is not None:
             self.store.wipe(stickers=dlg.delete_stickers)
         if dlg.delete_stickers:
-            self.stickers.clear()
+            self.stickers.clear(mark=False)
         for conv in self.convs.values():
             for m in conv.messages:
                 m.gone = True

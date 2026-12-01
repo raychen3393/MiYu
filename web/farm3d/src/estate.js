@@ -96,7 +96,7 @@ export function buildTerrain(K) {
   }
   ng.setAttribute('color', new THREE.BufferAttribute(col, 3));
   ng.computeVertexNormals();
-  const mat = K.toon(0xffffff, { brush: 'grass' }).clone();
+  const mat = K.toon(0xffffff).clone();
   mat.vertexColors = true;
   if (mat.map) {
     mat.map = mat.map.clone();
@@ -246,7 +246,7 @@ export function buildHouse(K, reg, spec) {
   g.add(K.mesh(K.sph(0.028, 6, 4), K.toon(0xffd43b, { metalness: 0.8, roughness: 0.3 }), dx + 0.12, 0.47, d / 2 + 0.07));
   g.add(K.mesh(K.box(0.6, 0.06, 0.32, 0.02), K.toon(0xbdb4a3), dx, 0.19, d / 2 + 0.22));
   // 屋顶
-  const rc = K.toon(roofCol, { brush: 'roof' });
+  const rc = K.toon(roofCol);
   if (roof === 'hip') {
     const r = K.mesh(K.cone(Math.max(w, d) * 0.78, 0.9, 4), rc, 0, topY + 0.45, 0, { s: [w / Math.max(w, d), 1, d / Math.max(w, d)], r: [0, Math.PI / 4, 0] });
     g.add(r);
@@ -255,7 +255,7 @@ export function buildHouse(K, reg, spec) {
     g.add(K.mesh(prism(K, w + 0.34, rh, d + 0.3), rc, 0, topY, 0));
     g.add(K.mesh(K.box(0.1, 0.08, d + 0.4, 0.03), K.toon(lerpHex(roofCol, 0x000000, 0.2)), 0, topY + rh, 0));
     if (roof === 'thatch') {
-      const fr = K.toon(lerpHex(roofCol, 0x7a5a20, 0.3), { brush: 'roof' });
+      const fr = K.toon(lerpHex(roofCol, 0x7a5a20, 0.3));
       for (let i = 0; i < 9; i++) g.add(K.mesh(K.cone(0.06, 0.16, 4), fr, -w / 2 - 0.1 + (i * (w + 0.2)) / 8, topY - 0.03, d / 2 + 0.16, { r: [Math.PI, 0, 0] }));
     }
   }

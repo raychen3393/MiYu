@@ -443,8 +443,7 @@ class BadgeLayoutAssetTests(unittest.TestCase):
     def test_badge_module_rules(self):
         js = _read("web", "farm3d", "src", "badges.js")
         self.assertIn("const COLLAPSIBLE = new Set(['timer', 'protect', 'empty_steal']);", js)
-        for f in ("embed.js", "preview.js"):
-            self.assertIn("layoutBadges(", _read("web", "farm3d", "src", f))
+        self.assertIn("layoutBadges(", _read("web", "farm3d", "src", "embed.js"))
         self.assertIn(".badge.mini{", _read("assets", "farm3d", "index.html"))
 
 
@@ -485,7 +484,7 @@ class AssetConsistencyTests(unittest.TestCase):
         self.assertIn(f"const PREFIX = '{S3.BRIDGE_PREFIX}'", embed)
         for kind in set(re.findall(r"send\(\{ t: '(\w+)'", embed)):
             self.assertIn(kind, S3._MSG_TYPES)
-        for f in ("kit.js", "crops.js", "props.js", "pets.js", "world.js", "toon.js"):
+        for f in ("kit.js", "crops.js", "props.js", "pets.js", "world.js", "badges.js"):
             self.assertNotRegex(_read("web", "farm3d", "src", f), r"https?://")
 
     def test_packaging_config(self):

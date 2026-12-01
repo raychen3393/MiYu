@@ -35,7 +35,8 @@ if errorlevel 1 (
   echo 没找到 Node.js，跳过萌宠小农场 3D 画面打包，农场将使用 2D 画面。需要 3D 请先安装 Node.js 18 以上：https://nodejs.org/
 ) else (
   pushd web\farm3d
-  call npm install --no-audit --no-fund
+  rem 有 package-lock.json 就按锁定版本精确安装（每次装到的 three.js / esbuild 完全一样）；没有就普通安装并生成锁文件
+  if exist package-lock.json (call npm ci --no-audit --no-fund) else (call npm install --no-audit --no-fund)
   if not errorlevel 1 call node build.mjs
   if errorlevel 1 echo 3D 画面打包失败，本次 exe 的农场将使用 2D 画面，请把上面的报错截图发给我
   popd

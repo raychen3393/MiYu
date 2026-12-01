@@ -3,77 +3,54 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>萌宠小农场 3D 预览</title>
+<title>萌宠小农场 4.4 预览</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" rel="stylesheet">
 <style>
-/* VOICE: 温暖、可爱、像翻开一本田园绘本，同时是认真的美术验收台
-   IDEA: 一块摆在桌上的手作微缩农场模型，旁边一张写着选项的木牌说明卡
-   PICTURE: 全屏 3D 农场地台本身就是主角，天空随昼夜天气变色
-   COLOUR and TYPE: 草地绿 #4c9a2a 为主，奶油纸 #fff8ec 为辅，南瓜橙 #ff8c42 点睛；标题 ZCOOL KuaiLe，正文系统中文黑体
-   LAYOUT: 左侧大舞台 + 右侧窄控制卡；600px 以下舞台在上、控制卡在下 */
-:root{color-scheme:light dark;
-  --bg:light-dark(#f4efe4,#16130f);--paper:light-dark(#fff8ec,#211c17);--ink:light-dark(#3b2d26,#f3e9dc);
-  --muted:light-dark(#7a6a5c,#b9a998);--line:light-dark(#eadfcc,#3a3129);--grass:#4c9a2a;--accent:#ff8c42;
-  --chip:light-dark(#fffdf8,#2a241e);--chip-on:light-dark(#4c9a2a,#5fb33a)}
+/* VOICE: 电影感的美术验收台，安静、克制，让画面自己说话
+   IDEA: 像在暗房里看一张张样片：大幅取景框 + 旁边一张写满参数的工作卡
+   PICTURE: 全幅 3D 农场 / 对比台 / 展览馆，取景框四角留出电影黑边的气质
+   COLOUR and TYPE: 深炭灰工作卡 #1c1a17 + 暖金 #f2b84b 点睛 + 草绿 #6fb44a；标题 ZCOOL KuaiLe，正文系统中文黑体
+   LAYOUT: 左大取景框 + 右窄工作卡；900px 以下上下堆叠 */
+:root{color-scheme:light dark;--bg:light-dark(#efe9de,#121110);--card:light-dark(#fffaf1,#1c1a17);--ink:light-dark(#2e2620,#f1e8da);
+  --muted:light-dark(#7a6a5c,#a99b8a);--line:light-dark(#e6dccb,#332e28);--gold:#f2b84b;--green:#5fa63a;--chip:light-dark(#fffdf8,#26231f)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
-.app{display:grid;grid-template-columns:minmax(0,1fr) 312px;gap:14px;height:100vh;padding:14px}
-#stage{position:relative;border-radius:22px;overflow:hidden;min-height:420px;
-  --sky-a:#bfe6ff;--sky-b:#effaff;background:linear-gradient(180deg,var(--sky-a),var(--sky-b));
-  box-shadow:0 1px 0 rgba(255,255,255,.6) inset,0 10px 30px rgba(59,45,38,.14);transition:background .5s}
-#stage.night::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.8;
-  background-image:radial-gradient(1.5px 1.5px at 12% 18%,#fff 50%,transparent 51%),radial-gradient(1.2px 1.2px at 28% 8%,#fff 50%,transparent 51%),
-  radial-gradient(1.6px 1.6px at 47% 14%,#fff 50%,transparent 51%),radial-gradient(1.2px 1.2px at 63% 6%,#fff 50%,transparent 51%),
-  radial-gradient(1.4px 1.4px at 78% 20%,#fff 50%,transparent 51%),radial-gradient(1.2px 1.2px at 90% 9%,#fff 50%,transparent 51%),
-  radial-gradient(1px 1px at 36% 24%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 70% 28%,#fff 50%,transparent 51%)}
+body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.5 "PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;height:100vh;padding:14px}
+#stage{position:relative;border-radius:18px;overflow:hidden;min-height:420px;background:#1b2238;box-shadow:0 12px 34px rgba(0,0,0,.25)}
 #scene{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
-#badges,#pops{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.badge{position:absolute;left:0;top:0;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;
-  background:rgba(255,255,255,.94);color:#3b2d26;box-shadow:0 2px 6px rgba(59,45,38,.22);border:1.5px solid #fff}
-.badge.k-harvest{background:#fff3bf;border-color:#ffd43b;color:#7a5200}
-.badge.k-steal{background:#ffe8cc;border-color:#ffa94d;color:#8a3c00}
-.badge.k-dew{background:#ffdeeb;border-color:#f783ac;color:#a61e4d}
-.badge.k-water{background:#e3fafc;border-color:#66d9e8;color:#0b7285}
-.badge.k-dead,.badge.k-empty_steal,.badge.k-lock{background:#f1f3f5;color:#6c757d}
-.badge.mini{padding:1px 5px;font-size:11px;opacity:.92}
-.badge.hot{z-index:2;transform-origin:50% 100%;outline:2px solid var(--accent)}
-.pop{position:absolute;left:0;top:0;font-weight:900;font-size:14px;white-space:nowrap;
-  text-shadow:0 1.5px 0 #3b2d26,0 -1px 0 #3b2d26,1px 0 0 #3b2d26,-1px 0 0 #3b2d26}
-.pop.big{font-size:18px}
-#tip{position:absolute;left:14px;right:14px;top:12px;padding:7px 14px;border-radius:12px;font-size:13px;font-weight:600;
-  background:rgba(255,255,255,.9);color:#3b2d26;box-shadow:0 2px 8px rgba(59,45,38,.15);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#stage.night #tip{background:rgba(24,30,52,.86);color:#f1f3f5}
-#quick{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);min-height:46px;padding:0 26px;border-radius:999px;border:3px solid #fff;
-  background:linear-gradient(180deg,#ffb067,#ff8c42);color:#fff;font:inherit;font-size:16px;font-weight:800;cursor:pointer;
-  box-shadow:0 4px 0 #d9652a,0 8px 18px rgba(217,101,42,.35);text-shadow:0 1px 0 rgba(0,0,0,.18)}
-#quick:active{transform:translateX(-50%) translateY(3px);box-shadow:0 1px 0 #d9652a}
-#quick:disabled{filter:grayscale(.7);opacity:.7;cursor:default}
-#status{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;font-size:16px;font-weight:700;background:rgba(255,248,236,.92);color:#3b2d26}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;
+  background:rgba(20,18,16,.72);color:#ffe8a3;border:1px solid rgba(255,232,163,.45);backdrop-filter:blur(3px)}
+.hud{position:absolute;left:14px;top:12px;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.hud b{font-family:"ZCOOL KuaiLe","PingFang SC",sans-serif;font-weight:400;font-size:22px;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.45)}
+.hud span{font-size:13px;color:#fff;background:rgba(0,0,0,.35);padding:3px 10px;border-radius:999px;width:max-content}
+#status{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;font-weight:700;background:rgba(20,18,16,.9);color:#f1e8da}
 #status[hidden]{display:none}
-.mark{position:absolute;right:14px;bottom:14px;font-size:12px;color:rgba(59,45,38,.7);background:rgba(255,255,255,.7);padding:3px 9px;border-radius:999px}
-#stage.night .mark{color:#dee2e6;background:rgba(24,30,52,.6)}
-aside{background:var(--paper);border:1px solid var(--line);border-radius:22px;padding:18px 16px 16px;overflow-y:auto}
-h1{font-family:"ZCOOL KuaiLe","PingFang SC",sans-serif;font-weight:400;font-size:32px;line-height:1.05;margin:0 0 6px;color:var(--grass);text-wrap:balance}
-.sub{margin:0 0 14px;color:var(--muted);font-size:13px}
-.grp{margin:0 0 14px}
-.lab{font-size:13px;font-weight:700;margin:0 0 6px}
+.mark{position:absolute;right:14px;bottom:14px;font-size:12px;color:#f1e8da;background:rgba(0,0,0,.4);padding:3px 10px;border-radius:999px}
+#reset{position:absolute;right:14px;top:12px;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.5);background:rgba(0,0,0,.35);color:#fff;font-size:18px;cursor:pointer}
+aside{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 16px;overflow-y:auto}
+h1{font-family:"ZCOOL KuaiLe","PingFang SC",sans-serif;font-weight:400;font-size:30px;line-height:1.05;margin:0 0 6px;color:var(--gold);text-wrap:balance}
+.sub{margin:0 0 14px;color:var(--muted);font-size:12.5px}
+.grp{margin:0 0 15px}
+.lab{font-size:13px;font-weight:700;margin:0 0 6px;display:flex;justify-content:space-between;gap:8px}
+.lab output{font-weight:600;color:var(--gold)}
 .seg,.row{display:flex;flex-wrap:wrap;gap:6px}
-button{font:inherit}
-.seg button,.tog,.act{min-height:40px;padding:6px 12px;border-radius:12px;border:1.5px solid var(--line);background:var(--chip);color:var(--ink);font-size:14px;font-weight:600;cursor:pointer}
-.seg button[aria-pressed=true],.tog[aria-pressed=true]{background:var(--chip-on);border-color:var(--chip-on);color:#fff}
-.act{flex:1 1 auto}
-.act.hero{background:var(--accent);border-color:var(--accent);color:#fff}
-.act:disabled{opacity:.55;cursor:default}
-button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button,select{font:inherit}
+.seg button,.act{min-height:38px;padding:5px 11px;border-radius:11px;border:1px solid var(--line);background:var(--chip);color:var(--ink);font-size:13.5px;font-weight:600;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#fff}
+.seg.gold button[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:#2e2620}
+select{width:100%;min-height:40px;border-radius:11px;border:1px solid var(--line);background:var(--chip);color:var(--ink);padding:0 10px;font-size:15px}
+input[type=range]{width:100%;accent-color:var(--gold);height:28px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .note{font-size:12.5px;color:var(--muted);margin:6px 0 0;line-height:1.6}
 .note b{color:var(--ink)}
-@media (max-width:900px){.app{grid-template-columns:1fr;height:auto}#stage{height:66vh}aside{overflow:visible}}
-@media (max-width:600px){.app{padding:8px;gap:8px}#stage{height:62vh;min-height:360px;border-radius:16px}#tip{font-size:12px;top:8px;left:8px;right:8px}h1{font-size:28px}}
-@media (prefers-reduced-motion:reduce){#stage{transition:none}}
+[hidden]{display:none!important}
+@media (max-width:900px){.app{grid-template-columns:1fr;height:auto}#stage{height:64vh}aside{overflow:visible}}
+@media (max-width:600px){.app{padding:8px;gap:8px}#stage{height:60vh;min-height:340px}h1{font-size:26px}.hud b{font-size:18px}}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
@@ -81,65 +58,63 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 </head>
 <body>
 <div class="app">
-  <main id="stage" aria-label="萌宠小农场 3D 场景">
+  <main id="stage" aria-label="萌宠小农场 4.4 效果预览">
     <canvas id="scene"></canvas>
-    <div id="badges"></div>
-    <div id="pops"></div>
-    <div id="tip">正在搭建农场模型…</div>
-    <button id="quick" type="button">🧺 一键收获</button>
-    <div class="mark">演示数据 · 与 MiYu 内嵌版共用同一套模型</div>
+    <div id="labels"></div>
+    <div class="hud"><b id="stageTitle">萌宠小农场</b><span id="clock">游戏时间 --:--</span></div>
+    <button id="reset" type="button" title="复位视角">⟲</button>
+    <div class="mark">演示数据 · 原项目未改动</div>
     <div id="status">正在加载 3D 引擎…</div>
   </main>
   <aside>
-    <h1>萌宠小农场 · 3D 卡通预览</h1>
-    <p class="sub">Stroked Toon 插画微缩风 · 全部代码建模，零外部模型 · 29 种作物 · 5 种土地 · 8 件装饰 · 7 种萌宠</p>
+    <h1>萌宠小农场 4.4 · 效果预览</h1>
+    <p class="sub">三种画风 × 两种地形随意组合对比。全部代码建模，零外部模型和图片；切换画风会刷新页面重建场景。</p>
 
     <div class="grp">
-      <div class="lab">视角与动画</div>
-      <div class="row">
-        <button class="act" id="reset" type="button">复位视角</button>
-        <button class="act" id="play" type="button">⏸ 暂停动画</button>
-      </div>
+      <div class="lab">看什么</div>
+      <div class="seg" id="views"><button type="button" data-view="farm" aria-pressed="true">农场</button><button type="button" data-view="compare" aria-pressed="false">变异对比台</button><button type="button" data-view="gallery" aria-pressed="false">个人展览馆</button></div>
+    </div>
+    <div class="grp" id="cropRow" hidden>
+      <div class="lab"><label for="crop">对比用的作物</label></div>
+      <select id="crop"></select>
+      <p class="note">同一种作物的 16 种形态：普通、巨型、7 种单变异，以及「巨型 + 变异」「巨型 + 两个变异」。</p>
     </div>
     <div class="grp">
-      <div class="lab">时间</div>
-      <div class="seg" data-ctl="night"><button type="button" data-v="0" aria-pressed="true">白天</button><button type="button" data-v="1" aria-pressed="false">夜晚</button></div>
+      <div class="lab">画风</div>
+      <div class="seg gold"><button type="button" data-style="clay">软陶微缩手办</button><button type="button" data-style="lowpoly">原低多边形</button></div>
+      <p class="note"><b>软陶</b>（软件里用的）：圆鼓鼓的倒角、哑光磨砂、移轴微距（前景远景柔焦）。<b>低多边形</b>：备用的轻量画风。</p>
     </div>
     <div class="grp">
-      <div class="lab">天气</div>
-      <div class="seg" data-ctl="weather"><button type="button" data-v="sunny" aria-pressed="true">晴空万里</button><button type="button" data-v="bright" aria-pressed="false">艳阳天</button><button type="button" data-v="dew" aria-pressed="false">甘露日</button><button type="button" data-v="drought" aria-pressed="false">旱灾日</button></div>
+      <div class="lab">地形</div>
+      <div class="seg"><button type="button" data-land="island">浮空岛屿</button><button type="button" data-land="flat">无限平地</button></div>
+      <p class="note">浮岛：农场漂在云海上，岛边露出草皮、黑土、黄土、岩石分层和尖底，小溪从池塘那角流成瀑布。拉远一点看最明显。</p>
     </div>
     <div class="grp">
-      <div class="lab">农场视角</div>
-      <div class="seg" data-ctl="visit"><button type="button" data-v="0" aria-pressed="true">我的农场</button><button type="button" data-v="1" aria-pressed="false">拜访好友</button></div>
+      <div class="lab"><label for="lv">农场等级</label><output id="lvOut">Lv.24</output></div>
+      <input id="lv" type="range" min="1" max="40" value="24" step="1">
+      <div class="seg gold"><button type="button" data-tier="0">开荒小院</button><button type="button" data-tier="1">田园木屋</button><button type="button" data-tier="2">红砖农舍</button><button type="button" data-tier="3">花园洋房</button><button type="button" data-tier="4">梦幻庄园</button></div>
     </div>
     <div class="grp">
-      <div class="lab">作物陈列</div>
-      <div class="seg" data-ctl="page"><button type="button" data-v="0" aria-pressed="true">第 1 页 · 15 种</button><button type="button" data-v="1" aria-pressed="false">第 2 页 · 14 种</button></div>
+      <div class="lab"><label for="time">游戏时间（1 天 = 现实 24 分钟）</label></div>
+      <input id="time" type="range" min="0" max="23.99" step="0.01" value="12">
+      <div class="seg"><button type="button" data-hour="6.3">清晨</button><button type="button" data-hour="12">正午</button><button type="button" data-hour="18.1">黄昏</button><button type="button" data-hour="19.4">蓝调时刻</button><button type="button" data-hour="23">深夜</button></div>
+      <div class="seg" style="margin-top:6px"><button type="button" data-speed="60" aria-pressed="true">实时同步</button><button type="button" data-speed="600" aria-pressed="false">快进 10 倍</button><button type="button" data-speed="0" aria-pressed="false">暂停</button></div>
+      <p class="note">「实时同步」就是软件里的样子：按当前时刻换算游戏时间，局域网里每台电脑看到同样的天色。</p>
     </div>
     <div class="grp">
-      <div class="lab">房屋位</div>
-      <div class="seg" data-ctl="house"><button type="button" data-v="" aria-pressed="false">茅草小屋（未装备）</button><button type="button" data-v="cottage" aria-pressed="true">田园小屋</button><button type="button" data-v="fountain" aria-pressed="false">喷泉花坛</button><button type="button" data-v="gold_mill" aria-pressed="false">黄金风车</button><button type="button" data-v="star_house" aria-pressed="false">星空温室</button></div>
+      <div class="lab">商店装饰（改成摆件）</div>
+      <div class="seg gold"><button type="button" data-decor="gold_mill" aria-pressed="true">黄金风车</button><button type="button" data-decor="waterwheel" aria-pressed="true">花园水车</button><button type="button" data-decor="star_house" aria-pressed="false">星空温室</button><button type="button" data-decor="fountain" aria-pressed="false">喷泉花坛</button><button type="button" data-decor="scarecrow" aria-pressed="false">稻草人</button></div>
     </div>
     <div class="grp">
-      <div class="lab">道具位与地面装饰</div>
-      <div class="seg" data-ctl="prop"><button type="button" data-v="" aria-pressed="false">不装备</button><button type="button" data-v="waterwheel" aria-pressed="true">花园水车</button><button type="button" data-v="scarecrow" aria-pressed="false">呆萌稻草人</button></div>
-      <div class="row" style="margin-top:6px"><button class="tog" type="button" data-ctl="fence" aria-pressed="true">原木栅栏</button><button class="tog" type="button" data-ctl="path" aria-pressed="true">石板小路</button></div>
+      <div class="lab">画质</div>
+      <div class="seg"><button type="button" data-q="high">高（泛光、柔阴影）</button><button type="button" data-q="low">低（模拟一般电脑）</button></div>
     </div>
-    <div class="grp">
-      <div class="lab">看家萌宠</div>
-      <div class="seg" data-ctl="pet"><button type="button" data-v="cat" aria-pressed="true">小猫</button><button type="button" data-v="bunny" aria-pressed="false">小兔</button><button type="button" data-v="bear" aria-pressed="false">小熊</button><button type="button" data-v="capy" aria-pressed="false">卡皮巴拉</button><button type="button" data-v="shiba" aria-pressed="false">柴犬</button><button type="button" data-v="fox" aria-pressed="false">小狐狸</button><button type="button" data-v="penguin" aria-pressed="false">小企鹅</button></div>
-    </div>
-    <div class="grp">
-      <div class="lab">剧情动画</div>
-      <div class="row"><button class="act hero" id="chase" type="button">▶ 播放偷菜追贼</button></div>
-      <p class="note">小浣熊从树后溜进来顺走 1 份作物，看家萌宠发现后追出去，捡回掉落的罚金，再走回小屋。</p>
-    </div>
-    <p class="note"><b>形态说明：</b>喷泉和黄金风车会作为地标出现在小屋后方，星空温室替换小屋。巨型 1.6 倍带金色光环和小表情 · 彩虹变异颜色流转 · 双生变异结双果 · 发光变异自发光。第 1 页右下是枯萎作物，第 2 页最后两块是未解锁土地。</p>
+    <p class="note"><b>巨型植物</b>：2.2 倍体型溢出田埂、根部土堆隆起开裂、地上金色光环和光柱、头顶小皇冠、身上挂晶莹露珠。<b>新变异</b>：冰晶（半透明结霜 + 冰棱 + 雪粒）、熔岩（黑红发光 + 火星）、黄金（金属反光 + 闪光）、星月（夜空紫 + 星星 + 小月亮）。</p>
   </aside>
 </div>
 <script>
-setTimeout(function(){ if(!window.__farmReady){ var s=document.getElementById('status'); if(s){ s.hidden=false; s.textContent='3D 引擎加载失败：无法从 jsDelivr 获取 Three.js，或浏览器不支持 WebGL。请刷新重试。'; } } }, 15000);
+window.addEventListener('error',function(ev){ if(window.__farmReady) return; var s=document.getElementById('status'); if(s){ s.hidden=false; s.style.whiteSpace='pre-wrap'; s.textContent='加载出错：'+(ev.error&&ev.error.stack?ev.error.stack.split('\n').slice(0,3).join('\n'):ev.message); } });
+setTimeout(function(){ if(!window.__farmReady){ var s=document.getElementById('status'); if(s){ s.hidden=false; s.textContent='3D 引擎加载失败：无法从 jsDelivr 获取 Three.js，或浏览器不支持 WebGL。请刷新重试。'; } } }, 20000);
 </script>
 <script type="module" src="./src/preview.js"></script>
 </body>

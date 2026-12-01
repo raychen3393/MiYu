@@ -121,7 +121,14 @@ def _sound():
     return "ok", "提示音可用"
 
 
-def run_checks(core=None, store=None, network: bool = True) -> list:
+def _stickers(stickers=None):
+    from .stickers import StickerStore
+    st = stickers if stickers is not None else StickerStore(search=[])   # 只统计，不在后台线程里搬文件
+    text = st.describe()
+    return ("warn" if st.stats.get("bad") else "info"), text
+
+
+def run_checks(core=None, store=None, network: bool = True, stickers=None) -> list:
     """跑一遍自检。core / store 为空时跳过对应的项目。"""
     results: list = []
     _check(results, "加密", _crypto)
@@ -129,6 +136,8 @@ def run_checks(core=None, store=None, network: bool = True) -> list:
     if store is not None:
         _check(results, "数据文件夹", lambda: _data_folder(store))
     _check(results, "本机加密保存", _dpapi)
+    if store is not None:
+        _check(results, "表情包", lambda: _stickers(stickers))
     if network and core is not None:
         _check(results, "网络", lambda: _network(core))
     _check(results, "视频", _video_safe)
