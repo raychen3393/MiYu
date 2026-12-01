@@ -1,7 +1,9 @@
-// 萌宠小农场画风模块（toon / flat / render / setSize 接口）
-//   clay   ：软陶微缩手办（4.4 定稿，软件里用这个）—— 平滑圆润、哑光磨砂、柔和天鹅绒边光、移轴微距（上下柔焦）
-//   lowpoly：低多边形 + 轻笔触（备用，开销更小）
-// 所有纹理由 canvas 程序化生成，零外部图片。
+// 萌宠小农场 · 升级版风格化渲染引擎（Three.js r170）
+// 支持三种画风自由对比：
+//   stylized（升级推荐）：Low Poly 3D + Painterly Textures + Atmospheric Lighting + Stylized Realism
+//                         含程序化多品类手绘厚涂笔触/凹凸图、动态昼夜 PMREM 环境反射贴图（IBL）、电影感冷暖调色
+//   lowpoly （原 4.4）：低多边形 + 轻笔触
+//   clay    （原 4.4）：软陶微缩手办 + 移轴微距
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -9,21 +11,131 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-export const STYLES = ['clay', 'lowpoly'];
+export const STYLES = ['stylized', 'lowpoly', 'clay'];
 
 function seeded(seed) {
-  let s = seed * 9301 + 49297;
-  return () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+  let s = (seed * 9301 + 49297) % 233280;
+  return () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
 }
-function finish(cv) {
+
+function finish(cv, { srgb = true, repeat = 1 } = {}) {
   const tex = new THREE.CanvasTexture(cv);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  if (repeat !== 1) tex.repeat.set(repeat, repeat);
   return tex;
 }
 
-// 轻笔触（lowpoly 用）：整体接近白色，只给颜色加一点深浅起伏
+// ---------------------------------------------------------------- 程序化手绘笔触与特殊材质贴图
+// 升级版 Painterly 厚涂笔触（色彩略带水粉冷暖偏移 + 对应凹凸高度图）
+export function makePainterlyMaps(seed = 11, size = 384) {
+  const cvC = document.createElement('canvas');
+  const cvB = document.createElement('canvas');
+  cvC.width = cvC.height = size;
+  cvB.width = cvB.height = size;
+  const cC = cvC.getContext('2d');
+  const cB = cvB.getContext('2d');
+
+  cC.fillStyle = '#f4f2ee';
+  cC.fillRect(0, 0, size, size);
+  cB.fillStyle = '#808080';
+  cB.fillRect(0, 0, size, size);
+
+  const rnd = seeded(seed);
+  // 第一层：宽画笔铺底色块（营造手绘明暗节奏）
+  for (let i = 0; i < 340; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const len = 24 + rnd() * 54;
+    const w = 7 + rnd() * 14;
+    const ang = -0.35 + rnd() * 0.7 + (i % 7 === 0 ? Math.PI * 0.5 : 0);
+    const warm = rnd() > 0.48;
+    const lum = 234 + Math.round((rnd() - 0.5) * 26);
+    const r = Math.min(255, lum + (warm ? 5 : -4));
+    const g = Math.min(255, lum + (warm ? 2 : 0));
+    const b = Math.min(255, lum + (warm ? -5 : 6));
+    const alpha = 0.14 + rnd() * 0.18;
+    const bumpV = 112 + Math.round(rnd() * 36);
+
+    // 环绕绘制保证无缝平铺
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const px = x + ox;
+        const py = y + oy;
+        if (px < -70 || px > size + 70 || py < -70 || py > size + 70) continue;
+        const mx = px + Math.cos(ang) * len * 0.5;
+        const my = py + Math.sin(ang) * len * 0.5 + (rnd() - 0.5) * 8;
+        const ex = px + Math.cos(ang) * len;
+        const ey = py + Math.sin(ang) * len;
+
+        cC.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
+        cC.lineWidth = w;
+        cC.lineCap = 'round';
+        cC.beginPath();
+        cC.moveTo(px, py);
+        cC.quadraticCurveTo(mx, my, ex, ey);
+        cC.stroke();
+
+        cB.strokeStyle = `rgba(${bumpV},${bumpV},${bumpV},0.22)`;
+        cB.lineWidth = w * 0.75;
+        cB.lineCap = 'round';
+        cB.beginPath();
+        cB.moveTo(px, py);
+        cB.quadraticCurveTo(mx, my, ex, ey);
+        cB.stroke();
+      }
+    }
+  }
+  // 第二层：中细毛刷笔触（鬃毛质感）
+  for (let i = 0; i < 1100; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const len = 10 + rnd() * 28;
+    const ang = -0.45 + rnd() * 0.9;
+    const lum = 216 + Math.round(rnd() * 39);
+    const warm = rnd() > 0.5;
+    const r = Math.min(255, lum + (warm ? 4 : -3));
+    const g = lum;
+    const b = Math.min(255, lum + (warm ? -4 : 5));
+    const lw = 1.1 + rnd() * 3.2;
+    const bv = 95 + Math.round(rnd() * 75);
+
+    const ex = x + Math.cos(ang) * len;
+    const ey = y + Math.sin(ang) * len;
+    cC.strokeStyle = `rgba(${r},${g},${b},${0.1 + rnd() * 0.16})`;
+    cC.lineWidth = lw;
+    cC.lineCap = 'round';
+    cC.beginPath();
+    cC.moveTo(x, y);
+    cC.lineTo(ex, ey);
+    cC.stroke();
+
+    cB.strokeStyle = `rgba(${bv},${bv},${bv},0.26)`;
+    cB.lineWidth = lw * 0.8;
+    cB.beginPath();
+    cB.moveTo(x, y);
+    cB.lineTo(ex, ey);
+    cB.stroke();
+  }
+  // 极轻微纸张纤维点
+  for (let i = 0; i < 650; i++) {
+    const x = rnd() * size;
+    const y = rnd() * size;
+    const v = rnd() > 0.5 ? 255 : 210;
+    cC.fillStyle = `rgba(${v},${v},${v},0.08)`;
+    cC.fillRect(x, y, 1.5, 1.5);
+  }
+  return {
+    map: finish(cvC, { srgb: true, repeat: 1.6 }),
+    bumpMap: finish(cvB, { srgb: false, repeat: 1.6 }),
+  };
+}
+
+// 原 4.4 轻笔触
 export function makeBrushTexture(seed = 1, size = 256) {
   const cv = document.createElement('canvas');
   cv.width = cv.height = size;
@@ -45,10 +157,10 @@ export function makeBrushTexture(seed = 1, size = 256) {
     ctx.quadraticCurveTo(x + Math.cos(ang) * len * 0.5, y + Math.sin(ang) * len * 0.5 + (rnd() - 0.5) * 4, x + Math.cos(ang) * len, y + Math.sin(ang) * len);
     ctx.stroke();
   }
-  return finish(cv);
+  return finish(cv, { srgb: true, repeat: 1.5 });
 }
 
-// 软陶的哑光磨砂：极细的颗粒，几乎看不出来，但让表面不再像塑料
+// 原 4.4 软陶磨砂
 function makeGrainTexture(size = 256) {
   const cv = document.createElement('canvas');
   cv.width = cv.height = size;
@@ -60,7 +172,6 @@ function makeGrainTexture(size = 256) {
     img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
-  // 几处浅浅的指纹 / 压痕，手捏的感觉
   for (let i = 0; i < 26; i++) {
     const x = rnd() * size, y = rnd() * size, r = 6 + rnd() * 18;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
@@ -70,48 +181,290 @@ function makeGrainTexture(size = 256) {
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
   }
-  return finish(cv);
+  return finish(cv, { srgb: true, repeat: 2 });
 }
 
-// 调色：分离着色（冷暗部 / 暖亮部）+ 暗部奶油提亮 + 暗角 + 胶片颗粒 + 画布纹
+// 程序化特殊变异贴图（熔岩龟裂 / 星月星云 / 冰晶棱面 / 锻打金箔）
+function makeVariantTextures() {
+  // 1) 熔岩：周期性 Voronoi 裂纹（深炭黑玄武岩壳 + 炽白橙红岩浆缝隙）
+  const lavaSize = 256;
+  const cvLC = document.createElement('canvas');
+  const cvLE = document.createElement('canvas');
+  cvLC.width = cvLC.height = lavaSize;
+  cvLE.width = cvLE.height = lavaSize;
+  const cLC = cvLC.getContext('2d');
+  const cLE = cvLE.getContext('2d');
+  const imgC = cLC.createImageData(lavaSize, lavaSize);
+  const imgE = cLE.createImageData(lavaSize, lavaSize);
+  const rndL = seeded(31);
+  const cells = [];
+  const N = 22;
+  for (let i = 0; i < N; i++) cells.push([rndL(), rndL()]);
+  for (let y = 0; y < lavaSize; y++) {
+    for (let x = 0; x < lavaSize; x++) {
+      const u = x / lavaSize;
+      const v = y / lavaSize;
+      let d1 = 9, d2 = 9;
+      for (let i = 0; i < N; i++) {
+        let dx = Math.abs(u - cells[i][0]);
+        let dy = Math.abs(v - cells[i][1]);
+        if (dx > 0.5) dx = 1 - dx;
+        if (dy > 0.5) dy = 1 - dy;
+        const d = Math.hypot(dx, dy);
+        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+      }
+      const edge = d2 - d1;
+      const crack = Math.max(0, 1 - edge / 0.048);
+      const core = Math.pow(crack, 2.4);
+      const glow = Math.pow(crack, 1.15);
+      const idx = (y * lavaSize + x) * 4;
+      const rock = 34 + Math.round(((Math.sin(x * 0.25) * Math.cos(y * 0.23)) * 0.5 + 0.5) * 18);
+      imgC.data[idx] = Math.min(255, Math.round(rock * 1.15 + glow * 190));
+      imgC.data[idx + 1] = Math.min(255, Math.round(rock * 0.72 + core * 140));
+      imgC.data[idx + 2] = Math.min(255, Math.round(rock * 0.68 + core * 30));
+      imgC.data[idx + 3] = 255;
+
+      imgE.data[idx] = Math.min(255, Math.round(glow * 255));
+      imgE.data[idx + 1] = Math.min(255, Math.round(glow * 115 + core * 140));
+      imgE.data[idx + 2] = Math.min(255, Math.round(core * 110));
+      imgE.data[idx + 3] = 255;
+    }
+  }
+  cLC.putImageData(imgC, 0, 0);
+  cLE.putImageData(imgE, 0, 0);
+
+  // 2) 星月：深邃星空星云 + 璀璨星点
+  const stSize = 256;
+  const cvSC = document.createElement('canvas');
+  const cvSE = document.createElement('canvas');
+  cvSC.width = cvSC.height = stSize;
+  cvSE.width = cvSE.height = stSize;
+  const cSC = cvSC.getContext('2d');
+  const cSE = cvSE.getContext('2d');
+  const bg = cSC.createLinearGradient(0, 0, stSize, stSize);
+  bg.addColorStop(0, '#1e1948');
+  bg.addColorStop(0.5, '#342573');
+  bg.addColorStop(1, '#1a2356');
+  cSC.fillStyle = bg;
+  cSC.fillRect(0, 0, stSize, stSize);
+  cSE.fillStyle = '#0c0824';
+  cSE.fillRect(0, 0, stSize, stSize);
+  const rndS = seeded(53);
+  // 星云薄雾
+  for (let i = 0; i < 18; i++) {
+    const x = rndS() * stSize, y = rndS() * stSize, r = 30 + rndS() * 68;
+    const cols = ['rgba(155,120,255,0.28)', 'rgba(110,195,255,0.22)', 'rgba(255,140,220,0.18)'];
+    const col = cols[i % 3];
+    for (const ctx of [cSC, cSE]) {
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, col);
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // 星星与十字星芒
+  for (let i = 0; i < 150; i++) {
+    const x = rndS() * stSize, y = rndS() * stSize;
+    const big = i < 18;
+    const rad = big ? 2.1 + rndS() * 1.4 : 0.7 + rndS() * 1.1;
+    const sc = i % 3 === 0 ? '#fff6cc' : i % 3 === 1 ? '#d8ecff' : '#ffffff';
+    for (const ctx of [cSC, cSE]) {
+      ctx.fillStyle = sc;
+      ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+      if (big) {
+        ctx.strokeStyle = 'rgba(255,248,210,0.75)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x - rad * 3.2, y); ctx.lineTo(x + rad * 3.2, y);
+        ctx.moveTo(x, y - rad * 3.2); ctx.lineTo(x, y + rad * 3.2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // 3) 冰晶结晶凹凸图
+  const cvF = document.createElement('canvas');
+  cvF.width = cvF.height = 256;
+  const cF = cvF.getContext('2d');
+  cF.fillStyle = '#808080';
+  cF.fillRect(0, 0, 256, 256);
+  const rndF = seeded(79);
+  for (let i = 0; i < 180; i++) {
+    const x = rndF() * 256, y = rndF() * 256, r = 8 + rndF() * 26;
+    const v = 90 + Math.round(rndF() * 150);
+    cF.fillStyle = `rgba(${v},${v},${v},0.35)`;
+    cF.beginPath();
+    const sides = 5 + (i % 3);
+    for (let k = 0; k < sides; k++) {
+      const a = (k / sides) * Math.PI * 2 + rndF() * 0.4;
+      const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+      if (k === 0) cF.moveTo(px, py); else cF.lineTo(px, py);
+    }
+    cF.closePath();
+    cF.fill();
+  }
+
+  // 4) 黄金微锻打光泽图
+  const cvG = document.createElement('canvas');
+  cvG.width = cvG.height = 256;
+  const cG = cvG.getContext('2d');
+  cG.fillStyle = '#7c7c7c';
+  cG.fillRect(0, 0, 256, 256);
+  const rndG = seeded(97);
+  for (let i = 0; i < 320; i++) {
+    const x = rndG() * 256, y = rndG() * 256, r = 4 + rndG() * 14;
+    const gr = cG.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(210,210,210,0.22)');
+    gr.addColorStop(1, 'rgba(110,110,110,0)');
+    cG.fillStyle = gr;
+    cG.beginPath(); cG.arc(x, y, r, 0, Math.PI * 2); cG.fill();
+  }
+
+  return {
+    lavaMap: finish(cvLC, { srgb: true, repeat: 1.5 }),
+    lavaEmissive: finish(cvLE, { srgb: true, repeat: 1.5 }),
+    starMap: finish(cvSC, { srgb: true, repeat: 1.3 }),
+    starEmissive: finish(cvSE, { srgb: true, repeat: 1.3 }),
+    frostBump: finish(cvF, { srgb: false, repeat: 2 }),
+    goldBump: finish(cvG, { srgb: false, repeat: 2 }),
+  };
+}
+
+// ---------------------------------------------------------------- 程序化动态天空与室内 IBL 环境贴图（PMREM）
+// 解决 PBR 金属 / 冰晶 / 水面在无环境贴图时发黑的问题，赋予 Stylized Realism 真实反光质感
+function bakeEnv(pmrem, { top, mid, hor, ground, sunCol, sunPos, sunSize = 3.2, sunPower = 5.5, lamps = [] }) {
+  const s = new THREE.Scene();
+  // 天空梯度球
+  const domeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uTop: { value: new THREE.Color(top) },
+      uMid: { value: new THREE.Color(mid) },
+      uHor: { value: new THREE.Color(hor) },
+      uGnd: { value: new THREE.Color(ground) },
+    },
+    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `
+      uniform vec3 uTop; uniform vec3 uMid; uniform vec3 uHor; uniform vec3 uGnd;
+      varying vec3 vP;
+      void main(){
+        float y = vP.y;
+        vec3 c = y >= 0.0
+          ? mix(mix(uHor, uMid, smoothstep(0.0, 0.35, y)), uTop, smoothstep(0.28, 0.9, y))
+          : mix(uHor * 0.85, uGnd, smoothstep(0.0, -0.45, y));
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(20, 24, 16), domeMat));
+  // HDR 高亮太阳/光源球（驱动镜面高光）
+  if (sunPos) {
+    const sc = new THREE.Color(sunCol).multiplyScalar(sunPower);
+    const sun = new THREE.Mesh(new THREE.SphereGeometry(sunSize, 12, 10), new THREE.MeshBasicMaterial({ color: sc }));
+    sun.position.set(...sunPos);
+    s.add(sun);
+  }
+  for (const [pos, col, rad, pwr] of lamps) {
+    const lc = new THREE.Color(col).multiplyScalar(pwr);
+    const lm = new THREE.Mesh(new THREE.SphereGeometry(rad, 10, 8), new THREE.MeshBasicMaterial({ color: lc }));
+    lm.position.set(...pos);
+    s.add(lm);
+  }
+  const rt = pmrem.fromScene(s, 0.035);
+  s.traverse(o => {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) o.material.dispose();
+  });
+  return rt.texture;
+}
+
+function createEnvironmentSet(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envs = {
+    day: bakeEnv(pmrem, {
+      top: 0x4e92e4, mid: 0x9fd0f8, hor: 0xf4f8ff, ground: 0x6f9454,
+      sunCol: 0xfff5dc, sunPos: [9, 13, 6], sunSize: 2.6, sunPower: 5.8,
+      lamps: [[[-10, 6, -8], 0xd9ecff, 4.5, 1.6]],
+    }),
+    sunset: bakeEnv(pmrem, {
+      top: 0x2f3b7d, mid: 0xb66078, hor: 0xffa05c, ground: 0x5c483d,
+      sunCol: 0xffb866, sunPos: [-14, 3.8, 5], sunSize: 3.4, sunPower: 6.4,
+      lamps: [[[10, 7, -6], 0x8678c4, 4.2, 1.5], [[0, -6, 0], 0xff9a52, 4.0, 0.9]],
+    }),
+    night: bakeEnv(pmrem, {
+      top: 0x091029, mid: 0x182754, hor: 0x283e72, ground: 0x1d262b,
+      sunCol: 0xb8ccff, sunPos: [-8, 12, -9], sunSize: 2.4, sunPower: 4.5,
+      lamps: [[[6, 2.5, 6], 0xffc67c, 2.6, 2.4], [[-5, 2.2, 5], 0xffbd70, 2.2, 2.0]],
+    }),
+    gallery: bakeEnv(pmrem, {
+      top: 0x614c3c, mid: 0x9b7e60, hor: 0xd9bfa0, ground: 0x4b3526,
+      sunCol: 0xfff0d4, sunPos: [4, 11, 8], sunSize: 3.6, sunPower: 4.6,
+      lamps: [
+        [[-8, 6, -8], 0xfff2d2, 2.6, 4.8],
+        [[0, 6, -9], 0xfff2d2, 2.8, 5.2],
+        [[8, 6, -8], 0xfff2d2, 2.6, 4.8],
+        [[0, 12, 2], 0xffe8c2, 4.5, 2.4],
+      ],
+    }),
+  };
+  pmrem.dispose();
+  return envs;
+}
+
+// ---------------------------------------------------------------- 电影感调色与移轴着色器
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignette: { value: 0.18 },
-    uWarm: { value: new THREE.Color(1.03, 1.0, 0.95) },
-    uCool: { value: new THREE.Color(0.97, 0.99, 1.04) },
-    uSat: { value: 0.96 },
-    uLift: { value: 0.035 },
+    uVignette: { value: 0.2 },
+    uWarm: { value: new THREE.Color(1.04, 1.0, 0.94) },
+    uCool: { value: new THREE.Color(0.95, 0.98, 1.05) },
+    uSat: { value: 1.04 },
+    uLift: { value: 0.028 },
+    uContrast: { value: 1.04 },
     uCanvas: { value: 0 },
+    uChroma: { value: 0 },
     uRes: { value: new THREE.Vector2(1, 1) },
     uTime: { value: 0 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uVignette; uniform vec3 uWarm; uniform vec3 uCool; uniform float uSat;
-    uniform float uTime; uniform float uLift; uniform float uCanvas; uniform vec2 uRes;
+    uniform float uTime; uniform float uLift; uniform float uContrast; uniform float uCanvas; uniform float uChroma; uniform vec2 uRes;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
-      vec4 c = texture2D(tDiffuse, vUv);
+      vec2 d = vUv - 0.5;
+      vec4 c;
+      if (uChroma > 0.0001) {
+        vec2 off = d * uChroma * dot(d, d);
+        c.r = texture2D(tDiffuse, vUv + off).r;
+        c.g = texture2D(tDiffuse, vUv).g;
+        c.b = texture2D(tDiffuse, vUv - off).b;
+        c.a = 1.0;
+      } else {
+        c = texture2D(tDiffuse, vUv);
+      }
       float l = dot(c.rgb, vec3(0.299,0.587,0.114));
       c.rgb = mix(vec3(l), c.rgb, uSat);
-      c.rgb *= mix(uCool, uWarm, smoothstep(0.12, 0.8, l));
+      c.rgb *= mix(uCool, uWarm, smoothstep(0.14, 0.82, l));
+      // 轻柔暗部提亮与电影微反差
       c.rgb = mix(c.rgb, vec3(1.0, 0.97, 0.92), uLift * (1.0 - l));
-      c.rgb = c.rgb * (1.0 - 0.05 * (c.rgb - 0.5));
-      vec2 d = vUv - 0.5;
-      c.rgb *= 1.0 - uVignette * smoothstep(0.25, 0.85, dot(d, d) * 2.2);
+      c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
+      // 柔和电影暗角
+      c.rgb *= 1.0 - uVignette * smoothstep(0.22, 0.88, dot(d, d) * 2.15);
+      // 极细腻手绘画纸/帆布纹理
       if (uCanvas > 0.0) {
-        vec2 px = vUv * uRes / 2.2;
-        float weave = sin(px.x) * sin(px.y * 1.07) * 0.5 + 0.5;
-        c.rgb *= 1.0 + (weave - 0.5) * 0.05 * uCanvas;
+        vec2 px = vUv * uRes / 2.6;
+        float weave = (sin(px.x) * sin(px.y * 1.05)) * 0.5 + 0.5;
+        c.rgb *= 1.0 + (weave - 0.5) * 0.032 * uCanvas;
       }
-      c.rgb += (hash(vUv * 900.0 + uTime) - 0.5) * 0.012;
-      gl_FragColor = c;
+      // 细腻胶片颗粒
+      c.rgb += (hash(vUv * 920.0 + uTime) - 0.5) * 0.011;
+      gl_FragColor = vec4(max(c.rgb, 0.0), c.a);
     }`,
 };
 
-// 移轴微距：画面中间一条清晰带，上下（前景和远景）逐渐柔焦，像拍桌面微缩模型
 const TiltShiftShader = {
   uniforms: {
     tDiffuse: { value: null }, uDir: { value: new THREE.Vector2(1, 0) }, uTexel: { value: new THREE.Vector2(1, 1) },
@@ -135,30 +488,70 @@ const TiltShiftShader = {
 };
 
 const STYLE_GRADE = {
-  lowpoly: { warm: [1.03, 1.0, 0.95], cool: [0.97, 0.99, 1.04], sat: 0.96, lift: 0.035, canvas: 0, tilt: 0 },
-  clay: { warm: [1.04, 1.0, 0.95], cool: [0.98, 0.98, 1.03], sat: 0.94, lift: 0.05, canvas: 0, tilt: 0.6 },
+  stylized: { warm: [1.04, 1.0, 0.94], cool: [0.93, 0.97, 1.05], sat: 1.08, lift: 0.008, contrast: 1.08, canvas: 0.35, chroma: 0.0022, tilt: 0 },
+  lowpoly: { warm: [1.03, 1.0, 0.95], cool: [0.97, 0.99, 1.04], sat: 0.96, lift: 0.035, contrast: 1.0, canvas: 0, chroma: 0, tilt: 0 },
+  clay: { warm: [1.04, 1.0, 0.95], cool: [0.98, 0.98, 1.03], sat: 0.94, lift: 0.05, contrast: 0.99, canvas: 0, chroma: 0, tilt: 0.6 },
 };
 
-export function createPainterlyLook(renderer, { quality = 'high', style = 'clay', maxDpr = 0 } = {}) {
+export function createPainterlyLook(renderer, { quality = 'high', style = 'stylized', maxDpr = 0 } = {}) {
   const high = quality !== 'low';
-  if (!STYLE_GRADE[style]) style = 'clay';
+  if (!STYLE_GRADE[style]) style = 'stylized';
   const SG = STYLE_GRADE[style];
+  const stylized = style === 'stylized';
   const clay = style === 'clay';
+
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = high ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr > 0 ? maxDpr : (high ? 2 : 1.25)));
   renderer.setClearColor(0x000000, 0);
 
-  const brush = makeBrushTexture(3);
-  brush.repeat.set(1.5, 1.5);
+  const painterly = stylized ? makePainterlyMaps(11, high ? 384 : 256) : null;
+  const brush = stylized ? painterly.map : makeBrushTexture(3);
   const grain = clay ? makeGrainTexture() : null;
-  if (grain) grain.repeat.set(2, 2);
+  const variantTex = makeVariantTextures();
+  const envs = stylized ? createEnvironmentSet(renderer) : null;
+
   function toon(hex, o = {}) {
     let m;
-    if (clay) {
+    if (stylized) {
+      const isGlossy = (o.metalness ?? 0) > 0.35 || (o.roughness != null && o.roughness < 0.35);
+      if (o.physical || (o.transparent && (o.roughness ?? 1) < 0.25)) {
+        m = new THREE.MeshPhysicalMaterial({
+          color: hex,
+          roughness: o.roughness ?? 0.14,
+          metalness: o.metalness ?? 0.1,
+          clearcoat: o.clearcoat ?? 0.85,
+          clearcoatRoughness: o.clearcoatRoughness ?? 0.12,
+          reflectivity: 0.9,
+          flatShading: o.flatShading ?? true,
+          vertexColors: o.vertexColors ?? true,
+          transparent: !!o.transparent,
+          opacity: o.opacity ?? 1,
+          envMapIntensity: o.envMapIntensity ?? 1.35,
+        });
+      } else {
+        m = new THREE.MeshStandardMaterial({
+          color: hex,
+          roughness: o.roughness ?? 0.86,
+          metalness: o.metalness ?? 0,
+          flatShading: o.flatShading ?? true,
+          vertexColors: o.vertexColors ?? true,
+          transparent: !!o.transparent,
+          opacity: o.opacity ?? 1,
+          envMapIntensity: o.envMapIntensity ?? (isGlossy ? 1.48 : 0.28),
+        });
+      }
+      if (!o.noBrush) {
+        m.map = painterly.map;
+        if (high && !isGlossy) {
+          m.bumpMap = painterly.bumpMap;
+          m.bumpScale = o.bumpScale ?? 0.016;
+        }
+      }
+    } else if (clay) {
       m = new THREE.MeshPhysicalMaterial({
         color: hex,
         roughness: Math.max(0.78, o.roughness ?? 0.92),
@@ -168,7 +561,7 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
         transparent: !!o.transparent,
         opacity: o.opacity ?? 1,
       });
-      if (o.roughness != null && o.roughness < 0.3) m.roughness = 0.45;   // 冰晶、金子仍保留一点光泽
+      if (o.roughness != null && o.roughness < 0.3) m.roughness = 0.45;
       if (!o.noBrush) m.map = grain;
     } else {
       m = new THREE.MeshStandardMaterial({
@@ -204,17 +597,19 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
   let tiltV = null;
   let tiltAmount = SG.tilt;
   let size = { w: 1, h: 1 };
+
   function texel() {
     const pr = renderer.getPixelRatio();
     return new THREE.Vector2(1 / (size.w * pr), 1 / (size.h * pr));
   }
+
   function ensureComposer(scene, camera) {
     if (composer) return;
     composer = new EffectComposer(renderer);
     renderPass = new RenderPass(scene, camera);
     composer.addPass(renderPass);
     if (high) {
-      bloom = new UnrealBloomPass(new THREE.Vector2(size.w, size.h), 0.36, 0.85, 0.78);
+      bloom = new UnrealBloomPass(new THREE.Vector2(size.w, size.h), 0.28, 0.65, 0.9);
       composer.addPass(bloom);
     }
     grade = new ShaderPass(GradeShader);
@@ -222,7 +617,9 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
     grade.uniforms.uCool.value.setRGB(...SG.cool);
     grade.uniforms.uSat.value = SG.sat;
     grade.uniforms.uLift.value = SG.lift;
-    grade.uniforms.uCanvas.value = SG.canvas;
+    grade.uniforms.uContrast.value = SG.contrast;
+    grade.uniforms.uCanvas.value = high ? SG.canvas : 0;
+    grade.uniforms.uChroma.value = high ? SG.chroma : 0;
     composer.addPass(grade);
     if (SG.tilt > 0) {
       tiltH = new ShaderPass(TiltShiftShader);
@@ -235,19 +632,31 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
     composer.setSize(size.w, size.h);
     syncSizes();
   }
+
   function syncSizes() {
     const tx = texel();
     for (const p of [tiltH, tiltV]) if (p) p.uniforms.uTexel.value.copy(tx);
     if (grade) grade.uniforms.uRes.value.set(size.w * renderer.getPixelRatio(), size.h * renderer.getPixelRatio());
   }
 
+  function applyEnv(scene, mode = 'day', intensity = 1.0) {
+    if (!envs || !scene) return;
+    const tex = envs[mode] || envs.day;
+    if (scene.environment !== tex) scene.environment = tex;
+    scene.environmentIntensity = intensity;
+  }
+
   return {
     renderer,
     style,
+    stylized,
     lowPoly: !clay,
     clay,
     high,
     brush,
+    variantTex,
+    envs,
+    applyEnv,
     toon,
     flat,
     setSize(w, h) {
@@ -255,14 +664,15 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
       renderer.setSize(w, h, false);
       if (composer) { composer.setSize(w, h); syncSizes(); }
     },
-    setGrade({ vignette, sat, bloomStrength } = {}) {
+    setGrade({ vignette, sat, bloomStrength, warm, cool } = {}) {
       if (grade) {
         if (vignette != null) grade.uniforms.uVignette.value = vignette;
         if (sat != null) grade.uniforms.uSat.value = sat;
+        if (warm) grade.uniforms.uWarm.value.setRGB(...warm);
+        if (cool) grade.uniforms.uCool.value.setRGB(...cool);
       }
       if (bloom && bloomStrength != null) bloom.strength = bloomStrength;
     },
-    // 移轴强度：0 = 关；展览馆里关掉，农场里按画风默认
     setTilt(v = SG.tilt) { tiltAmount = v; },
     render(scene, camera, t = 0) {
       ensureComposer(scene, camera);

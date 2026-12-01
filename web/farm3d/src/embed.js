@@ -2,7 +2,7 @@
 // 通信：Python → 网页调用 window.MIYU3D.*；网页 → Python 只通过 console 白名单消息（MIYU3D: + JSON），
 // Python 端逐条校验，网页不能打开任何新通道。
 // 功耗：有交互或动画时 30 FPS；8 秒无操作且萌宠回到休息位后降到 1 FPS；隐藏 / 老板键时完全停止。
-// 4.4 画风：软陶微缩手办 + 浮空生态岛屿 + 游戏内昼夜（1 游戏日 = 现实 24 分钟，局域网天色一致）。
+// 4.4.2 画风：Low Poly 3D + Painterly 手绘笔触 + 动态大气光影（IBL）+ 浮空生态岛屿 + 游戏内昼夜（1 游戏日 = 现实 24 分钟，局域网天色一致）。
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createPainterlyLook } from './look-painterly.js';
@@ -33,7 +33,7 @@ try {
 }
 canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); send({ t: 'lost' }); });
 
-const look = createPainterlyLook(renderer, { quality: 'high', style: 'clay', maxDpr: 1.5 });
+const look = createPainterlyLook(renderer, { quality: 'high', style: 'stylized', maxDpr: 1.5 });
 const K = makeKit(look);
 const world = createWorld(K, look, { high: true });
 const galBtn = $('galBtn');
@@ -294,8 +294,8 @@ function renderOnce(now) {
     const g = world.gallery();
     g.update(t, camera);
     look.setTilt(0);
-    look.setGrade({ bloomStrength: 0.4, vignette: 0.3 });
-    renderer.toneMappingExposure = 1.0;
+    look.setGrade({ bloomStrength: 0.42, vignette: 0.32, warm: [1.05, 1.0, 0.93], cool: [0.95, 0.97, 1.04] });
+    renderer.toneMappingExposure = 1.02;
     look.render(g.scene, camera, t);
   } else {
     look.setTilt();

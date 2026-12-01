@@ -1,8 +1,9 @@
-// 萌宠小农场 4.4 效果预览：Low Poly + Painterly + 昼夜循环 + 等级庄园 + 巨型 / 多重变异 + 展览馆
-// 演示数据，不连软件；确认效果后再接入 MiYu。
+// 萌宠小农场 · 风格化升级效果预览工作台
+// 支持：完整农场 / 重点特写对比台 / 16格全变异对比台 / 个人展览馆
+// 支持画风对比：升级风格化低多边形（stylized） / 原 4.4 低多边形（lowpoly） / 原 4.4 软陶（clay）
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createPainterlyLook } from './look-painterly.js';
+import { createPainterlyLook, STYLES } from './look-painterly.js';
 import { makeKit, CAM_AZIMUTH, TAU } from './kit.js';
 import { createSky, gameHour, phaseName } from './sky.js';
 import { buildTerrain, buildEstate, tierOf, TIERS } from './estate.js';
@@ -17,16 +18,21 @@ import { makePath } from './world.js';
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage');
 const canvas = $('#scene');
-// 预览参数放在网址 # 后面（切换后刷新页面重建场景）：q=high|low  style=clay|lowpoly  land=island|flat
+
 const HP = new URLSearchParams(location.hash.replace(/^#/, '').replace(/^(low|high)$/, 'q=$1'));
 const quality = HP.get('q') === 'low' ? 'low' : 'high';
-const style = ['clay', 'lowpoly'].includes(HP.get('style')) ? HP.get('style') : 'clay';
+const style = STYLES.includes(HP.get('style')) ? HP.get('style') : 'stylized';
 const land = HP.get('land') === 'flat' ? 'flat' : 'island';
+const initView = ['farm', 'showcase', 'compare', 'gallery'].includes(HP.get('view')) ? HP.get('view') : 'farm';
+const initHourParam = HP.get('hour');
+const initLevelParam = HP.get('lv');
+
 function switchTo(k, v) {
   if (HP.get(k) === v) return;
   HP.set(k, v);
   if (!HP.get('style')) HP.set('style', style);
   if (!HP.get('land')) HP.set('land', land);
+  HP.set('view', P.view);
   location.hash = HP.toString();
   location.reload();
 }
@@ -41,7 +47,7 @@ try {
 const look = createPainterlyLook(renderer, { quality, style });
 const K = makeKit(look);
 
-// ---------------------------------------------------------------- 农场场景
+// ---------------------------------------------------------------- 主场景（农场 + 16 格对比台）
 const scene = new THREE.Scene();
 const sky = createSky(scene, K, { high: look.high });
 const island = land === 'island' ? buildIsland(K, { high: look.high }) : null;
@@ -60,17 +66,26 @@ sky.onLamp((k) => {
   for (const { h, d, n } of reg.halos) h.material.opacity = d + (n - d) * k;
 });
 
-const P = { level: 24, view: 'farm', compareCrop: 'pumpkin', decor: { fountain: false, gold_mill: true, star_house: false, waterwheel: true, scarecrow: false }, speed: 60, frozenAt: 12, simStart: 0 };
+const P = {
+  level: initLevelParam ? Math.max(1, Math.min(40, Number(initLevelParam) || 24)) : 24,
+  view: initView,
+  compareCrop: 'pumpkin',
+  decor: { fountain: false, gold_mill: true, star_house: false, waterwheel: true, scarecrow: false },
+  speed: initHourParam != null ? 0 : 0,
+  frozenAt: initHourParam != null ? (Number(initHourParam) || 16.5) : 16.5, // 默认黄金午后暖阳，光影最立体
+  simStart: performance.now(),
+};
+
 let estate = null;
 function rebuildEstate() {
   if (estate) scene.remove(estate);
   reg.nights.length = 0; reg.lights.length = 0; reg.halos.length = 0;
   estate = buildEstate(K, reg, tierOf(P.level), P.decor);
-  estate.userData.sign.userData.setText(P.view === 'compare' ? '变异对比台' : '勤劳致富');
+  estate.userData.sign.userData.setText(P.view === 'compare' ? '变异对比台' : '密语农场');
   scene.add(estate);
 }
 
-// ---------------------------------------------------------------- 农田
+// ---------------------------------------------------------------- 16 块农田
 const FARM = [
   ['corn', 'normal', 3], ['sunflower', 'fertile', 3, 'giant', ['rainbow']], ['grape', 'black', 3, 'normal', ['star']], ['pumpkin', 'fertile', 3, 'giant'],
   ['tomato', 'normal', 3, 'normal', ['twin']], ['strawberry', 'fertile', 3, 'normal', ['frost']], ['starfruit', 'gold', 3, 'normal', ['gold']], ['rose', 'black', 2],
@@ -116,32 +131,103 @@ function layoutField() {
   });
 }
 
+// ---------------------------------------------------------------- 重点特写对比台（普通 vs 巨型 vs 4大新变异 vs 巨型+彩虹）
+const showScene = new THREE.Scene();
+const showSky = createSky(showScene, K, { high: look.high });
+const showStage = new THREE.Group();
+showScene.add(showStage);
+// 观景浮空生态圆台（低多边形岩石底 + 泥土层 + 草皮 + 石砖步道环 + 围边灌木与小花）
+showStage.add(K.mesh(K.cone(4.6, 3.6, 12), K.toon(0x747a8e), 0, -2.35, 0, { r: [Math.PI, 0.2, 0], shadow: false }));
+showStage.add(K.mesh(K.cyl(5.2, 4.6, 0.48, 16), K.toon(0x8a5f3e), 0, -0.34, 0));
+showStage.add(K.mesh(K.cyl(5.45, 5.2, 0.22, 16), K.toon(0x82c05e), 0, -0.01, 0));
+showStage.add(K.mesh(K.tor(5.38, 0.09, 32), K.toon(0xd8d0c2), 0, 0.1, 0, { r: [Math.PI / 2, 0, 0] }));
+showStage.add(K.mesh(K.cyl(3.85, 3.85, 0.025, 24), K.toon(0x90cb6c), 0, 0.11, 0, { shadow: false }));
+// 观景台周围点缀低多边形灌木、花丛与小石子，消除空旷感
+const showFlowerCols = [0xffe066, 0xff9fb8, 0xffffff, 0xc7b4ff];
+for (let i = 0; i < 18; i++) {
+  const a = (i / 18) * TAU + 0.15;
+  const rr = 4.65 + (i % 2) * 0.28;
+  const bx = Math.cos(a) * rr;
+  const bz = Math.sin(a) * rr;
+  if (bz > 2.2) continue; // 前方留空给镜头
+  showStage.add(K.mesh(K.sph(0.22 + (i % 3) * 0.06, 7, 5), K.toon(i % 2 ? 0x5ca64c : 0x4f9443), bx, 0.2, bz, { s: [1.1, 0.78, 1.0] }));
+  showStage.add(K.mesh(K.sph(0.055, 6, 4), K.toon(showFlowerCols[i % 4]), bx + Math.cos(a + 1) * 0.12, 0.34, bz + Math.sin(a + 1) * 0.12, { shadow: false }));
+}
+
+const SHOW_ITEMS = [
+  { label: '普通植物', size: 'normal', traits: [], soil: 'normal', x: -3.25, z: 0.72 },
+  { label: '巨型植物', size: 'giant', traits: [], soil: 'fertile', x: -1.65, z: -0.78 },
+  { label: '❄️ 冰晶变异', size: 'normal', traits: ['frost'], soil: 'fertile', x: -1.15, z: 0.92 },
+  { label: '🔥 熔岩变异', size: 'normal', traits: ['lava'], soil: 'black', x: 0.15, z: 0.92 },
+  { label: '🪙 黄金变异', size: 'normal', traits: ['gold'], soil: 'gold', x: 1.45, z: 0.92 },
+  { label: '🌙 星月变异', size: 'normal', traits: ['star'], soil: 'starlight', x: 2.75, z: 0.72 },
+  { label: '👑 巨型 + 彩虹', size: 'giant', traits: ['rainbow'], soil: 'gold', x: 1.35, z: -0.82 },
+];
+const showSlots = SHOW_ITEMS.map((it) => {
+  const g = new THREE.Group();
+  g.position.set(it.x, 0.11, it.z);
+  const r = it.size === 'giant' ? 0.86 : 0.56;
+  g.add(K.mesh(K.cyl(r, r + 0.06, 0.16, 12), K.toon(0xe6dfd3), 0, 0.08, 0));
+  g.add(K.mesh(K.tor(r, 0.022, 24), K.toon(it.size === 'giant' ? 0xffcf52 : 0xc8bfa8, { metalness: it.size === 'giant' ? 0.92 : 0.2, roughness: 0.25, noBrush: true }), 0, 0.16, 0, { r: [Math.PI / 2, 0, 0] }));
+  const mound = buildMound(K, it.soil, {});
+  mound.scale.setScalar(it.size === 'giant' ? 1.08 : 0.86);
+  mound.position.y = 0.15;
+  g.add(mound);
+  showStage.add(g);
+  return { it, g, crop: null, topY: 1.2 };
+});
+let lastShowCrop = '';
+function layoutShowcase() {
+  if (lastShowCrop === P.compareCrop) return;
+  lastShowCrop = P.compareCrop;
+  const spec = CROP_BY_ID[P.compareCrop];
+  showSlots.forEach((s) => {
+    if (s.crop) s.g.remove(s.crop);
+    const crop = buildCrop(K, spec, { stage: 3, size: s.it.size, traits: s.it.traits, soilTop: SOILS[s.it.soil].top });
+    crop.position.y = 0.15 + MOUND_TOP * (s.it.size === 'giant' ? 1.08 : 0.86);
+    s.g.add(crop);
+    s.crop = crop;
+    const b = new THREE.Box3().setFromObject(crop);
+    s.topY = Math.max(0.95, b.max.y + 0.15);
+  });
+}
+
 // ---------------------------------------------------------------- 看家萌宠（巡逻）
 const pet = buildPet(K, 'shiba');
 scene.add(pet);
 const patrol = makePath([[3.4, -0.3], [2.95, 0.6], [2.95, 2.9], [1.0, 3.15], [-0.6, 3.15], [1.0, 3.15], [2.95, 2.9], [2.95, 0.6], [3.4, -0.3]], 0.55, 0);
 const patrolT = patrol.length / patrol.speed + 8;
 
-// ---------------------------------------------------------------- 展览馆
+// ---------------------------------------------------------------- 个人展览馆（16 件精品演示）
 const gallery = createGallery(K);
 gallery.setExhibits([
-  { crop: 'pumpkin', size: 'giant', traits: [] }, { crop: 'sunflower', size: 'giant', traits: ['rainbow'] },
-  { crop: 'corn', size: 'normal', traits: ['gold'] }, { crop: 'strawberry', size: 'normal', traits: ['frost'] },
-  { crop: 'dragonfruit', size: 'normal', traits: ['lava'] }, { crop: 'grape', size: 'normal', traits: ['star'] },
-  { crop: 'peach', size: 'giant', traits: ['gold', 'frost'] }, { crop: 'tomato', size: 'normal', traits: ['twin'] },
-  { crop: 'moonbean', size: 'normal', traits: ['glow'] }, { crop: 'starbloom', size: 'giant', traits: ['star'] },
-  { crop: 'kumquat', size: 'normal', traits: ['lava', 'gold'] }, { crop: 'tangyuan', size: 'normal', traits: ['rainbow', 'twin'] },
-  { crop: 'melon', size: 'giant', traits: ['frost'] }, { crop: 'pinecone', size: 'giant', traits: [] },
-], '小晨');
+  { crop: 'pumpkin', size: 'giant', traits: [] },
+  { crop: 'sunflower', size: 'giant', traits: ['rainbow'] },
+  { crop: 'corn', size: 'normal', traits: ['gold'] },
+  { crop: 'strawberry', size: 'normal', traits: ['frost'] },
+  { crop: 'dragonfruit', size: 'normal', traits: ['lava'] },
+  { crop: 'grape', size: 'normal', traits: ['star'] },
+  { crop: 'peach', size: 'giant', traits: ['gold', 'frost'] },
+  { crop: 'tomato', size: 'normal', traits: ['twin'] },
+  { crop: 'moonbean', size: 'normal', traits: ['glow'] },
+  { crop: 'starbloom', size: 'giant', traits: ['star'] },
+  { crop: 'kumquat', size: 'normal', traits: ['lava', 'gold'] },
+  { crop: 'tangyuan', size: 'normal', traits: ['rainbow', 'twin'] },
+  { crop: 'melon', size: 'giant', traits: ['frost'] },
+  { crop: 'pinecone', size: 'giant', traits: [] },
+  { crop: 'lotus', size: 'giant', traits: ['star', 'frost'] },
+  { crop: 'starfruit', size: 'giant', traits: ['gold', 'rainbow'] },
+], '晨恺');
 
 // ---------------------------------------------------------------- 镜头
-const camera = new THREE.PerspectiveCamera(30, 1, 0.3, 400);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.3, 450);
 const controls = new OrbitControls(camera, canvas);
 Object.assign(controls, { enablePan: false, enableDamping: true, dampingFactor: 0.08, rotateSpeed: 0.55 });
 const VIEWS = {
-  farm: { target: new THREE.Vector3(0, 0.35, 0.35), elev: 44, az: CAM_AZIMUTH * 0.8, r: 3.7 },   // 近景俯视：田地占画面大半，方便种菜
+  farm: { target: new THREE.Vector3(0, 0.35, 0.35), elev: 41, az: CAM_AZIMUTH * 0.82, r: 4.1 },
+  showcase: { target: new THREE.Vector3(-0.2, 0.85, 0.05), elev: 23, az: 0.08, r: 3.35 },
   compare: { target: new THREE.Vector3(0, 0.7, 0.3), elev: 36, az: CAM_AZIMUTH * 0.55, r: 4.2 },
-  gallery: { target: new THREE.Vector3(0, 1.0, 0.1), elev: 24, az: 0.22, r: 6.6 },
+  gallery: { target: new THREE.Vector3(0, 1.05, 0.1), elev: 24, az: 0.22, r: 6.8 },
 };
 let fit = 22;
 function fitFor(view) {
@@ -153,16 +239,19 @@ function resetView() {
   const v = VIEWS[P.view];
   fit = fitFor(P.view);
   const e = v.elev * Math.PI / 180;
-  camera.position.set(v.target.x + Math.sin(v.az) * Math.cos(e) * fit, v.target.y + Math.sin(e) * fit, v.target.z + Math.cos(v.az) * Math.cos(e) * fit);
+  camera.position.set(
+    v.target.x + Math.sin(v.az) * Math.cos(e) * fit,
+    v.target.y + Math.sin(e) * fit,
+    v.target.z + Math.cos(v.az) * Math.cos(e) * fit,
+  );
   controls.target.copy(v.target);
-  const farmish = P.view !== 'gallery';
-  controls.minDistance = fit * 0.5;
-  controls.maxDistance = fit * (farmish ? 1.3 : 1.5);          // 不能拉得太远
-  controls.minPolarAngle = 0.35;
-  controls.maxPolarAngle = farmish ? 1.1 : Math.PI / 2 - 0.08;  // 农场不许压到地平线
-
-  controls.minAzimuthAngle = P.view === 'gallery' ? -0.9 : -Infinity;
-  controls.maxAzimuthAngle = P.view === 'gallery' ? 0.9 : Infinity;
+  const farmish = P.view === 'farm' || P.view === 'compare';
+  controls.minDistance = fit * 0.42;
+  controls.maxDistance = fit * (P.view === 'farm' ? 1.85 : 1.55); // 允许略微拉远欣赏浮岛电影全景
+  controls.minPolarAngle = 0.25;
+  controls.maxPolarAngle = farmish ? 1.28 : Math.PI / 2 - 0.08;
+  controls.minAzimuthAngle = P.view === 'gallery' ? -0.95 : -Infinity;
+  controls.maxAzimuthAngle = P.view === 'gallery' ? 0.95 : Infinity;
   controls.update();
 }
 new ResizeObserver(() => {
@@ -174,10 +263,11 @@ new ResizeObserver(() => {
   resetView();
 }).observe(stage);
 
-// ---------------------------------------------------------------- 面板
+// ---------------------------------------------------------------- 交互控制面板
 const lvInput = $('#lv');
 const lvOut = $('#lvOut');
 const timeInput = $('#time');
+lvInput.value = P.level;
 function syncLevel() {
   const t = tierOf(P.level);
   lvOut.textContent = `Lv.${P.level} · ${TIERS[t].name}`;
@@ -195,7 +285,7 @@ document.querySelectorAll('[data-tier]').forEach(b => b.addEventListener('click'
   syncLevel();
   rebuildEstate();
 }));
-// 时间：实时 = 与局域网同步的游戏时间（60 倍速）；暂停 = 停在某个时刻；快进 = 从当前时刻起 600 倍速
+
 function baseHour() { return gameHour(Date.now()); }
 function currentHour() {
   if (P.speed === 60) return baseHour();
@@ -218,17 +308,31 @@ function jumpTo(h) {
 document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => setSpeed(Number(b.dataset.speed))));
 document.querySelectorAll('[data-hour]').forEach(b => b.addEventListener('click', () => jumpTo(Number(b.dataset.hour))));
 timeInput.addEventListener('input', () => jumpTo(Number(timeInput.value)));
+
+function syncViewUI() {
+  document.querySelectorAll('[data-view]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.view === P.view)));
+  $('#cropRow').hidden = !(P.view === 'compare' || P.view === 'showcase');
+  if (P.view === 'showcase') layoutShowcase();
+  else if (P.view !== 'gallery') {
+    layoutField();
+    if (estate) estate.userData.sign.userData.setText(P.view === 'compare' ? '变异对比台' : '密语农场');
+  }
+}
 document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
   P.view = b.dataset.view;
-  document.querySelectorAll('[data-view]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-  $('#cropRow').hidden = P.view !== 'compare';
-  if (P.view !== 'gallery') { layoutField(); estate.userData.sign.userData.setText(P.view === 'compare' ? '变异对比台' : '勤劳致富'); }
+  syncViewUI();
   resetView();
 }));
+
 const sel = $('#crop');
 sel.innerHTML = CROPS.map(c => `<option value="${c.id}">${c.ico} ${c.name}</option>`).join('');
 sel.value = P.compareCrop;
-sel.addEventListener('change', () => { P.compareCrop = sel.value; layoutField(); });
+sel.addEventListener('change', () => {
+  P.compareCrop = sel.value;
+  if (P.view === 'showcase') layoutShowcase();
+  else layoutField();
+});
+
 document.querySelectorAll('[data-decor]').forEach(b => b.addEventListener('click', () => {
   const k = b.dataset.decor;
   P.decor[k] = !P.decor[k];
@@ -249,17 +353,21 @@ document.querySelectorAll('[data-land]').forEach(b => {
 });
 $('#reset').addEventListener('click', resetView);
 
-// ---------------------------------------------------------------- 标签
+// ---------------------------------------------------------------- 悬浮标签
 const labelLayer = $('#labels');
 const labelEls = [];
 const v3 = new THREE.Vector3();
 function syncLabels() {
   const W = stage.clientWidth;
   const H = stage.clientHeight;
-  // 农场 / 对比台：田里作物的标签；展览馆：展品的标签（之前展览馆里残留的是农场标签，所以缩放后对不上）
-  const src = P.view === 'gallery'
-    ? gallery.labelAnchors()
-    : plots.filter(pl => pl.label).map(pl => ({ text: pl.label, pos: pl.g.position.clone().setY(pl.label.startsWith('巨型') ? 2.15 : 1.05) }));
+  let src;
+  if (P.view === 'gallery') {
+    src = gallery.labelAnchors();
+  } else if (P.view === 'showcase') {
+    src = showSlots.map(s => ({ text: s.it.label, pos: new THREE.Vector3(s.it.x, s.topY + 0.14, s.it.z) }));
+  } else {
+    src = plots.filter(pl => pl.label).map(pl => ({ text: pl.label, pos: pl.g.position.clone().setY(pl.label.startsWith('巨型') ? 2.15 : 1.05) }));
+  }
   while (labelEls.length < src.length) { const el = document.createElement('div'); el.className = 'tag'; labelLayer.appendChild(el); labelEls.push(el); }
   const items = [];
   labelEls.forEach((el, i) => {
@@ -271,7 +379,6 @@ function syncLabels() {
     if (el.textContent !== a.text) el.textContent = a.text;
     items.push({ el, x: (v3.x * 0.5 + 0.5) * W, y: (-v3.y * 0.5 + 0.5) * H, w: el.offsetWidth || 60 });
   });
-  // 标签互相避让：从上往下排，和已放好的标签重叠就往上挪
   items.sort((a, b) => b.y - a.y);
   const placed = [];
   for (const it of items) {
@@ -288,17 +395,19 @@ function syncLabels() {
 // ---------------------------------------------------------------- 主循环
 rebuildEstate();
 layoutField();
+layoutShowcase();
 syncLevel();
 markSpeed();
+syncViewUI();
+
 let t = 0;
 let last = performance.now();
-// 出错时不再整屏空白：每个子系统单独兜底，第一条错误显示在画面左下角，方便截图排查
 const errSeen = new Set();
 function showErr(where, e) {
   const msg = `${where}: ${e && e.message ? e.message : e}`;
   if (errSeen.has(msg)) return;
   errSeen.add(msg);
-  console.error('[farm44]', where, e);
+  console.error('[farm-upgrade]', where, e);
   let el = document.getElementById('errChip');
   if (!el) {
     el = document.createElement('div');
@@ -312,6 +421,8 @@ window.addEventListener('error', (ev) => showErr('script', ev.error || ev.messag
 window.addEventListener('unhandledrejection', (ev) => showErr('promise', ev.reason));
 const safe = (where, fn) => { try { return fn(); } catch (e) { showErr(where, e); return undefined; } };
 
+const STYLE_TITLE = { stylized: '风格化升级版', lowpoly: '原 4.4 低多边形', clay: '原 4.4 软陶' };
+
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
@@ -322,14 +433,21 @@ function frame(now) {
     const h = currentHour();
     const hh = Math.floor(h);
     const mm = Math.floor((h - hh) * 60);
-    $('#clock').textContent = `游戏时间 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phaseName(h)}`;
+    $('#clock').textContent = `游戏时间 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phaseName(h)} · ${STYLE_TITLE[style]}`;
     if (document.activeElement !== timeInput) timeInput.value = h.toFixed(2);
+
     if (P.view === 'gallery') {
-      look.renderer.toneMappingExposure = 1.0;
-      look.setGrade({ bloomStrength: 0.45, vignette: 0.36 });
+      look.renderer.toneMappingExposure = 1.02;
+      look.setGrade({ bloomStrength: 0.42, vignette: 0.32, warm: [1.05, 1.0, 0.93], cool: [0.95, 0.97, 1.04] });
       look.setTilt(0);
       safe('gallery', () => gallery.update(t, camera));
       safe('render', () => look.render(gallery.scene, camera, t));
+      safe('labels', syncLabels);
+    } else if (P.view === 'showcase') {
+      look.setTilt(0);
+      safe('showSky', () => showSky.update(h, t, look));
+      safe('showcase', () => showSlots.forEach((s, i) => s.crop && animateCrop(s.crop, t, i * 1.15, camera)));
+      safe('render', () => look.render(showScene, camera, t));
       safe('labels', syncLabels);
     } else {
       look.setTilt();
@@ -352,10 +470,19 @@ function frame(now) {
       safe('render', () => look.render(scene, camera, t));
       safe('labels', syncLabels);
     }
-    $('#stageTitle').textContent = P.view === 'gallery' ? '个人展览馆 · 24 个展位（演示 14 件）' : P.view === 'compare' ? `变异对比台 · ${CROP_BY_ID[P.compareCrop].name}` : `Lv.${P.level} ${TIERS[tierOf(P.level)].name}`;
+    $('#stageTitle').textContent =
+      P.view === 'gallery' ? '个人展览馆 · 24 展位升级版（演示 16 件）' :
+      P.view === 'showcase' ? `重点特写对比台 · ${CROP_BY_ID[P.compareCrop].name}` :
+      P.view === 'compare' ? `16 格全变异对比台 · ${CROP_BY_ID[P.compareCrop].name}` :
+      `Lv.${P.level} ${TIERS[tierOf(P.level)].name}`;
   }
 }
 requestAnimationFrame(frame);
 window.__farmReady = true;
 $('#status').hidden = true;
-window.__diorama = { scene, camera, look, P, sky, setHour: jumpTo };
+window.__diorama = {
+  scene, showScene, gallery, camera, look, P, sky, showSky,
+  setHour: jumpTo,
+  setView(v) { P.view = v; syncViewUI(); resetView(); },
+  setLevel(lv) { P.level = lv; lvInput.value = lv; syncLevel(); rebuildEstate(); },
+};

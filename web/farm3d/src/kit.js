@@ -1,5 +1,4 @@
-// 萌宠小农场 3D 卡通资产 · 共用建模工具（Three.js r170 · stroked-toon）
-// 全部几何体程序化生成，零外部模型 / 贴图文件；材质与几何体按参数缓存复用。
+// 萌宠小农场 3D 资产 · 共用建模工具（升级版：支持 Stylized Low Poly 雕刻冷暖面着色 + 真实 3D 弯月）
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
@@ -24,7 +23,6 @@ export function isGreenish(c) {
   return deg >= 70 && deg <= 175 && hsl.s > 0.25 && hsl.l > 0.18 && hsl.l < 0.75;
 }
 
-// 确定性伪随机（同一 seed 永远同一结果，便于逐帧冻结比对）
 export function rand(seed) {
   const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
   return x - Math.floor(x);
@@ -56,18 +54,45 @@ export function makeKit(look) {
     return m;
   }
 
-  const LP = !!look.lowPoly;          // 4.4 低多边形画风：降面数 + 每个面一点深浅差，像手工雕刻再上色
+  const LP = !!look.lowPoly;
+  const STYLIZED = !!look.stylized;
+  const CLAY = !!look.clay;
+
+  // Low Poly 雕刻面着色：在 stylized 下结合三角面法线朝向，向阳顶面微暖微亮、底面微冷微沉，模拟美术厚涂笔触与微 AO
+  const _va = new THREE.Vector3();
+  const _vb = new THREE.Vector3();
+  const _vc = new THREE.Vector3();
+  const _e1 = new THREE.Vector3();
+  const _e2 = new THREE.Vector3();
+  const _fn = new THREE.Vector3();
 
   function facetize(g, key) {
     const n = g.index ? g.toNonIndexed() : g;
     if (n !== g) g.dispose();
-    const cnt = n.attributes.position.count;
+    const pos = n.attributes.position;
+    const cnt = pos.count;
     const col = new Float32Array(cnt * 3);
     let h = 0;
     for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
     for (let f = 0; f < cnt; f += 3) {
-      const v = 0.955 + rand(h * 0.001 + f * 0.37) * 0.075;
-      for (let k = 0; k < 3 && f + k < cnt; k++) col.set([v, v, v * 0.995], (f + k) * 3);
+      if (STYLIZED && f + 2 < cnt) {
+        _va.fromBufferAttribute(pos, f);
+        _vb.fromBufferAttribute(pos, f + 1);
+        _vc.fromBufferAttribute(pos, f + 2);
+        _e1.subVectors(_vb, _va);
+        _e2.subVectors(_vc, _va);
+        _fn.crossVectors(_e1, _e2).normalize();
+        const up = _fn.y; // -1..1
+        const jitter = (rand(h * 0.001 + f * 0.37) - 0.5) * 0.085;
+        const base = 0.96 + up * 0.065 + jitter;
+        const r = Math.min(1.08, Math.max(0.82, base + up * 0.022));
+        const gg = Math.min(1.07, Math.max(0.82, base + up * 0.006));
+        const b = Math.min(1.08, Math.max(0.83, base - up * 0.025 + (up < 0 ? 0.02 : 0)));
+        for (let k = 0; k < 3; k++) col.set([r, gg, b], (f + k) * 3);
+      } else {
+        const v = 0.955 + rand(h * 0.001 + f * 0.37) * 0.075;
+        for (let k = 0; k < 3 && f + k < cnt; k++) col.set([v, v, v * 0.995], (f + k) * 3);
+      }
     }
     n.setAttribute('color', new THREE.BufferAttribute(col, 3));
     n.computeVertexNormals();
@@ -83,15 +108,15 @@ export function makeKit(look) {
     }
     return g;
   }
-  const seg = (n, lo) => (LP ? Math.max(lo + 1, Math.min(n, Math.round(n * 0.66))) : n);
+
+  const seg = (n, lo) => (LP ? Math.max(lo + 1, Math.min(n, Math.round(n * (STYLIZED ? 0.72 : 0.66)))) : n);
 
   const sph = (r, ws = 18, hs = 14) => { ws = seg(ws, 6); hs = seg(hs, 4); return geo(`s${r}|${ws}|${hs}`, () => new THREE.SphereGeometry(r, ws, hs)); };
   const hemi = (r, ws = 18) => { ws = seg(ws, 7); return geo(`h${r}|${ws}`, () => new THREE.SphereGeometry(r, ws, LP ? 5 : 9, 0, TAU, 0, Math.PI / 2)); };
-  const CLAY = !!look.clay;           // 软陶：所有方块的倒角放大成圆鼓鼓的，圆柱上下沿也变圆
   const box = (w, h, d, r = 0.04) => {
-    const lim = Math.min(w, h, d) / 2 - 0.002;
-    const want = CLAY ? Math.max(r * 2.2, Math.min(w, h, d) * 0.24) : r;
-    const rr = Math.max(0.002, Math.min(want, lim * (CLAY ? 0.94 : 1)));
+    const halfMin = Math.min(w, h, d) * 0.44;
+    const want = CLAY ? Math.max(r * 2.2, Math.min(w, h, d) * 0.24) : (STYLIZED ? Math.max(r * 1.15, Math.min(w, h, d) * 0.06) : r);
+    const rr = Math.max(0.0004, Math.min(want, halfMin));
     return geo(`b${w}|${h}|${d}|${rr.toFixed(4)}`, () => new RoundedBoxGeometry(w, h, d, LP ? 1 : 3, rr));
   };
   const cyl = (rt, rb, h, s = 18) => {
@@ -136,6 +161,33 @@ export function makeKit(look) {
     g.center();
     return g;
   });
+  // 真实 3D 弯月几何体（星月变异用，各个角度都不穿帮）
+  const crescent = (r = 0.085, depth = 0.022) => geo(`moon${r}|${depth}`, () => {
+    const shape = new THREE.Shape();
+    const outerN = 18;
+    const innerN = 14;
+    const a0 = -Math.PI * 0.62;
+    const a1 = Math.PI * 0.62;
+    for (let i = 0; i <= outerN; i++) {
+      const a = a0 + (a1 - a0) * (i / outerN);
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
+    }
+    for (let i = innerN; i >= 0; i--) {
+      const a = a0 + (a1 - a0) * (i / innerN);
+      const x = Math.cos(a) * (r * 0.82) + r * 0.34;
+      const y = Math.sin(a) * (r * 0.86);
+      shape.lineTo(x, y);
+    }
+    shape.closePath();
+    const g = new THREE.ExtrudeGeometry(shape, {
+      depth, bevelEnabled: true, bevelThickness: depth * 0.3, bevelSize: r * 0.06, bevelSegments: 1, steps: 1,
+    });
+    g.center();
+    return g;
+  });
+
   const lathe = (key, pts, s = 28) => { s = seg(s, 10); return geo(`l${key}|${s}`, () => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), s)); };
 
   function mesh(g, m, x = 0, y = 0, z = 0, { s, r, shadow = true } = {}) {
@@ -151,7 +203,6 @@ export function makeKit(look) {
     return o;
   }
 
-  // 叶片：沿 pivot 局部 +Y 伸出的扁椭球；tilt 为离开竖直方向的倾角，yaw 为水平朝向
   function leaf(parent, m, len, wid, yaw, tilt, y = 0, x = 0, z = 0) {
     const pivot = new THREE.Group();
     pivot.position.set(x, y, z);
@@ -164,16 +215,16 @@ export function makeKit(look) {
     return pivot;
   }
 
-  // 柔和接触阴影（径向渐变圆片，无描边）
   let shadowTex = null;
-  function contactShadow(r, opacity = 0.32) {
+  function contactShadow(r, opacity = 0.34) {
     if (!shadowTex) {
       const cv = document.createElement('canvas');
       cv.width = cv.height = 64;
       const ctx = cv.getContext('2d');
       const grd = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
-      grd.addColorStop(0, 'rgba(40,30,20,1)');
-      grd.addColorStop(1, 'rgba(40,30,20,0)');
+      grd.addColorStop(0, 'rgba(30,22,18,1)');
+      grd.addColorStop(0.65, 'rgba(30,22,18,0.45)');
+      grd.addColorStop(1, 'rgba(30,22,18,0)');
       ctx.fillStyle = grd;
       ctx.fillRect(0, 0, 64, 64);
       shadowTex = new THREE.CanvasTexture(cv);
@@ -181,12 +232,11 @@ export function makeKit(look) {
     const m = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity, depthWrite: false });
     m.userData.outlineParameters = { visible: false };
     const o = new THREE.Mesh(disc(r, 24), m);
-    o.position.y = 0.004;
+    o.position.y = 0.005;
     o.renderOrder = 1;
     return o;
   }
 
-  // 光晕（加色混合，逐帧朝向镜头）
   let haloTex = null;
   function halo(c, size, opacity = 0.7) {
     if (!haloTex) {
@@ -195,7 +245,8 @@ export function makeKit(look) {
       const ctx = cv.getContext('2d');
       const grd = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
       grd.addColorStop(0, 'rgba(255,255,255,1)');
-      grd.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+      grd.addColorStop(0.32, 'rgba(255,255,255,0.48)');
+      grd.addColorStop(0.68, 'rgba(255,255,255,0.12)');
       grd.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = grd;
       ctx.fillRect(0, 0, 64, 64);
@@ -214,7 +265,6 @@ export function makeKit(look) {
   }
 
   function textPlane(text, { w = 1, h = 0.4, color = '#5C3D2E', bg = null, font = 'bold 54px sans-serif' } = {}) {
-    // 高分辨率画布 + 自动缩小字号，长名字不再被截断、远看也不发糊
     const cv = document.createElement('canvas');
     cv.width = Math.min(1024, Math.round(512 * Math.max(1, w)));
     cv.height = Math.max(32, Math.round(cv.width * (h / w)));
@@ -251,12 +301,11 @@ export function makeKit(look) {
     return o;
   }
 
-  // 萌系五官：沿镜头方向贴在球形主体正面
   function face(parent, cx, cy, cz, r, { blush = 0xff8fa3 } = {}) {
     const g = new THREE.Group();
     const d = CAM_DIR;
     const side = new THREE.Vector3(d.z, 0, -d.x);
-    const eyeM = toon(0x2b2522, { outline: false });
+    const eyeM = toon(0x2b2522, { outline: false, noBrush: true, roughness: 0.25 });
     const hiM = flat(0xffffff);
     const blushM = flat(blush, { transparent: true, opacity: 0.75 });
     for (const sgn of [-1, 1]) {
@@ -284,5 +333,11 @@ export function makeKit(look) {
     return g;
   }
 
-  return { LP, CLAY, toon, flat, geo, sph, hemi, box, cyl, cone, caps, tor, octa, disc, star, lathe, mesh, leaf, contactShadow, halo, textPlane, face };
+  return {
+    LP, STYLIZED, CLAY,
+    variantTex: look.variantTex,
+    applyEnv: look.applyEnv,
+    toon, flat, geo, sph, hemi, box, cyl, cone, caps, tor, octa, disc, star, crescent, lathe,
+    mesh, leaf, contactShadow, halo, textPlane, face,
+  };
 }

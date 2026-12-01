@@ -82,7 +82,7 @@ const WITHER_LEAF = 0x9a8f6a;
 const BARK = 0x8a5a3b;
 
 // ---------------------------------------------------------------- 主入口
-export function buildCrop(K, spec, { stage = 3, form = 'normal', size, traits, withered = false, soilTop = 0xc4744f } = {}) {
+export function buildCrop(K, spec, { stage = 3, form = 'normal', size, traits, withered = false, soilTop = 0xc4744f, compactFx = false } = {}) {
   const root = new THREE.Group();
   root.userData.kind = 'crop';
   const sway = new THREE.Group();          // 摇摆枢轴在土包表面
@@ -151,7 +151,7 @@ export function buildCrop(K, spec, { stage = 3, form = 'normal', size, traits, w
     return root;
   }
 
-  applyVariant(ctx, root, normalizeVariant(form, size, traits), soilTop);
+  applyVariant(ctx, root, normalizeVariant(form, size, traits), soilTop, compactFx);
   return root;
 }
 
@@ -187,11 +187,39 @@ function addFallenLeaves(K, root, leafC) {
   }
 }
 
-// ---------------------------------------------------------------- 形态
+// ---------------------------------------------------------------- 形态（升级版：Stylized Realism 材质与特效）
 const BODY_PRIORITY = ['gold', 'lava', 'frost', 'star', 'rainbow', 'glow'];
-const SHINE = { frost: 0x9be7ff, lava: 0xff6a2a, gold: 0xffd43b, star: 0x9d8cff, rainbow: 0xff8fd8, glow: null, twin: null };
+const SHINE = { frost: 0x9be7ff, lava: 0xff6a2a, gold: 0xffd43b, star: 0x9d8cff, rainbow: 0xff9be2, glow: null, twin: null };
 
-function applyVariant(ctx, root, { size, traits }, soilTop) {
+// 柔边渐隐体积光柱着色器（边缘平滑羽化 + 底部聚焦 + 中段通透不遮挡植物）
+const GIANT_BEAM_VS = `
+  varying vec2 vUv;
+  varying vec3 vN;
+  varying vec3 vV;
+  void main(){
+    vUv = uv;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vN = normalize(normalMatrix * normal);
+    vV = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }`;
+const GIANT_BEAM_FS = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  varying vec2 vUv;
+  varying vec3 vN;
+  varying vec3 vV;
+  void main(){
+    float ndv = abs(dot(normalize(vN), normalize(vV)));
+    // 软边缘羽化 + 微微偏边缘发光，中间保持通透让花瓣/果实清晰
+    float edgeSoft = smoothstep(0.0, 0.45, ndv);
+    float hollow = mix(1.0, 0.52, smoothstep(0.35, 0.95, ndv));
+    float vert = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.75);
+    float a = edgeSoft * hollow * vert * uOpacity;
+    gl_FragColor = vec4(uColor, a);
+  }`;
+
+function applyVariant(ctx, root, { size, traits }, soilTop, compactFx = false) {
   const { K } = ctx;
   const ud = root.userData;
   ud.traits = traits;
@@ -215,20 +243,102 @@ function applyVariant(ctx, root, { size, traits }, soilTop) {
   root.traverse(o => { if (o.isMesh && o.userData.body) bodies.push(o); });
   ud.bodyMeshes = bodies;
   const bodyTrait = BODY_PRIORITY.find(t => traits.includes(t));
+  const vTex = K.variantTex || {};
+  const isStylized = !!K.STYLIZED;
+
   if (bodyTrait || traits.includes('glow')) {
     for (const m of bodies) {
-      m.material = m.material.clone();
-      const mt = m.material;
-      if (bodyTrait === 'gold') { mt.color.set(0xffc94d); mt.metalness = 0.95; mt.roughness = 0.22; }
-      else if (bodyTrait === 'lava') { mt.color.set(0x3a1610); mt.emissive = new THREE.Color(0xff4d12); mt.emissiveIntensity = 0.9; mt.roughness = 0.7; }
-      else if (bodyTrait === 'frost') { mt.color.set(0xc4ecff); mt.roughness = 0.12; mt.metalness = 0.15; mt.transparent = true; mt.opacity = 0.86; mt.emissive = new THREE.Color(0x3fb8ff); mt.emissiveIntensity = 0.18; }
-      else if (bodyTrait === 'star') { mt.color.set(0x2e2668); mt.emissive = new THREE.Color(0x6c5cff); mt.emissiveIntensity = 0.45; mt.roughness = 0.4; }
-      if (traits.includes('glow') && bodyTrait !== 'lava') {
-        mt.emissive = new THREE.Color(bodyTrait ? mt.color : ctx.spec.body);
-        mt.emissiveIntensity = Math.max(mt.emissiveIntensity || 0, 0.55);
+      let mt;
+      if (isStylized && bodyTrait === 'frost') {
+        mt = new THREE.MeshPhysicalMaterial({
+          color: 0xd4f3ff,
+          roughness: 0.09,
+          metalness: 0.08,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.08,
+          reflectivity: 1.0,
+          transparent: true,
+          opacity: 0.86,
+          emissive: new THREE.Color(0x4bc5ff),
+          emissiveIntensity: 0.28,
+          bumpMap: vTex.frostBump || null,
+          bumpScale: 0.028,
+          flatShading: true,
+          vertexColors: true,
+          envMapIntensity: 1.65,
+        });
+      } else {
+        mt = m.material.clone();
+        if (bodyTrait === 'gold') {
+          mt.color.set(0xffd252);
+          mt.metalness = isStylized ? 0.96 : 0.92;
+          mt.roughness = isStylized ? 0.18 : 0.22;
+          mt.emissive = new THREE.Color(0x8c5a08);
+          mt.emissiveIntensity = isStylized ? 0.14 : 0.08;
+          if (isStylized) {
+            mt.map = null;
+            mt.bumpMap = vTex.goldBump || null;
+            mt.bumpScale = 0.022;
+            mt.envMapIntensity = 1.75;
+          }
+        } else if (bodyTrait === 'lava') {
+          if (isStylized && vTex.lavaMap && vTex.lavaEmissive) {
+            mt.color.set(0xffffff);
+            mt.map = vTex.lavaMap;
+            mt.emissiveMap = vTex.lavaEmissive;
+            mt.emissive = new THREE.Color(0xff7a24);
+            mt.emissiveIntensity = 1.65;
+            mt.roughness = 0.72;
+            mt.metalness = 0.12;
+            mt.vertexColors = false;
+          } else {
+            mt.color.set(0x3a1610);
+            mt.emissive = new THREE.Color(0xff4d12);
+            mt.emissiveIntensity = 0.95;
+            mt.roughness = 0.7;
+          }
+        } else if (bodyTrait === 'frost') {
+          mt.color.set(0xc4ecff);
+          mt.roughness = 0.12;
+          mt.metalness = 0.15;
+          mt.transparent = true;
+          mt.opacity = 0.86;
+          mt.emissive = new THREE.Color(0x3fb8ff);
+          mt.emissiveIntensity = 0.2;
+        } else if (bodyTrait === 'star') {
+          if (isStylized && vTex.starMap && vTex.starEmissive) {
+            mt.color.set(0xffffff);
+            mt.map = vTex.starMap;
+            mt.emissiveMap = vTex.starEmissive;
+            mt.emissive = new THREE.Color(0xa694ff);
+            mt.emissiveIntensity = 1.25;
+            mt.roughness = 0.34;
+            mt.metalness = 0.22;
+            mt.vertexColors = false;
+            mt.envMapIntensity = 1.3;
+          } else {
+            mt.color.set(0x2e2668);
+            mt.emissive = new THREE.Color(0x6c5cff);
+            mt.emissiveIntensity = 0.45;
+            mt.roughness = 0.4;
+          }
+        } else if (bodyTrait === 'rainbow') {
+          mt.roughness = isStylized ? 0.26 : 0.42;
+          mt.metalness = isStylized ? 0.24 : 0.08;
+          mt.emissive = new THREE.Color(0xffffff);
+          mt.emissiveIntensity = isStylized ? 0.22 : 0.08;
+          if (isStylized) mt.envMapIntensity = 1.45;
+        }
       }
+      if (traits.includes('glow') && bodyTrait !== 'lava') {
+        mt.emissive = new THREE.Color(bodyTrait && bodyTrait !== 'star' ? mt.color : ctx.spec.body);
+        mt.emissiveIntensity = Math.max(mt.emissiveIntensity || 0, 0.65);
+      }
+      mt.userData.outlineParameters = { visible: false };
+      m.material = mt;
     }
   }
+
   const box = new THREE.Box3().setFromObject(root.userData.sway);
   const c = box.getCenter(new THREE.Vector3());
   const top = box.max.y;
@@ -236,105 +346,162 @@ function applyVariant(ctx, root, { size, traits }, soilTop) {
   const fx = new THREE.Group();
   root.add(fx);
 
+  const hasRainbow = traits.includes('rainbow');
+  const fxScale = compactFx ? 0.68 : 1.0;
+
   if (giant) {
-    // 根部隆起的土堆 + 裂纹
-    const dirt = K.toon(lerpHex(soilTop, 0x3b2a1e, 0.18));
-    root.add(K.mesh(K.sph(0.5, 9, 5), dirt, 0, -0.02, 0, { s: [0.96, 0.32, 0.96] }));
-    const crack = K.toon(lerpHex(soilTop, 0x1b120c, 0.55), { noBrush: true });
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * TAU + 0.3;
-      root.add(K.mesh(K.box(0.02, 0.012, 0.22, 0.004), crack, Math.cos(a) * 0.36, 0.1, Math.sin(a) * 0.36, { r: [0, -a + Math.PI / 2, 0], shadow: false }));
+    // 根部隆起的土堆 + 立体翻土块 + 放射裂纹
+    const dirt = K.toon(lerpHex(soilTop, 0x3b2a1e, 0.16));
+    const dirtDark = K.toon(lerpHex(soilTop, 0x241710, 0.36));
+    root.add(K.mesh(K.sph(0.52 * fxScale, 10, 6), dirt, 0, -0.02, 0, { s: [0.98, 0.34, 0.98] }));
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU + 0.2;
+      const dist = (0.34 + rand(i * 3.1) * 0.14) * fxScale;
+      root.add(K.mesh(K.octa((0.065 + rand(i * 5.7) * 0.035) * fxScale), i % 2 ? dirt : dirtDark, Math.cos(a) * dist, 0.035, Math.sin(a) * dist, { s: [1.2, 0.68, 0.9], r: [rand(i) * 0.8, a, rand(i * 2) * 0.8] }));
     }
-    // 金色光环（地上一圈 + 淡淡光柱）
-    const ringM = K.toon(0xffd43b, { emissive: 0xffc61a, emissiveIntensity: 1.4, noBrush: true });
-    const ring = K.mesh(K.tor(0.62, 0.025, 36), ringM, 0, 0.06, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
+    const crack = K.toon(lerpHex(soilTop, 0x160e08, 0.62), { noBrush: true });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU + 0.3;
+      root.add(K.mesh(K.box(0.024 * fxScale, 0.014, 0.25 * fxScale, 0.004), crack, Math.cos(a) * 0.37 * fxScale, 0.105, Math.sin(a) * 0.37 * fxScale, { r: [0, -a + Math.PI / 2, 0], shadow: false }));
+    }
+
+    // 双层地面光环（巨型+彩虹时外环流转七彩）
+    const ringM = K.toon(0xffd43b, { emissive: 0xffc61a, emissiveIntensity: 1.2, noBrush: true }).clone();
+    const ring = K.mesh(K.tor(0.60 * fxScale, 0.022 * fxScale, 36), ringM, 0, 0.055, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
     root.add(ring);
-    // 柔和光柱：底部亮、往上渐隐，不再是一根实心的黄柱子
-    const colM = new THREE.MeshBasicMaterial({ color: 0xfff0b8, alphaMap: beamFade(), transparent: true, opacity: K.CLAY ? 0.18 : 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+
+    const outerRingM = K.toon(hasRainbow ? 0xff9be2 : 0xfff0a6, { emissive: hasRainbow ? 0xff80d5 : 0xffd452, emissiveIntensity: 0.95, noBrush: true, transparent: true, opacity: 0.72 }).clone();
+    const outerRing = K.mesh(K.tor(0.71 * fxScale, 0.011 * fxScale, 36), outerRingM, 0, 0.04, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
+    root.add(outerRing);
+    ud.outerRing = outerRing;
+
+    // 柔边渐隐升腾光柱（Shader 边缘柔化、中段通透，完全不遮挡植物细节）
+    const colM = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(hasRainbow ? 0xffd2f8 : 0xffe9a6) },
+        uOpacity: { value: compactFx ? 0.16 : (K.CLAY ? 0.18 : 0.24) },
+      },
+      vertexShader: GIANT_BEAM_VS,
+      fragmentShader: GIANT_BEAM_FS,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
     colM.userData.outlineParameters = { visible: false };
-    const column = new THREE.Mesh(K.geo(`beam${(top + 0.4).toFixed(2)}`, () => new THREE.CylinderGeometry(0.46, 0.6, top + 0.4, 20, 1, true)), colM);
-    column.position.y = (top + 0.4) / 2;
+    const beamH = top + 0.42;
+    const column = new THREE.Mesh(K.geo(`beam${beamH.toFixed(2)}|${fxScale.toFixed(2)}`, () => new THREE.CylinderGeometry(0.42 * fxScale, 0.62 * fxScale, beamH, 24, 1, true)), colM);
+    column.position.y = beamH / 2;
     column.renderOrder = 2;
     root.add(column);
-    // 霸气小皇冠
+    ud.beamMat = colM;
+
+    // 霸气真金皇冠（带 IBL 高反光 + 宝石镶嵌）
     const crown = new THREE.Group();
-    const goldM = K.toon(0xffc94d, { metalness: 0.95, roughness: 0.2, emissive: 0x7a5200, emissiveIntensity: 0.25 });
-    crown.add(K.mesh(K.cyl(0.13, 0.12, 0.08, 10), goldM, 0, 0, 0));
+    const goldM = K.toon(0xffcf52, { metalness: 0.96, roughness: 0.16, emissive: 0x7a5200, emissiveIntensity: 0.22, noBrush: true, envMapIntensity: 1.8 });
+    crown.add(K.mesh(K.cyl(0.14, 0.125, 0.085, 10), goldM, 0, 0, 0));
+    crown.add(K.mesh(K.tor(0.132, 0.016, 16), goldM, 0, -0.036, 0, { r: [Math.PI / 2, 0, 0] }));
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * TAU;
-      crown.add(K.mesh(K.cone(0.035, 0.12, 4), goldM, Math.cos(a) * 0.12, 0.09, Math.sin(a) * 0.12));
-      crown.add(K.mesh(K.sph(0.022, 6, 4), goldM, Math.cos(a) * 0.12, 0.16, Math.sin(a) * 0.12));
+      crown.add(K.mesh(K.cone(0.036, 0.13, 4), goldM, Math.cos(a) * 0.125, 0.095, Math.sin(a) * 0.125));
+      crown.add(K.mesh(K.sph(0.023, 6, 4), goldM, Math.cos(a) * 0.125, 0.168, Math.sin(a) * 0.125));
     }
-    const gem = K.toon(0xff4d6d, { emissive: 0xff2a55, emissiveIntensity: 0.8, roughness: 0.15, noBrush: true });
-    crown.add(K.mesh(K.octa(0.035), gem, CAM_DIR.x * 0.13, 0.01, CAM_DIR.z * 0.13, { shadow: false }));
+    const gem = K.toon(hasRainbow ? 0x74e8ff : 0xff4d6d, { emissive: hasRainbow ? 0x58d8ff : 0xff2a55, emissiveIntensity: 1.15, roughness: 0.1, noBrush: true });
+    crown.add(K.mesh(K.octa(0.038), gem, CAM_DIR.x * 0.135, 0.01, CAM_DIR.z * 0.135, { shadow: false }));
     crown.position.set(c.x, top + 0.2, c.z);
     root.add(crown);
     ud.crown = crown;
     ud.ring = ring;
-    // 晶莹露珠 + 闪光
-    const dewM = K.toon(0xe3f8ff, { roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.75, emissive: 0x9fe3ff, emissiveIntensity: 0.25, noBrush: true });
+
+    // 立体晶莹露珠 + 闪光星芒
+    const dewM = K.toon(0xe8faff, { physical: true, roughness: 0.03, metalness: 0.06, clearcoat: 1, transparent: true, opacity: 0.82, emissive: 0x9fe3ff, emissiveIntensity: 0.22, noBrush: true, envMapIntensity: 1.8 });
     const glints = [];
-    for (let i = 0; i < 7; i++) {
-      const a = i * 2.4 + 0.5;
+    for (let i = 0; i < 8; i++) {
+      const a = i * 2.35 + 0.4;
       const y = c.y + (rand(i * 3.3) - 0.3) * (top - c.y);
-      const d = K.mesh(K.sph(0.035, 6, 4), dewM, c.x + Math.cos(a) * rad * 0.9, y, c.z + Math.sin(a) * rad * 0.9, { s: [1, 1.25, 1], shadow: false });
+      const d = K.mesh(K.sph(0.036, 8, 6), dewM, c.x + Math.cos(a) * rad * 0.92, y, c.z + Math.sin(a) * rad * 0.92, { s: [1, 1.28, 1], shadow: false });
       root.add(d);
-      const gl = K.mesh(K.octa(0.03), K.flat(0xffffff), d.position.x, d.position.y + 0.03, d.position.z, { shadow: false });
+      const gl = K.mesh(K.octa(0.032), K.flat(0xffffff), d.position.x, d.position.y + 0.032, d.position.z, { shadow: false });
       root.add(gl);
       glints.push(gl);
     }
     ud.glints = glints;
-    const h = K.halo(0xffe08a, (top + 0.5) * 1.3, 0.45);
+
+    const h = K.halo(hasRainbow ? 0xffd0f8 : 0xffe08a, (top + 0.4) * 1.05 * fxScale, 0.3);
     h.position.set(c.x, c.y, c.z);
     root.add(h);
     ud.billboards.push(h);
   }
 
-  // 词条特效（第二个词条只加特效，不再改主体颜色）
+  // 词条专属立体特效（支持双词条完美叠加）
   const motes = [];
   const addMotes = (col, n, kind) => {
-    const m = K.flat(col, kind === 'frost' ? { transparent: true, opacity: 0.85 } : {});
+    const m = K.flat(col, kind === 'frost' ? { transparent: true, opacity: 0.88 } : {});
     for (let i = 0; i < n; i++) {
-      const o = K.mesh(kind === 'gold' || kind === 'star' ? K.octa(0.03) : K.sph(0.022, 5, 3), m, 0, 0, 0, { shadow: false });
+      const mat = kind === 'rainbow' ? K.flat(0xffffff).clone() : m;
+      const geo = (kind === 'gold' || kind === 'star' || kind === 'rainbow') ? K.octa(0.032) : K.sph(0.023, 5, 3);
+      const o = K.mesh(geo, mat, 0, 0, 0, { shadow: false });
       o.userData = { kind, i, n };
       fx.add(o);
       motes.push(o);
     }
   };
-  if (traits.includes('glow')) addMotes(lerpHex(ctx.spec.body, 0xffffff, 0.5), 5, 'glow');
+
+  if (traits.includes('glow')) addMotes(lerpHex(ctx.spec.body, 0xffffff, 0.5), 6, 'glow');
+  if (traits.includes('rainbow')) addMotes(0xffffff, giant ? 12 : 8, 'rainbow');
+
   if (traits.includes('frost')) {
-    const ice = K.toon(0xd8f4ff, { roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.7, emissive: 0x59c8ff, emissiveIntensity: 0.3, noBrush: true });
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU + 0.4;
-      const sh = K.mesh(K.octa(0.07), ice, c.x + Math.cos(a) * rad * 1.05, 0.06 + rand(i) * 0.08, c.z + Math.sin(a) * rad * 1.05, { s: [0.6, 1.6 + rand(i * 2), 0.6], r: [rand(i) * 0.4, a, rand(i * 3) * 0.4] });
+    const ice = K.toon(0xdbf6ff, { physical: true, roughness: 0.05, metalness: 0.12, clearcoat: 1, transparent: true, opacity: 0.78, emissive: 0x59c8ff, emissiveIntensity: 0.35, noBrush: true, envMapIntensity: 1.75 });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU + 0.35;
+      const rr = rad * (0.95 + rand(i * 1.9) * 0.25) * fxScale;
+      const sh = K.mesh(K.octa(0.068 * fxScale), ice, c.x + Math.cos(a) * rr, 0.07 + rand(i) * 0.08, c.z + Math.sin(a) * rr, {
+        s: [0.55, 1.65 + rand(i * 2) * 1.0, 0.55],
+        r: [(rand(i) - 0.5) * 0.55, a, (rand(i * 3) - 0.5) * 0.55],
+      });
       root.add(sh);
     }
-    addMotes(0xf1fbff, 8, 'frost');
+    const frostRing = K.mesh(K.tor(rad * 1.12 * fxScale, 0.014 * fxScale, 24), K.flat(0xb5ecff, { transparent: true, opacity: 0.52 }), c.x, 0.035, c.z, { r: [Math.PI / 2, 0, 0], shadow: false });
+    root.add(frostRing);
+    addMotes(0xf1fbff, 10, 'frost');
   }
-  if (traits.includes('lava')) addMotes(0xff8a2a, 9, 'lava');
-  if (traits.includes('gold')) addMotes(0xfff3bf, 6, 'gold');
+
+  if (traits.includes('lava')) {
+    const lavaGlow = K.mesh(K.disc(rad * 1.18 * fxScale, 20), K.flat(0xff4d12, { transparent: true, opacity: 0.26, blending: THREE.AdditiveBlending, depthWrite: false }), c.x, 0.018, c.z, { shadow: false });
+    root.add(lavaGlow);
+    addMotes(0xff8e2b, 12, 'lava');
+  }
+
+  if (traits.includes('gold')) {
+    addMotes(0xfff5c0, 9, 'gold');
+  }
+
   if (traits.includes('star')) {
-    addMotes(0xffffff, 7, 'star');
-    const moonM = K.toon(0xfff3bf, { emissive: 0xffe9a8, emissiveIntensity: 0.9, noBrush: true });
+    addMotes(0xfff6d6, 9, 'star');
+    const moonM = K.toon(0xfff2b2, { emissive: 0xffdf7a, emissiveIntensity: 1.05, roughness: 0.25, metalness: 0.4, noBrush: true });
     const moon = new THREE.Group();
-    const disc = K.mesh(K.cyl(0.07, 0.07, 0.025, 12), moonM, 0, 0, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
-    const cut = K.mesh(K.cyl(0.062, 0.062, 0.03, 12), K.toon(0x2e2668, { noBrush: true }), 0.035, 0.012, 0, { r: [Math.PI / 2, 0, 0], shadow: false });
-    moon.add(disc, cut);
+    moon.add(K.mesh(K.crescent((giant ? 0.11 : 0.082) * fxScale, 0.022), moonM, 0, 0, 0, { shadow: false }));
     root.add(moon);
     ud.moon = moon;
+
+    const orbit = K.mesh(K.tor(rad * 1.38 * fxScale, 0.011 * fxScale, 32), K.flat(0xc6b4ff, { transparent: true, opacity: 0.6 }), c.x, c.y + 0.08, c.z, { r: [1.18, 0.3, 0], shadow: false });
+    root.add(orbit);
+    ud.starOrbit = orbit;
   }
+
   ud.motes = motes;
   ud.fxCenter = c;
   ud.fxTop = top;
-  ud.fxRad = rad;
+  ud.fxRad = rad * fxScale;
   const shine = traits.map(t => SHINE[t]).find(v => v != null);
   if (shine != null || traits.includes('glow')) {
-    const h = K.halo(shine ?? ctx.spec.body, Math.max(0.9, (top - box.min.y) * 1.4), giant ? 0.35 : 0.5);
+    const h = K.halo(shine ?? ctx.spec.body, Math.max(0.95, (top - box.min.y) * 1.45), giant ? 0.36 : 0.52);
     h.position.copy(c);
     root.add(h);
     ud.billboards.push(h);
   }
   ud.form = traits.includes('rainbow') && bodyTrait === 'rainbow' ? 'rainbow' : (traits.includes('glow') || bodyTrait === 'lava' || bodyTrait === 'star') ? 'pulse' : '';
+  ud.bodyTrait = bodyTrait || '';
 }
 
 // 逐帧动画（纯 t 函数）
@@ -345,21 +512,39 @@ export function animateCrop(group, t, seed, camera) {
     ud.sway.rotation.x = (ud.sway.userData.baseX ??= ud.sway.rotation.x) + Math.sin(t * 1.3 + seed) * 0.025;
   }
   if (ud.form === 'rainbow') {
-    ud.bodyMeshes.forEach((m, i) => m.material.color.setHSL((t * 0.12 + i * 0.11 + seed * 0.07) % 1, 0.78, 0.6));
+    ud.bodyMeshes.forEach((m, i) => {
+      const hue = (t * 0.14 + i * 0.12 + seed * 0.07) % 1;
+      m.material.color.setHSL(hue, 0.84, 0.6);
+      if (m.material.emissive) m.material.emissive.setHSL((hue + 0.08) % 1, 0.85, 0.52);
+    });
   } else if (ud.form === 'pulse') {
-    const k = 0.6 + 0.5 * (0.5 + 0.5 * Math.sin(t * 2.6 + seed));
+    const base = ud.bodyTrait === 'lava' ? 1.25 : ud.bodyTrait === 'star' ? 0.95 : 0.55;
+    const amp = ud.bodyTrait === 'lava' ? 0.65 : 0.45;
+    const k = base + amp * (0.5 + 0.5 * Math.sin(t * 2.6 + seed));
     ud.bodyMeshes.forEach(m => { m.material.emissiveIntensity = k; });
   }
   if (ud.crown) {
-    ud.crown.rotation.y = t * 0.8 + seed;
-    ud.crown.position.y = ud.fxTop + 0.2 + Math.sin(t * 2 + seed) * 0.04;
+    ud.crown.rotation.y = t * 0.85 + seed;
+    ud.crown.position.y = ud.fxTop + 0.22 + Math.sin(t * 2.1 + seed) * 0.04;
   }
-  if (ud.ring) ud.ring.rotation.z = t * 0.6;
-  if (ud.glints) ud.glints.forEach((g, i) => g.scale.setScalar(Math.max(0, Math.sin(t * 3 + i * 1.9 + seed)) * 1.4));
+  if (ud.ring) ud.ring.rotation.z = t * 0.65;
+  if (ud.outerRing) {
+    ud.outerRing.rotation.z = -t * 0.42;
+    if (ud.traits && ud.traits.includes('rainbow')) {
+      const h = (t * 0.15 + seed * 0.1) % 1;
+      ud.outerRing.material.color.setHSL(h, 0.85, 0.68);
+      ud.outerRing.material.emissive.setHSL(h, 0.9, 0.56);
+      if (ud.beamMat && ud.beamMat.uniforms) ud.beamMat.uniforms.uColor.value.setHSL((h + 0.12) % 1, 0.72, 0.78);
+    }
+  }
+  if (ud.glints) ud.glints.forEach((g, i) => g.scale.setScalar(Math.max(0, Math.sin(t * 3.1 + i * 1.9 + seed)) * 1.45));
   if (ud.moon) {
-    const a = t * 0.9 + seed;
-    ud.moon.position.set(ud.fxCenter.x + Math.cos(a) * ud.fxRad * 1.5, ud.fxTop + 0.05, ud.fxCenter.z + Math.sin(a) * ud.fxRad * 1.5);
-    if (camera) ud.moon.quaternion.copy(camera.quaternion);
+    const a = t * 0.88 + seed;
+    ud.moon.position.set(ud.fxCenter.x + Math.cos(a) * ud.fxRad * 1.52, ud.fxTop + 0.08 + Math.sin(t * 1.7 + seed) * 0.04, ud.fxCenter.z + Math.sin(a) * ud.fxRad * 1.52);
+    ud.moon.rotation.y = t * 1.2 + seed;
+  }
+  if (ud.starOrbit) {
+    ud.starOrbit.rotation.z = t * 0.55 + seed;
   }
   if (ud.motes && ud.motes.length) {
     const c = ud.fxCenter;
@@ -369,18 +554,25 @@ export function animateCrop(group, t, seed, camera) {
       const { kind, i, n } = m.userData;
       const ph = (i / n) * TAU + seed;
       if (kind === 'lava') {
-        const u = (t * 0.45 + i / n) % 1;
-        m.position.set(c.x + Math.cos(ph) * R * 0.6 * (1 - u * 0.5), 0.1 + u * (H + 0.4), c.z + Math.sin(ph) * R * 0.6);
-        m.scale.setScalar(1.2 - u);
+        const u = (t * 0.48 + i / n) % 1;
+        m.position.set(c.x + Math.cos(ph + u * 2.2) * R * 0.72 * (1 - u * 0.4), 0.1 + u * (H + 0.45), c.z + Math.sin(ph + u * 2.2) * R * 0.72 * (1 - u * 0.4));
+        m.scale.setScalar(1.25 - u * 0.95);
       } else if (kind === 'frost') {
         const u = (t * 0.18 + i / n) % 1;
-        m.position.set(c.x + Math.cos(ph + t * 0.3) * R * 1.1, H + 0.3 - u * (H + 0.2), c.z + Math.sin(ph + t * 0.3) * R * 1.1);
-        m.scale.setScalar(0.8 + 0.4 * Math.sin(t * 2 + i));
+        m.position.set(c.x + Math.cos(ph + t * 0.35) * R * 1.15, H + 0.32 - u * (H + 0.24), c.z + Math.sin(ph + t * 0.35) * R * 1.15);
+        m.scale.setScalar(0.8 + 0.45 * Math.sin(t * 2.2 + i));
       } else if (kind === 'gold' || kind === 'star') {
-        const a = ph + t * (kind === 'star' ? 0.7 : 0.4);
-        m.position.set(c.x + Math.cos(a) * R * 1.3, c.y + Math.sin(t * 1.3 + i) * R * 0.6, c.z + Math.sin(a) * R * 1.3);
-        m.scale.setScalar(0.5 + Math.max(0, Math.sin(t * 3.2 + i * 2.1)) * 0.9);
-        m.rotation.y = t * 2;
+        const a = ph + t * (kind === 'star' ? 0.75 : 0.45);
+        m.position.set(c.x + Math.cos(a) * R * 1.32, c.y + Math.sin(t * 1.4 + i) * R * 0.65, c.z + Math.sin(a) * R * 1.32);
+        m.scale.setScalar(0.45 + Math.max(0, Math.sin(t * 3.4 + i * 2.1)) * 1.0);
+        m.rotation.y = t * 2.4;
+      } else if (kind === 'rainbow') {
+        const a = ph + t * 0.85;
+        const u = (t * 0.28 + i / n) % 1;
+        m.position.set(c.x + Math.cos(a) * R * 1.35, 0.12 + u * (H + 0.35), c.z + Math.sin(a) * R * 1.35);
+        m.scale.setScalar(0.75 + 0.45 * Math.sin(u * Math.PI));
+        m.rotation.y = t * 2.5;
+        m.material.color.setHSL((t * 0.2 + i / n) % 1, 0.9, 0.68);
       } else {
         const a = t * 0.8 + i * 1.7 + seed;
         m.position.set(c.x + Math.cos(a) * 0.28, c.y + ((t * 0.25 + i * 0.27) % 1) * 0.5 - 0.15, c.z + Math.sin(a) * 0.28);

@@ -62,7 +62,7 @@ export function createAmbient(K, { high = true, inside = null } = {}) {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
     return geo;
   })();
-  const grassMat = K.toon(0xffffff, { noBrush: true }).clone();
+  const grassMat = K.toon(0xffffff, { noBrush: true, roughness: 0.94, envMapIntensity: 0.28 }).clone();
   grassMat.flatShading = false;
   grassMat.vertexColors = true;
   grassMat.side = THREE.DoubleSide;
@@ -79,7 +79,7 @@ export function createAmbient(K, { high = true, inside = null } = {}) {
     if (blocked(x, z)) continue;
     const s = K.CLAY ? 0.5 + rand(i * 5.1) * 0.45 : 0.75 + rand(i * 5.1) * 0.85;
     tufts.push({ x, z, s, ph: rand(i * 7.3) * TAU });
-    col.setHSL(0.25 + rand(i * 3.3) * 0.06, 0.38 + rand(i) * 0.14, (K.CLAY ? 0.58 : 0.5) + rand(i * 9.1) * 0.12);
+    col.setHSL(0.255 + rand(i * 3.3) * 0.06, 0.44 + rand(i) * 0.14, (K.CLAY ? 0.58 : K.STYLIZED ? 0.42 : 0.5) + rand(i * 9.1) * 0.1);
     grass.setColorAt(gi, col);
     gi++;
   }

@@ -67,22 +67,22 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
     <div id="status">正在加载 3D 引擎…</div>
   </main>
   <aside>
-    <h1>萌宠小农场 4.4 · 效果预览</h1>
-    <p class="sub">三种画风 × 两种地形随意组合对比。全部代码建模，零外部模型和图片；切换画风会刷新页面重建场景。</p>
+    <h1>萌宠小农场 4.4.2 · 风格化升级预览</h1>
+    <p class="sub">Low Poly 3D × Painterly Textures × Atmospheric Lighting × Stylized Realism。全部代码建模，零外部模型和图片；切换画风会刷新页面重建场景。</p>
 
     <div class="grp">
       <div class="lab">看什么</div>
-      <div class="seg" id="views"><button type="button" data-view="farm" aria-pressed="true">农场</button><button type="button" data-view="compare" aria-pressed="false">变异对比台</button><button type="button" data-view="gallery" aria-pressed="false">个人展览馆</button></div>
+      <div class="seg" id="views"><button type="button" data-view="farm" aria-pressed="true">农场</button><button type="button" data-view="showcase" aria-pressed="false">重点特写台</button><button type="button" data-view="compare" aria-pressed="false">16格全变异</button><button type="button" data-view="gallery" aria-pressed="false">个人展览馆</button></div>
     </div>
     <div class="grp" id="cropRow" hidden>
       <div class="lab"><label for="crop">对比用的作物</label></div>
       <select id="crop"></select>
-      <p class="note">同一种作物的 16 种形态：普通、巨型、7 种单变异，以及「巨型 + 变异」「巨型 + 两个变异」。</p>
+      <p class="note">支持全部 29 种作物；可在重点特写台或 16 格全变异台自由切换对比。</p>
     </div>
     <div class="grp">
       <div class="lab">画风</div>
-      <div class="seg gold"><button type="button" data-style="clay">软陶微缩手办</button><button type="button" data-style="lowpoly">原低多边形</button></div>
-      <p class="note"><b>软陶</b>（软件里用的）：圆鼓鼓的倒角、哑光磨砂、移轴微距（前景远景柔焦）。<b>低多边形</b>：备用的轻量画风。</p>
+      <div class="seg gold"><button type="button" data-style="stylized">升级·风格化低多边形</button><button type="button" data-style="lowpoly">原 4.4 低多边形</button><button type="button" data-style="clay">原 4.4 软陶</button></div>
+      <p class="note"><b>风格化低多边形</b>（4.4.2 正式画风）：手绘厚涂笔触与凹凸肌理、动态昼夜 IBL 环境反射、瑞利大气天空与银河、柔边体积光束。也可切回原低多边形或软陶对比。</p>
     </div>
     <div class="grp">
       <div class="lab">地形</div>

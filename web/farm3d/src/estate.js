@@ -611,21 +611,25 @@ export function buildEstate(K, reg, tier, decor = {}) {
   if (tier >= 1 && tier < 4) add(buildPond(K), -4.15, 2.95);
   if (tier >= 1) {
     add(mailbox(K), -2.1, 4.25, 0.4);
-    add(buildHaystack(K), 2.1, -3.25, 0.3);
+    // 干草堆随档位智能挪位，避免与水井 / 凉亭重叠穿模
+    if (tier === 1) add(buildHaystack(K), 2.1, -3.25, 0.3);
+    else add(buildHaystack(K), 4.25, -2.05, -0.45, 0.88);
   }
   if (tier >= 2) {
     add(arch(K), -2.97, -0.3, 0);   // 跨在通往房子的小路上，不挡菜地
-    add(well(K), 2.15, -3.3, 0.3);
-    add(bench(K), -4.55, 0.4, Math.PI / 2 + 0.2);
+    // 水井在 Lv.31+ 避开凉亭位置，绝不重叠
+    add(well(K), tier >= 4 ? -0.15 : 2.15, tier >= 4 ? -3.45 : -3.3, 0.3);
+    // 院子长椅挪到池塘旁小路边，彻底避开花园水车 (-4.6, 0.5)
+    add(bench(K), -3.85, 1.62, Math.PI / 2 + 0.15);
   }
   if (tier >= 3) {
-    add(buildFountain(K, reg), -1.35, -3.3, 0, 0.85);
+    add(buildFountain(K, reg), -1.45, -3.3, 0, 0.85);
     g.add(stringLights(K, reg, [-5.3, 1.05, -4.3], [5.3, 1.05, -4.3], 22));
     add(buildBush(K, 4, 0xffffff), -0.4, 4.45, -0.2);
   }
   if (tier >= 4) {
     add(bridgePond(K), -4.15, 2.95);
-    add(gazebo(K, reg), 2.45, -3.35);
+    add(gazebo(K, reg), 2.55, -3.35);
     add(statue(K), 0.7, 4.55, 0.6);
     g.add(stringLights(K, reg, [-5.3, 1.1, -4.3], [-5.3, 1.1, 3.4], 18));
     g.add(stringLights(K, reg, [5.3, 1.1, -4.3], [5.3, 1.1, 3.4], 18));
