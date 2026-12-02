@@ -1,10 +1,10 @@
 """
-「🌱 萌宠小农场」主窗口：按钮、好友抽屉、种植 / 收获 / 偷菜交互（2D 画布见 farm_canvas2d.py，3D 见 farm_canvas3d.py）。
-  · 5 种视觉辨识度极高的土地质感 + 8 件农田可见 2.5D 装饰实景绘制
-  · 4 阶段生长（种子→发芽→长大→成熟）+ 枯死灰垂 + 巨型 1.6× 光环 + 彩虹/双生/发光稀有变异
-  · 第二期局域网社交：拜访好友农场、10 分钟保护盾、偷菜/采露珠、萌宠看家追贼搞笑动画、好友农场抽屉红点
-  · 第三期长期内容：农场商店（宠物装扮/染色/道具/装饰/星辉礼盒）、每周赛季 4 榜、办公室合作订单、12 项成就
-  · 功耗优化：空闲 1 Hz / 动画 30 FPS / 隐藏或老板键 boss_pause() 立即停表（CPU ≈ 0%）
+「🌱 萌宠小农场」主窗口：按钮、好友抽屉、种植 / 收获 / 偷菜交互（3D 画布与不可用提示面板见 farm_canvas3d.py）。
+  · 5 种视觉辨识度极高的土地质感 + 21 件农田可见装饰实景绘制
+  · 4 阶段生长（种子→发芽→长大→成熟）+ 枯死灰垂 + 巨型光环 + 多重稀有变异
+  · 第二期局域网社交：拜访好友农场、保护盾、偷菜/采露珠、萌宠看家追贼搞笑动画、好友农场抽屉红点
+  · 第三期长期内容：农场商店（宠物装扮/染色/道具/装饰/星辉礼盒）、每周赛季 5 榜、办公室合作订单、13 项成就
+  · 功耗优化：空闲低帧率 / 隐藏或老板键 boss_pause() 立即停表（CPU ≈ 0%）
 """
 from __future__ import annotations
 
@@ -21,11 +21,11 @@ from ..fun import SPECIES, PetGrowth
 from ..sound import play_game_sfx
 from ..ui import button, label
 from . import farm_config as CFG
+from .farm_canvas3d import FarmStage3D, _FarmUnavailable, farm3d_available
 from .farm_dialogs import (
     AchievementsDialog, ActivityLogDialog, CodexDialog, CoopOrderDialog, FarmShopDialog, GalleryDialog, SeasonDialog,
     WarehouseDialog,
 )
-from .farm_canvas2d import _FarmCanvas  # 2D 画布在单独文件里（4.4.1 拆分）；旧导入路径 farm_widget._FarmCanvas 照常可用
 from .farm_model import FarmModel
 from .farm_p2p import FarmP2PService
 from .farm_scene3d import fmt_secs
@@ -33,16 +33,16 @@ from .farm_scene3d import fmt_secs
 
 _fmt_secs = fmt_secs   # 与 3D 画布共用同一份格式化
 
+
 def _make_canvas(model, win, parent):
-    """优先使用 3D 卡通画布（本机支持且未关闭时），否则使用 2D 绘本画布；3D 运行中出错会在原位自动切回 2D。"""
+    """启用 3D 卡通画布；本机暂不可用时返回 _FarmUnavailable 提示面板（带重试 3D 与复制诊断信息）。"""
     try:
-        from .farm_canvas3d import FarmStage3D, farm3d_available
-        ok, _why = farm3d_available(win)
+        ok, why = farm3d_available(win)
         if ok:
-            return FarmStage3D(model, win, _FarmCanvas, parent)
-    except Exception:                                   # noqa: BLE001
-        pass
-    return _FarmCanvas(model, parent)
+            return FarmStage3D(model, win, parent=parent)
+        return _FarmUnavailable(why, parent, win=win, model=model)
+    except Exception as e:                              # noqa: BLE001
+        return _FarmUnavailable(f"3D 画面初始化失败：{e}", parent, win=win, model=model)
 
 
 class FarmDialog(Dialog):
@@ -101,8 +101,6 @@ class FarmDialog(Dialog):
         top.addStretch(1)
         self.weather_lab = label("", "fileSub")
         top.addWidget(self.weather_lab)
-        self.btn_3d = button("🎨3D", "", self._toggle_3d)
-        top.addWidget(self.btn_3d)
         self.friends_btn = button("👥 好友", "", self._toggle_drawer)
         top.addWidget(self.friends_btn)
         self.mute_btn = make_game_mute_btn(win, self)
@@ -129,14 +127,14 @@ class FarmDialog(Dialog):
         self.visit_bar.setVisible(False)
         lay.addWidget(self.visit_bar)
 
-        # ---- 45° 绘本田园风 2.5D 画布
-        self.canvas = _make_canvas(self.model, win, self)
-        self.canvas.my_pet_info = self._my_pet_info()
-        if hasattr(self.canvas, "fell_back"):
-            self.canvas.fell_back.connect(self._on_3d_fell_back)
-        self.canvas.plot_clicked.connect(self._on_plot_click)
-        self.canvas.quick_action_clicked.connect(self._on_canvas_quick_action)
-        lay.addWidget(self.canvas, 0, Qt.AlignmentFlag.AlignHCenter)
+        # ---- 3D 软陶农场画布（打不开时原地显示 _FarmUnavailable 提示面板）
+        self._stage_host = QWidget(self)
+        self._stage_lay = QVBoxLayout(self._stage_host)
+        self._stage_lay.setContentsMargins(0, 0, 0, 0)
+        self._stage_lay.setSpacing(0)
+        self.canvas = None
+        self._mount_canvas(_make_canvas(self.model, win, self._stage_host))
+        lay.addWidget(self._stage_host, 0, Qt.AlignmentFlag.AlignHCenter)
 
         # ---- 自家农场专属：土地选择条 + 时长档位筛选 + 种子选购条
         self.own_controls = QWidget(self)
@@ -272,61 +270,102 @@ class FarmDialog(Dialog):
         self._sync_hud()
         self._rebuild_friends()
         self._arcade_tools = install_arcade_window_tools(self, self.canvas, win, top)
-        self._sync_3d_btn()
         if getattr(self.canvas, "fallback_reason", ""):
             self._on_3d_fell_back(self.canvas.fallback_reason)
+        else:
+            self._sync_canvas_controls()
         self.canvas.start_idle()
 
         if visit_peer:
             self.visit_friend(visit_peer)
 
-    # ---------------------------------------------------------------- 3D 卡通画面开关
-    def _sync_3d_btn(self) -> None:
-        try:
-            from .farm_canvas3d import farm3d_available
-            capable, why = farm3d_available(None)
-        except Exception:                               # noqa: BLE001
-            capable, why = False, "3D 模块加载失败"
-        fun = getattr(self.win, "fun", None)
-        wants = not (isinstance(fun, dict) and (fun.get("farm_3d") is False or fun.get("farm_3d_failed")))
-        showing = bool(getattr(self.canvas, "is_3d", False))
-        self.btn_3d.setEnabled(capable)
-        if not capable:
-            self.btn_3d.setText("🎨2D")
-            self.btn_3d.setToolTip(f"3D 卡通画面不可用：{why}（当前使用 2D 绘本画面）")
-        elif showing and wants:
-            self.btn_3d.setText("🎨切2D")
-            self.btn_3d.setToolTip("当前：3D 卡通画面 · 点击改用 2D 绘本画面（重新打开农场后生效）")
-        elif wants:
-            self.btn_3d.setText("🎨已选3D")
-            self.btn_3d.setToolTip("已选择 3D 卡通画面 · 关掉农场重新打开即可生效")
-        else:
-            self.btn_3d.setText("🎨切3D")
-            self.btn_3d.setToolTip("当前：2D 绘本画面 · 点击改用 3D 卡通画面（重新打开农场后生效）")
-
-    def _toggle_3d(self) -> None:
-        fun = getattr(self.win, "fun", None)
-        if not isinstance(fun, dict):
-            return
-        wants = not (fun.get("farm_3d") is False or fun.get("farm_3d_failed"))
-        if wants:
-            fun["farm_3d"] = False
-            self.status_lab.setText("🎨 已改用 2D 绘本画面，关掉农场再打开即可生效~")
-        else:
-            fun["farm_3d"] = True
-            fun.pop("farm_3d_failed", None)
-            self.status_lab.setText("🎨 已改用 3D 卡通画面，关掉农场再打开即可生效~")
-        if hasattr(self.win, "save_account"):
+    # ---------------------------------------------------------------- 3D 画布挂载、重试与按钮联动
+    def _mount_canvas(self, canvas) -> None:
+        old = self.canvas
+        if old is not None:
             try:
-                self.win.save_account()
+                old.stop_timers()
             except Exception:                           # noqa: BLE001
                 pass
-        self._sync_3d_btn()
+            self._stage_lay.removeWidget(old)
+            old.deleteLater()
+        self.canvas = canvas
+        self.canvas.my_pet_info = self._my_pet_info()
+        if hasattr(self.canvas, "fell_back") and hasattr(self.canvas.fell_back, "connect"):
+            self.canvas.fell_back.connect(self._on_3d_fell_back)
+        if hasattr(self.canvas, "retry_requested") and hasattr(self.canvas.retry_requested, "connect"):
+            self.canvas.retry_requested.connect(self._retry_3d)
+        self.canvas.plot_clicked.connect(self._on_plot_click)
+        self.canvas.quick_action_clicked.connect(self._on_canvas_quick_action)
+        self._stage_lay.addWidget(self.canvas)
+
+    def _retry_3d(self) -> None:
+        fun = getattr(self.win, "fun", None)
+        if isinstance(fun, dict):
+            fun.pop("farm_3d_failed", None)
+        snap = getattr(self.canvas, "visit_snap", None)
+        scale = getattr(self.canvas, "_scale", 1.0)
+        fresh = _make_canvas(self.model, self.win, self._stage_host)
+        fresh.visit_snap = snap
+        fresh._scale = scale
+        self._mount_canvas(fresh)
+        self.canvas.start_idle()
+        self.canvas.update()
+        if getattr(self.canvas, "fallback_reason", ""):
+            self._on_3d_fell_back(self.canvas.fallback_reason)
+        else:
+            self.status_lab.setText("🔄 正在重新启动 3D 农场画面…")
+            self._sync_hud()
+
+    def _sync_canvas_controls(self) -> None:
+        """3D 不可用时：一键收获/一键浇水/一键施肥照常可用；要点地块的种植、单块施肥、铲除置灰并提示「需要 3D 画面」。"""
+        if self.visiting_pid is not None:
+            return
+        has_3d = bool(getattr(self.canvas, "is_3d", False))
+        need_tip = "需要 3D 画面"
+        self.btn_harvest_all.setEnabled(True)
+        self.btn_water_all.setEnabled(True)
+        self.btn_fert_all.setEnabled(True)
+        self.btn_fert_all_s.setEnabled(self.model.level >= CFG.FERT_SUPER_UNLOCK_LV)
+
+        if not has_3d:
+            for b in (self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
+                b.setEnabled(False)
+                b.setToolTip(need_tip)
+            for b in self.soil_btns.values():
+                b.setEnabled(False)
+                b.setToolTip(need_tip)
+            for b in self.tier_btns.values():
+                b.setEnabled(False)
+                b.setToolTip(need_tip)
+            for b in self.seed_btns.values():
+                b.setEnabled(False)
+                b.setToolTip(need_tip)
+        else:
+            self.btn_fert_n.setEnabled(True)
+            self.btn_fert_n.setToolTip("")
+            self.btn_fert_s.setEnabled(self.model.level >= CFG.FERT_SUPER_UNLOCK_LV)
+            self.btn_fert_s.setToolTip("")
+            self.btn_uproot.setEnabled(True)
+            self.btn_uproot.setToolTip("")
+            self.soil_btns[None].setEnabled(True)
+            self.soil_btns[None].setToolTip("重播时自动沿用该地块上次租用的土地等级")
+            for s in CFG.SOILS:
+                sb = self.soil_btns[s.id]
+                sb.setEnabled(self.model.level >= s.unlock_lv)
+                sb.setToolTip(f"Lv.{s.unlock_lv} 解锁 · {s.desc}")
+            for tid, tb in self.tier_btns.items():
+                tb.setEnabled(True)
+                if tid in CFG.TIER_BY_ID:
+                    tb.setToolTip(CFG.TIER_BY_ID[tid][4])
+            for cid, sb in self.seed_btns.items():
+                cr = CFG.CROP_BY_ID.get(cid)
+                if cr is not None:
+                    sb.setEnabled(self.model.level >= cr.unlock_lv)
 
     def _on_3d_fell_back(self, reason: str) -> None:
-        self.status_lab.setText(f"🎨 3D 画面暂不可用（{reason}），已自动换成 2D 绘本画面，可点顶栏「🎨」重试~")
-        if hasattr(self, "btn_3d"):
-            self._sync_3d_btn()
+        self.status_lab.setText(f"🌱 3D 农场暂不可用（{reason}）；作物照常生长，一键收获/浇水/施肥仍可使用，点「🔄 重试 3D」可重试~")
+        self._sync_canvas_controls()
 
     # ---------------------------------------------------------------- 功耗与老板键接口
     def boss_pause(self) -> None:
@@ -718,6 +757,8 @@ class FarmDialog(Dialog):
             self.seed_lay.addWidget(b)
             self.seed_btns[cid] = b
         self.seed_lay.addStretch(1)
+        if hasattr(self, "btn_fert_n"):
+            self._sync_canvas_controls()
 
     def _sync_hud(self) -> None:
         m = self.model
@@ -755,6 +796,7 @@ class FarmDialog(Dialog):
             self.btn_fert_s.setText("✨ 高级化肥" if m.level >= CFG.FERT_SUPER_UNLOCK_LV else f"🔒高级肥(Lv.{CFG.FERT_SUPER_UNLOCK_LV})")
             self.btn_fert_all_s.setEnabled(m.level >= CFG.FERT_SUPER_UNLOCK_LV)
             self.btn_fert_all_s.setText("✨ 一键高级肥" if m.level >= CFG.FERT_SUPER_UNLOCK_LV else f"🔒一键高级肥(Lv.{CFG.FERT_SUPER_UNLOCK_LV})")
+            self._sync_canvas_controls()
 
     # ---------------------------------------------------------------- 交互动作（自家种收/浇水/施肥 / 好友偷菜/帮浇）
     # ---------------------------------------------------------------- 4.4.4 偷菜点击反馈

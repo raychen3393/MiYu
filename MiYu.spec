@@ -4,7 +4,7 @@
   · 剔除纯 2D/2.5D QPainter 绘制完全用不到的 opengl32sw.dll(~20MB)、QtNetwork/TLS、Direct2D、SVG/TIFF 等冗余二进制
   · 移除不存在的 QtMultimedia 隐藏导入报错，排除 tkinter/unittest 等无关标准库
   · 体积直降 10+ MB，单文件冷启动解压更快
-  · 装了 PySide6-WebEngine（Qt 6.12 起从 Addons 拆出单独发包）时自动带上萌宠小农场 3D 画面需要的模块；没装时打出的 exe 与以前一样，农场用 2D 画面
+  · 装了 PySide6-WebEngine（Qt 6.12 起从 Addons 拆出单独发包）时自动带上萌宠小农场 3D 画面需要的模块；没装时打开农场会显示提示面板与重试按钮
 """
 import importlib.util
 
@@ -82,7 +82,6 @@ a = Analysis(
         "miyu.farm.farm_p2p",
         "miyu.farm.farm_dialogs",
         "miyu.farm.farm_widget",
-        "miyu.farm.farm_canvas2d",
         "miyu.farm.farm_scene3d",
         "miyu.farm.farm_canvas3d",
         "miyu.window.farm",

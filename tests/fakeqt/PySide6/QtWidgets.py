@@ -15,6 +15,7 @@ class QWidget(QObject):
         self._name = ""
         self._enabled = True
         self._title = ""
+        self._tooltip = ""
         self._deleted = False
 
     def setObjectName(self, n): self._name = n
@@ -33,6 +34,8 @@ class QWidget(QObject):
     def isEnabled(self): return self._enabled
     def setWindowTitle(self, t): self._title = t
     def windowTitle(self): return self._title
+    def setToolTip(self, t): self._tooltip = str(t)
+    def toolTip(self): return self._tooltip
     def deleteLater(self): self._deleted = True
     def fontMetrics(self): return QFontMetrics()
     def setVisible(self, v):

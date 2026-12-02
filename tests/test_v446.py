@@ -12,7 +12,6 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "fakeqt"))
 
 from miyu import changelog, version  # noqa: E402
 from miyu.farm import farm_config as CFG  # noqa: E402
-from miyu.farm import farm_render_scene as R2  # noqa: E402
 from miyu.farm import farm_scene3d as S3  # noqa: E402
 from miyu.farm.farm_model import FarmModel  # noqa: E402
 
@@ -149,25 +148,6 @@ class FarmDecor446Tests(unittest.TestCase):
         pub = m.public_snapshot("friend1", "我", now=T0)
         self.assertEqual(set(pub["decor_active"]), {"cottage", "ferris_wheel"})
         self.assertEqual(pub["decor_eq"], {"house": "cottage"})
-
-    def test_2d_render_all_21_decors_and_unknown_ids(self):
-        from PySide6.QtGui import QPainter
-        all_plus_junk = list(OLD_8_IDS + NEW_13_IDS) + ["unknown_future_decor"]
-        for dark in (False, True):
-            pm = R2.build_scenic_backdrop(
-                680, 436, dark, all_plus_junk, "密语农场",
-                4, 340.0, 178.0, 52.5, 26.3, 104.0, 52.0,
-            )
-            self.assertIsNotNone(pm)
-            p = QPainter(pm)
-            R2.paint_live_scenic_fx(p, 1.25, all_plus_junk, {"species": "shiba", "name": "柴柴", "level": 10}, dark, False)
-            p.end()
-        # 兼容直接传旧版 dict 形式的 decor_eq
-        pm_old = R2.build_scenic_backdrop(
-            680, 436, False, {"house": "gold_mill", "prop": "scarecrow", "bad": "mystery_x"}, "旧版",
-            3, 340.0, 204.0, 52.5, 26.3, 104.0, 52.0,
-        )
-        self.assertIsNotNone(pm_old)
 
     def test_3d_no_real_lights_no_unsafe_pow_and_bundle_updated(self):
         extra = _js("decor-extra.js")

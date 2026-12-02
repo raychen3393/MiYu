@@ -180,35 +180,60 @@ class Stage3DFallbackAndBridgeTests(unittest.TestCase):
 
     def test_availability_checks(self):
         from miyu.farm import farm_canvas3d as C3
+        from miyu.version import VERSION
         win = self._win()
+        # 4.5.0：旧存档里的 farm_3d=False 不再挡住 3D；环境变量 MIYU_FARM_2D 也不再生效
         old = os.environ.get("MIYU_FARM_2D")
         try:
             os.environ["MIYU_FARM_2D"] = "1"
-            self.assertFalse(C3.farm3d_available(win)[0])
+            win.fun["farm_3d"] = False
+            ok, why = C3.farm3d_available(win)
+            self.assertNotIn("2D", why)
+            self.assertNotIn("关闭", why)
         finally:
+            win.fun.pop("farm_3d", None)
             if old is None:
                 os.environ.pop("MIYU_FARM_2D", None)
             else:
                 os.environ["MIYU_FARM_2D"] = old
-        win.fun["farm_3d"] = False
-        self.assertEqual(C3.farm3d_available(win), (False, "已在设置中关闭"))
-        win.fun.pop("farm_3d")
+        # 同版本记录了 farm_3d_failed 才会拦截
+        win.fun["farm_3d_failed_ver"] = VERSION
         win.fun["farm_3d_failed"] = True
         self.assertFalse(C3.farm3d_available(win)[0])
         if not os.path.isfile(os.path.join(ROOT, "assets", "farm3d", "farm3d.bundle.js")):
             self.assertEqual(C3.farm3d_available(None), (False, "缺少 3D 画面资源"))
 
-    def test_init_failure_falls_back_to_2d_in_place(self):
+    def test_2d_files_removed_and_never_imported(self):
+        farm_dir = os.path.join(ROOT, "miyu", "farm")
+        removed = ("farm_canvas2d.py", "farm_render_scene.py", "farm_render_crops.py")
+        for fn in removed:
+            self.assertFalse(os.path.exists(os.path.join(farm_dir, fn)), f"{fn} 应已删除")
+        banned = ("farm_canvas2d", "farm_render_scene", "farm_render_crops")
+        for base in (os.path.join(ROOT, "miyu"), os.path.join(ROOT, "tests")):
+            for dp, _dn, fns in os.walk(base):
+                for fn in fns:
+                    if not fn.endswith(".py"):
+                        continue
+                    fp = os.path.join(dp, fn)
+                    if os.path.abspath(fp) == os.path.abspath(__file__):
+                        continue
+                    with open(fp, encoding="utf-8") as f:
+                        src = f.read()
+                    for name in banned:
+                        self.assertNotRegex(src, rf"\b(?:import|from)\s+[^\n]*\b{name}\b", f"{fp} 仍在导入 {name}")
+
+    def test_init_failure_falls_back_to_unavailable_panel_in_place(self):
         from miyu.farm import farm_canvas3d as C3
-        from miyu.farm.farm_widget import _FarmCanvas
         fm = FarmModel(now=T0)
         win = self._win()
-        stage = C3.FarmStage3D(fm, win, _FarmCanvas)       # 替身环境没有 WebEngine → 必然原位切回 2D
+        stage = C3.FarmStage3D(fm, win)       # 替身环境没有 WebEngine → 原位切到 _FarmUnavailable 面板
         self.assertFalse(stage.is_3d)
         self.assertIn("初始化失败", stage.fallback_reason)
         self.assertTrue(win.fun["farm_3d_failed"])
         fb = stage._fallback
-        self.assertIsInstance(fb, _FarmCanvas)
+        self.assertIsInstance(fb, C3._FarmUnavailable)
+        self.assertTrue(fb.fell_back)
+        self.assertIn("初始化失败", fb.fallback_reason)
         stage._scale = 1.3
         self.assertAlmostEqual(fb._scale, 1.3)
         stage.visit_snap = {"plots": []}
@@ -219,16 +244,21 @@ class Stage3DFallbackAndBridgeTests(unittest.TestCase):
         stage.plot_clicked.connect(got.append)
         fb.plot_clicked.emit(4)
         self.assertEqual(got, [4])
+        # 所有安全空操作接口调用不报错
         stage.start_idle()
-        self.assertTrue(fb._idle_timer.isActive())
         stage.trigger_plot_fx(0, "+1", "#FFD43B", burst=True)
-        self.assertTrue(fb.pops)
+        stage.trigger_chase_fx("cat", "橘子", "小偷", 20)
+        stage.update()
         stage.stop_timers()
-        self.assertFalse(fb._idle_timer.isActive())
+        # 点击「重试 3D」清掉 farm_3d_failed 并发出 retry_requested
+        retried = []
+        stage.retry_requested.connect(lambda: retried.append(True))
+        fb._on_retry()
+        self.assertNotIn("farm_3d_failed", win.fun)
+        self.assertEqual(retried, [True])
 
     def _fake_stage(self):
         from miyu.farm import farm_canvas3d as C3
-        from miyu.farm.farm_widget import _FarmCanvas
 
         class _Sig:
             def __init__(self):
@@ -275,7 +305,7 @@ class Stage3DFallbackAndBridgeTests(unittest.TestCase):
         try:
             fm = FarmModel(now=T0)
             win = self._win()
-            stage = C3.FarmStage3D(fm, win, _FarmCanvas)
+            stage = C3.FarmStage3D(fm, win)
         finally:
             C3._webengine = orig
         return stage, fm, win
@@ -330,11 +360,11 @@ class Stage3DFallbackAndBridgeTests(unittest.TestCase):
         self.assertFalse(stage.is_3d)
         self.assertNotIn("farm_3d_failed", win.fun)
 
-    def test_farm_dialog_uses_2d_without_bundle_and_has_toggle(self):
+    def test_farm_dialog_unavailable_panel_controls_and_retry(self):
         from miyu import fun, storage
-        from miyu.farm.farm_widget import FarmDialog, _FarmCanvas
-        if os.path.isfile(os.path.join(ROOT, "assets", "farm3d", "farm3d.bundle.js")):
-            self.skipTest("本机已打包 3D 资源")
+        from miyu.farm import farm_canvas3d as C3
+        from miyu.farm.farm_widget import FarmDialog, _make_canvas
+        from miyu.version import VERSION
         with tempfile.TemporaryDirectory() as tmp:
             st = storage.AccountStore(tmp, os.path.join(tmp, "st"))
 
@@ -343,16 +373,33 @@ class Stage3DFallbackAndBridgeTests(unittest.TestCase):
                     self.store = st
                     self.pet_growth = fun.PetGrowth()
                     self.game_muted = False
-                    self.fun = {"game_muted": False, "game_scale": 1.0, "game_opacity": 100}
+                    self.fun = {"game_muted": False, "game_scale": 1.0, "game_opacity": 100,
+                                "farm_3d_failed": True, "farm_3d_failed_ver": VERSION}
 
             win = _FakeWin()
+            # 3D 不可用时 _make_canvas 返回 _FarmUnavailable
+            c0 = _make_canvas(FarmModel(now=T0), win, None)
+            self.assertIsInstance(c0, C3._FarmUnavailable)
+            self.assertTrue(c0.fell_back)
+            self.assertIn("失败", c0.fallback_reason)
+            self.assertIn(VERSION, c0.diagnostic_text())
+
             dlg = FarmDialog(win)
-            self.assertIsInstance(dlg.canvas, _FarmCanvas)
-            self.assertTrue(hasattr(dlg, "btn_3d"))
-            dlg._toggle_3d()
-            self.assertIs(win.fun.get("farm_3d"), False)
-            dlg._toggle_3d()
-            self.assertIs(win.fun.get("farm_3d"), True)
+            self.assertIsInstance(dlg.canvas, C3._FarmUnavailable)
+            self.assertFalse(hasattr(dlg, "btn_3d"))
+            # 一键收获 / 一键浇水 / 一键施肥可用；种植、单块施肥、铲除置灰并提示需要 3D 画面
+            self.assertTrue(dlg.btn_harvest_all.isEnabled())
+            self.assertTrue(dlg.btn_water_all.isEnabled())
+            self.assertTrue(dlg.btn_fert_all.isEnabled())
+            self.assertFalse(dlg.btn_fert_n.isEnabled())
+            self.assertFalse(dlg.btn_uproot.isEnabled())
+            self.assertEqual(dlg.btn_uproot.toolTip(), "需要 3D 画面")
+            # 点击「重试 3D」清掉 farm_3d_failed 并原地重建画布（fakeqt 没 WebEngine，重建后仍安全落到面板）
+            dlg.canvas._on_retry()
+            self.assertFalse(dlg.canvas.is_3d)
+            # 纯 _FarmUnavailable 重试清掉标记
+            win.fun["farm_3d_failed"] = True
+            c0._on_retry()
             self.assertNotIn("farm_3d_failed", win.fun)
 
 

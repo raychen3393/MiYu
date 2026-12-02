@@ -1,25 +1,26 @@
 """
 「🌱 萌宠小农场」3D 卡通画布（Qt WebEngine + Three.js stroked-toon，按需懒加载）。
-  · 对农场主窗口暴露的接口与 2D 画布完全一致（3 个信号 + update / trigger_plot_fx / trigger_chase_fx /
-    start_idle / stop_timers + visit_snap / selected_plot / my_pet_info），主窗口逻辑零改动
   · 画面状态由 farm_scene3d.scene_state() 生成后推给本地网页；网页只能经 console 白名单消息回传
   · 安全锁：无痕配置（不落盘缓存 / Cookie / 本地存储）、拦截一切非本地请求、只允许加载 assets/farm3d 下的文件、
     禁止跳转 / 弹窗 / 剪贴板 / 右键菜单
   · 功耗：空闲 1 Hz 刷新状态、网页端交互时 30 FPS、隐藏或老板键时网页渲染完全停止
-  · 任何一步失败（缺 WebEngine、无 WebGL、显卡上下文丢失、10 秒未就绪）都在原位自动切回 2D 画布，
-    并记住本机 3D 不可用，下次直接用 2D
+  · 任何一步失败（缺 WebEngine、无 WebGL、显卡上下文丢失、启动超时）都在原位切到 _FarmUnavailable 提示面板，
+    提供「重试 3D」与「复制诊断信息」，一键收获/浇水/施肥仍照常可用
 """
 from __future__ import annotations
 
 import importlib.util
 import os
+import platform
+import subprocess
+import sys
 import time
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QStackedLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QStackedLayout, QVBoxLayout, QWidget
 
 from ..theme import is_dark
-from ..ui import resource_path
+from ..ui import button, label, resource_path
 from ..version import VERSION
 from .farm_scene3d import (
     BRIDGE_PREFIX, active_unlocked, dumps_state, parse_bridge_message, quick_action, scene_state, shown_plots,
@@ -35,13 +36,9 @@ def farm3d_dir() -> str:
 
 def farm3d_available(win=None) -> tuple[bool, str]:
     """能否启用 3D 画面：(是否可用, 不可用原因)。只做文件与模块探测，不加载 WebEngine。"""
-    if os.environ.get("MIYU_FARM_2D") == "1":
-        return False, "环境变量要求 2D"
     fun = getattr(win, "fun", None)
     if isinstance(fun, dict):
-        if fun.get("farm_3d") is False:
-            return False, "已在设置中关闭"
-        # 换了新版本就给 3D 重新试一次的机会：旧版（如 4.4.3 冷启动超时）记下的「本机不支持」不再永久锁死 2D
+        # 换了新版本就给 3D 重新试一次的机会：旧版记下的「本机不支持」不再永久锁死
         if fun.get("farm_3d_failed") and fun.get("farm_3d_failed_ver") != VERSION:
             fun.pop("farm_3d_failed", None)
             fun["farm_3d_failed_ver"] = VERSION
@@ -56,6 +53,132 @@ def farm3d_available(win=None) -> tuple[bool, str]:
     except (ImportError, ValueError):
         return False, "未安装 Qt WebEngine"
     return True, ""
+
+
+def _gpu_summary() -> str:
+    """尽力读取本机显卡名称（仅用于点击「复制诊断信息」，失败安全返回未知）。"""
+    if os.name == "nt":
+        try:
+            out = subprocess.check_output(
+                ["powershell", "-NoProfile", "-Command",
+                 "(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join '; '"],
+                stderr=subprocess.DEVNULL, timeout=2.0, text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).strip()
+            if out:
+                return out[:180]
+        except Exception:                               # noqa: BLE001
+            pass
+    return "未知"
+
+
+class _FarmUnavailable(QWidget):
+    """3D 农场暂不可用时的占位提示面板（实现全部画布接口，所有调用安全空操作）。"""
+    plot_clicked = Signal(int)
+    plot_hovered = Signal(int)
+    quick_action_clicked = Signal(str)
+    retry_requested = Signal()
+
+    W, H = 680, 436
+
+    def __init__(self, reason: str = "", parent=None, *, win=None, model=None) -> None:
+        super().__init__(parent)
+        self.win = win
+        self.model = model
+        self.visit_snap: dict | None = None
+        self.selected_plot: int | None = None
+        self.my_pet_info: dict = {"species": "cat", "name": "萌宠", "level": 1}
+        self.fell_back: bool = True
+        self.fallback_reason: str = str(reason or "3D 画面暂不可用")
+        self.is_3d: bool = False
+        self._scale: float = 1.0
+        self.setFixedSize(self.W, self.H)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(32, 32, 32, 32)
+        outer.addStretch(1)
+
+        card = QFrame(self)
+        card.setObjectName("plainCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(24, 22, 24, 22)
+        cl.setSpacing(10)
+
+        self.title_lab = label("🌱 这台电脑暂时打不开 3D 农场", "dialogTitle", wrap=True)
+        self.title_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cl.addWidget(self.title_lab)
+
+        self.reason_lab = label(f"原因：{self.fallback_reason}", "cardTitle", wrap=True)
+        self.reason_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cl.addWidget(self.reason_lab)
+
+        self.tip_lab = label("作物照常生长，好友照样能来串门", "faint", wrap=True)
+        self.tip_lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cl.addWidget(self.tip_lab)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(10)
+        btns.addStretch(1)
+        self.btn_retry = button("🔄 重试 3D", "primary", self._on_retry)
+        self.btn_copy = button("📋 复制诊断信息", "", self._on_copy_diag)
+        btns.addWidget(self.btn_retry)
+        btns.addWidget(self.btn_copy)
+        btns.addStretch(1)
+        cl.addLayout(btns)
+
+        self.copy_hint = label("", "faint", wrap=True)
+        self.copy_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cl.addWidget(self.copy_hint)
+
+        outer.addWidget(card)
+        outer.addStretch(1)
+
+    def diagnostic_text(self) -> str:
+        return "\n".join([
+            f"密语 MiYu 3D 农场诊断信息",
+            f"版本：{VERSION}",
+            f"原因：{self.fallback_reason}",
+            f"系统：{platform.platform()} ({platform.machine()})",
+            f"Python：{sys.version.split()[0]}",
+            f"显卡：{_gpu_summary()}",
+        ])
+
+    def _on_retry(self) -> None:
+        fun = getattr(self.win, "fun", None)
+        if isinstance(fun, dict):
+            fun.pop("farm_3d_failed", None)
+            if hasattr(self.win, "save_account"):
+                try:
+                    self.win.save_account()
+                except Exception:                       # noqa: BLE001
+                    pass
+        self.retry_requested.emit()
+
+    def _on_copy_diag(self) -> None:
+        txt = self.diagnostic_text()
+        try:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(txt)
+        except Exception:                               # noqa: BLE001
+            pass
+        self.copy_hint.setText("✅ 已复制诊断信息到剪贴板，可直接发给开发者排查")
+
+    # ---- 画布安全空操作接口
+    def trigger_plot_fx(self, idx: int, text: str, col: str = "#FFD43B", *, burst: bool = False, big: bool = False) -> None:
+        pass
+
+    def trigger_chase_fx(self, guard_species: str, guard_name: str, thief_nick: str, fine: int) -> None:
+        pass
+
+    def update(self, *args) -> None:  # noqa: D401
+        QWidget.update(self, *args)
+
+    def stop_timers(self) -> None:
+        pass
+
+    def start_idle(self) -> None:
+        pass
 
 
 # ---------------------------------------------------------------- WebEngine 相关类（首次使用时才导入）
@@ -143,15 +266,16 @@ def _webengine():
 
 # ---------------------------------------------------------------- 画布容器
 class FarmStage3D(QWidget):
-    """3D 农场画布容器：内含 WebEngine 视图，失败时原位换成 2D 画布（同一容器、同一缩放）。"""
+    """3D 农场画布容器：内含 WebEngine 视图，失败时原位换成 _FarmUnavailable 提示面板（同一容器、同一缩放）。"""
     plot_clicked = Signal(int)
     plot_hovered = Signal(int)
     quick_action_clicked = Signal(str)
     fell_back = Signal(str)
+    retry_requested = Signal()
 
     W, H = 680, 436
 
-    def __init__(self, model, win, fallback_factory, parent=None) -> None:
+    def __init__(self, model, win, fallback_factory=None, parent=None) -> None:
         super().__init__(parent)
         self.model = model
         self.win = win
@@ -380,7 +504,7 @@ class FarmStage3D(QWidget):
                 nxt = round((self._scale_v + 0.05 * msg["d"]) * 20) / 20.0
                 tools["apply_scale"](nxt, resize_win=True)
 
-    # ------------------------------------------------------------ 原位切回 2D
+    # ------------------------------------------------------------ 原位切到不可用提示面板
     def _fall_back(self, reason: str, *, remember: bool = True) -> None:
         if self._fallback is not None:
             return
@@ -391,8 +515,11 @@ class FarmStage3D(QWidget):
         fun = getattr(self.win, "fun", None)
         if remember and isinstance(fun, dict):
             fun["farm_3d_failed_ver"] = VERSION
-            fun["farm_3d_failed"] = True               # 仅硬件/初始化不可恢复失败才记住，避免冷启动慢一次就锁死 2D
-        c = self._fallback_factory(self.model, self)
+            fun["farm_3d_failed"] = True               # 仅硬件/初始化不可恢复失败才记住，避免冷启动慢一次就锁死
+        if self._fallback_factory is not None:
+            c = self._fallback_factory(self.fallback_reason, self)
+        else:
+            c = _FarmUnavailable(self.fallback_reason, self, win=self.win, model=self.model)
         c.setMinimumSize(0, 0)
         c.setMaximumSize(16777215, 16777215)
         c._scale = self._scale_v
@@ -402,6 +529,8 @@ class FarmStage3D(QWidget):
         c.plot_clicked.connect(self.plot_clicked.emit)
         c.plot_hovered.connect(self.plot_hovered.emit)
         c.quick_action_clicked.connect(self.quick_action_clicked.emit)
+        if hasattr(c, "retry_requested") and hasattr(c.retry_requested, "connect"):
+            c.retry_requested.connect(self.retry_requested.emit)
         self._fallback = c
         self._lay.addWidget(c)
         self._lay.setCurrentWidget(c)

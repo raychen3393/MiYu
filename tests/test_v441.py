@@ -92,12 +92,9 @@ class StickerRecoveryTests(unittest.TestCase):
 
 class SplitModuleTests(unittest.TestCase):
     def test_old_import_paths_still_work(self):
-        from miyu.farm.farm_canvas2d import _FarmCanvas as C2
         from miyu.farm.farm_model import FarmModel, _day_from_ts
         from miyu.farm.farm_season import SeasonMixin
         from miyu.farm.farm_social import SocialMixin
-        from miyu.farm.farm_widget import _FarmCanvas
-        self.assertIs(C2, _FarmCanvas)
         self.assertTrue(issubclass(FarmModel, SocialMixin) and issubclass(FarmModel, SeasonMixin))
         self.assertRegex(_day_from_ts(1_795_700_000.0), r"^\d{4}-\d\d-\d\d$")
         for name in ("handle_steal_request", "public_snapshot", "add_exhibit_normal", "claim_coop_reward", "check_achievements"):
@@ -106,8 +103,9 @@ class SplitModuleTests(unittest.TestCase):
     def test_packaging_lists_new_modules(self):
         with open(os.path.join(ROOT, "MiYu.spec"), encoding="utf-8") as f:
             spec = f.read()
-        for m in ("farm_social", "farm_season", "farm_canvas2d"):
+        for m in ("farm_social", "farm_season", "farm_canvas3d"):
             self.assertIn(f'"miyu.farm.{m}"', spec)
+        self.assertNotIn("farm_canvas2d", spec)
 
     def test_old_3d_style_removed(self):
         src = os.path.join(ROOT, "web", "farm3d", "src")

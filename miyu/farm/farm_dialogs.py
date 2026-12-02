@@ -361,7 +361,7 @@ class FarmShopDialog(Dialog):
         self.scroll.setWidget(self.box)
         lay.addWidget(self.scroll)
 
-        self.msg_lab = label("用农场金币为萌宠添置装扮、染色和道具，或为 3D / 2D 农田摆满可见装饰！", "faint", wrap=True)
+        self.msg_lab = label("用农场金币为萌宠添置装扮、染色和道具，或为 3D 农田摆满可见装饰！", "faint", wrap=True)
         lay.addWidget(self.msg_lab)
 
         foot = QHBoxLayout()
@@ -425,7 +425,7 @@ class FarmShopDialog(Dialog):
             owned_n = sum(1 for d in CFG.FARM_DECORS if d["id"] in self.model.decor_owned)
             active_n = sum(1 for d in CFG.FARM_DECORS if self.model.is_decor_active(d["id"]))
             self.bl.addWidget(label(
-                f"已拥有 {owned_n}/{len(CFG.FARM_DECORS)} 件 · 当前摆出 {active_n} 件 · 每件均可单独「摆出 / 收起」，互不顶替，3D 与 2D 画面同步可见",
+                f"已拥有 {owned_n}/{len(CFG.FARM_DECORS)} 件 · 当前摆出 {active_n} 件 · 每件均可单独「摆出 / 收起」，互不顶替",
                 "faint", wrap=True,
             ))
             for d in CFG.FARM_DECORS:
