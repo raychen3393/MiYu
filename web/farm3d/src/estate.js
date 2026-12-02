@@ -9,6 +9,11 @@ import {
   buildFountain, buildGoldMill, buildStarHouse, buildWaterwheel, buildScarecrow, buildPetHouse, buildSign, buildTree,
   buildBush, buildPond, buildLantern, buildHaystack,
 } from './props.js';
+import {
+  buildBunting, buildFireflyJars, buildPinwheelBed, buildMushroomLamps, buildLuckyCat,
+  buildSakuraTea, buildOnsenPool, buildCarousel, buildBeehive, buildCampTent,
+  buildHotBalloon, buildSkyLanterns, buildFerrisWheel,
+} from './decor-extra.js';
 
 export const TIERS = [
   { lv: 1, name: '开荒小院' },
@@ -590,15 +595,39 @@ export function buildEstate(K, reg, tier, decor = {}) {
   };
   const hs = HOUSE_SPECS[tier];
   add(buildHouse(K, reg, hs), tier >= 4 ? -3.55 : -3.7, tier >= 3 ? -3.05 : -2.85, 0.5);
-  add(bakeStatic(buildFence(K, tier)), 0, 0);
-  add(bakeStatic(buildPath(K, tier)), 0, 0);
+  // 原木栅栏 / 石板小路：3D 里提前启用下一档围栏/小路样式；满档（Lv.31+）额外点缀花藤/金边
+  const fenceTier = decor.fence_wood ? Math.min(4, tier + 1) : tier;
+  const pathTier = decor.path_stone ? Math.min(4, tier + 1) : tier;
+  add(bakeStatic(buildFence(K, fenceTier)), 0, 0);
+  add(bakeStatic(buildPath(K, pathTier)), 0, 0);
+  if (decor.fence_wood && tier >= 4) {
+    const vineM = K.toon(0x52a854);
+    const flCols = [0xff8fa3, 0xffe066, 0xffffff, 0xc7a4ff];
+    const garlands = new THREE.Group();
+    for (let i = 0; i < 16; i++) {
+      const x = -4.8 + (i / 15) * 9.6;
+      garlands.add(K.mesh(K.sph(0.085, 7, 5), vineM, x, 0.78 + Math.sin(i * 1.4) * 0.06, -4.28));
+      if (i % 2 === 0) garlands.add(K.mesh(K.sph(0.05, 6, 4), K.toon(flCols[(i / 2) % 4]), x, 0.84, -4.24, { shadow: false }));
+    }
+    add(bakeStatic(garlands), 0, 0);
+  }
+  if (decor.path_stone && tier >= 4) {
+    const goldEdge = K.toon(0xffcf52, { roughness: 0.32 });
+    const trim = new THREE.Group();
+    for (let i = 0; i < PATH_PTS.length; i += 2) {
+      const [px, pz] = PATH_PTS[i];
+      trim.add(K.mesh(K.sph(0.055, 6, 4), goldEdge, px + 0.36, 0.05, pz, { s: [1, 0.65, 1] }));
+      trim.add(K.mesh(K.sph(0.055, 6, 4), goldEdge, px - 0.36, 0.05, pz, { s: [1, 0.65, 1] }));
+    }
+    add(bakeStatic(trim), 0, 0);
+  }
   const sign = add(buildSign(K), -2.55, 3.8, 0.62);
   add(buildPetHouse(K), 3.85, -0.85, -0.64);
   // 树木与花丛：低档更野，高档修剪整齐
   add(buildTree(K, 1, 1, 0xff6b6b), 4.55, -3.35);
   add(buildTree(K, 0.8, 2), -4.9, -3.9);
   add(buildTree(K, 0.72, 3, 0xffa94d), 4.85, 3.0);
-  add(buildBush(K, 1, 0xff8fa3), 1.9, 4.35);
+  add(buildBush(K, 1, 0xff8fa3), 2.35, 4.45);
   add(buildBush(K, 2, 0xffd43b), 3.75, 4.1, 0.4);
   if (tier === 0) {
     add(buildHaystack(K), 2.1, -3.25, 0.3);
@@ -611,15 +640,15 @@ export function buildEstate(K, reg, tier, decor = {}) {
   if (tier >= 1 && tier < 4) add(buildPond(K), -4.15, 2.95);
   if (tier >= 1) {
     add(mailbox(K), -2.1, 4.25, 0.4);
-    // 干草堆随档位智能挪位，避免与水井 / 凉亭重叠穿模
+    // 干草堆随档位智能挪位，避免与水井 / 凉亭 / 旋转木马重叠穿模
     if (tier === 1) add(buildHaystack(K), 2.1, -3.25, 0.3);
-    else add(buildHaystack(K), 4.25, -2.05, -0.45, 0.88);
+    else add(buildHaystack(K), 4.88, -2.72, -0.45, 0.78);
   }
   if (tier >= 2) {
     add(arch(K), -2.97, -0.3, 0);   // 跨在通往房子的小路上，不挡菜地
-    // 水井在 Lv.31+ 避开凉亭位置，绝不重叠
-    add(well(K), tier >= 4 ? -0.15 : 2.15, tier >= 4 ? -3.45 : -3.3, 0.3);
-    // 院子长椅挪到池塘旁小路边，彻底避开花园水车 (-4.6, 0.5)
+    // 水井在 Lv.31+ 避开凉亭与摩天轮位置，绝不重叠
+    add(well(K), tier >= 4 ? 0.48 : 2.15, tier >= 4 ? -3.08 : -3.3, 0.3);
+    // 院子长椅挪到池塘旁小路边，彻底避开花园水车 (-4.85, 0.55)
     add(bench(K), -3.85, 1.62, Math.PI / 2 + 0.15);
   }
   if (tier >= 3) {
@@ -629,7 +658,7 @@ export function buildEstate(K, reg, tier, decor = {}) {
   }
   if (tier >= 4) {
     add(bridgePond(K), -4.15, 2.95);
-    add(gazebo(K, reg), 2.55, -3.35);
+    add(gazebo(K, reg), 2.35, -3.45, 0, 0.9);
     add(statue(K), 0.7, 4.55, 0.6);
     g.add(stringLights(K, reg, [-5.3, 1.1, -4.3], [-5.3, 1.1, 3.4], 18));
     g.add(stringLights(K, reg, [5.3, 1.1, -4.3], [5.3, 1.1, 3.4], 18));
@@ -641,13 +670,35 @@ export function buildEstate(K, reg, tier, decor = {}) {
     const L = add(buildLantern(K, reg, { light: i < 4 }), lampSpots[i][0], lampSpots[i][1]);
     lamps.push(L);
   }
-  // 商店装饰 → 摆件
-  if (decor.fountain && tier < 3) add(buildFountain(K, reg), -1.35, -3.3, 0, 0.8);
-  if (decor.gold_mill) add(buildGoldMill(K, reg), tier >= 3 ? 0.6 : -1.45, tier >= 3 ? -3.75 : -3.4, 0.35, 0.85);
-  if (decor.star_house) add(buildStarHouse(K, reg), 4.65, 1.75, -0.5, 0.75);
-  if (decor.cottage) add(buildCottage(K, reg, { thatch: false }), 4.7, 1.8, -0.5, 0.55);   // 商店「田园小屋」→ 院子里的小工具屋
-  if (decor.waterwheel) add(buildWaterwheel(K), -4.6, 0.5, 0.66);
-  if (decor.scarecrow && tier !== 0) add(buildScarecrow(K), 2.85, 1.3, -0.4, 0.85);
+  // 商店装饰 → 全部按件独立摆放（21 件全开互不重叠、全等级可见、零真光源）
+  if (decor.fountain) {
+    if (tier < 3) add(buildFountain(K, reg), -1.45, -3.3, 0, 0.8);
+    else add(buildFountain(K, reg), -3.82, 0.62, 0, 0.56);   // Lv.21+ 挪到左院草坪（水车与小路之间），彻底避开右后凉亭
+  }
+  if (decor.gold_mill) add(buildGoldMill(K, reg), 1.25, -3.72, 0.32, 0.78);
+  if (decor.star_house) add(buildStarHouse(K, reg), 4.52, 1.25, -0.5, 0.58);
+  if (decor.cottage) add(buildCottage(K, reg, { thatch: false }), 4.68, 0.05, -0.45, 0.48);
+  if (decor.waterwheel) add(buildWaterwheel(K), -4.85, 0.55, 0.66);
+  if (decor.scarecrow) add(buildScarecrow(K), 3.08, 1.05, -0.45, 0.78);
+
+  // 新增 13 件软陶可见装饰
+  if (decor.bunting) add(buildBunting(K, reg), 0, -2.42, 0, 1);
+  if (decor.firefly_jars) add(buildFireflyJars(K, reg), 0, 0, 0, 1);
+  if (decor.pinwheel_bed) add(buildPinwheelBed(K), -1.35, 3.82, 0.22, 0.9);
+  if (decor.mushroom_lamps) add(buildMushroomLamps(K, reg), 2.65, 3.12, -0.25, 0.92);
+  if (decor.lucky_cat) add(buildLuckyCat(K), -0.18, 3.62, 0.28, 0.9);
+  if (decor.sakura_tea) add(buildSakuraTea(K), 3.55, 2.22, -0.35, 0.84);
+  if (decor.onsen_pool) add(buildOnsenPool(K, reg), -4.72, -0.78, 0.3, 0.92);
+  if (decor.carousel) add(buildCarousel(K, reg), 3.95, -2.05, -0.2, 0.78);
+  if (decor.beehive) add(buildBeehive(K), -3.78, 3.88, 0.42, 0.95);
+  if (decor.camp_tent) add(buildCampTent(K, reg), 1.38, 3.55, -0.35, 0.82);
+  if (decor.hot_balloon) {
+    const hb = buildHotBalloon(K, reg);
+    hb.position.y = 1.35;
+    add(hb, 3.55, -4.65, -0.35, 0.95);
+  }
+  if (decor.sky_lanterns) add(buildSkyLanterns(K, reg), 2.2, -5.0, 0, 1.0);
+  if (decor.ferris_wheel) add(buildFerrisWheel(K, reg), -0.45, -4.08, 0.18, 0.88);
   g.userData.anim = (t) => anim.forEach(fn => fn(t));
   g.userData.billboards = bill;
   g.userData.sign = sign;

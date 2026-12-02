@@ -232,12 +232,12 @@ class _FarmCanvas(QWidget):
             self.update()
 
     # ---------------------------------------------------------------- 绘本田园全景缓存与守护宠铭牌
-    def _ensure_backdrop(self, dark: bool, decor_eq: dict[str, str], sign: str, grid_dim: int):
-        key = (dark, tuple(sorted(decor_eq.items())), sign, grid_dim, self.W, self.H)
+    def _ensure_backdrop(self, dark: bool, active_decors: frozenset[str], sign: str, grid_dim: int):
+        key = (dark, tuple(sorted(active_decors)), sign, grid_dim, self.W, self.H)
         if self._bg_cache_key != key or self._bg_pixmap is None:
             oy = self.ORIGIN_Y + (26.0 if grid_dim == 3 else 0.0)
             self._bg_pixmap = build_scenic_backdrop(
-                self.W, self.H, dark, decor_eq, sign,
+                self.W, self.H, dark, active_decors, sign,
                 grid_dim, self.ORIGIN_X, oy, self.STEP_X, self.STEP_Y, self.TILE_W, self.TILE_H,
                 base_font=self.font(),
             )
@@ -486,7 +486,11 @@ class _FarmCanvas(QWidget):
         dark = is_dark()
         fc = CFG.daily_forecast()
 
-        decor_eq = (self.visit_snap.get("decor_eq") or {}) if self.visit_snap is not None else self.model.decor_equipped
+        if self.visit_snap is not None:
+            raw_active = self.visit_snap.get("decor_active") if "decor_active" in self.visit_snap else None
+            active_decors = frozenset(CFG.active_decor_set(decor_active=raw_active, decor_eq=self.visit_snap.get("decor_eq")))
+        else:
+            active_decors = frozenset(CFG.active_decor_set(decor_active=self.model.decor_active))
         sign = sign_text(self.visit_snap, fc)
         if self.visit_snap is not None:
             guard_pet = self.visit_snap.get("pet") if isinstance(self.visit_snap.get("pet"), dict) else {"species": "cat", "name": "萌宠", "level": 1}
@@ -495,11 +499,11 @@ class _FarmCanvas(QWidget):
 
         # 1) 离屏缓存静态田园全景背景
         dim = self.grid_dim()
-        bg_pm = self._ensure_backdrop(dark, decor_eq, sign, dim)
+        bg_pm = self._ensure_backdrop(dark, active_decors, sign, dim)
         p.drawPixmap(0, 0, bg_pm)
 
-        # 2) 动态轻盈田园点缀（青烟、游鱼、风车、萤火虫、窝边守田萌宠）
-        paint_live_scenic_fx(p, self._phase, decor_eq, guard_pet, dark, chase_active=(self._chase is not None))
+        # 2) 动态轻盈田园点缀（青烟、游鱼、风车、摩天轮、孔明灯、萤火罐、窝边守田萌宠）
+        paint_live_scenic_fx(p, self._phase, active_decors, guard_pet, dark, chase_active=(self._chase is not None))
         if self.visit_snap is not None:
             self._paint_guard_pet_tag(p, guard_pet)
 

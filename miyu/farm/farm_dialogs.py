@@ -292,7 +292,7 @@ class CodexDialog(Dialog):
 
 
 class FarmShopDialog(Dialog):
-    """农场商店弹窗：金币打通宠物衣橱/染色/道具 + 8 件农田可见 2.5D 装饰 + 满级星辉礼盒。"""
+    """农场商店弹窗：金币打通宠物衣橱/染色/道具 + 农田可见装饰（按件独立开关）+ 满级星辉礼盒。"""
 
     def __init__(self, parent, win, model: FarmModel, on_changed) -> None:
         super().__init__(parent, "农场商店与田园装扮")
@@ -317,7 +317,11 @@ class FarmShopDialog(Dialog):
         tabs = QHBoxLayout()
         tabs.setSpacing(6)
         self.tab_btns: dict[str, QPushButton] = {}
-        for tid, tname in (("pet", "🐾 宠物道具与装扮"), ("decor", "🏡 农田可见装饰 (8件)"), ("prestige", "🌟 星辉荣誉礼盒")):
+        for tid, tname in (
+            ("pet", "🐾 宠物道具与装扮"),
+            ("decor", f"🏡 农田可见装饰 ({len(CFG.FARM_DECORS)}件)"),
+            ("prestige", "🌟 星辉荣誉礼盒"),
+        ):
             b = QPushButton(tname, self)
             b.setObjectName("tab")
             b.setCheckable(True)
@@ -357,7 +361,7 @@ class FarmShopDialog(Dialog):
         self.scroll.setWidget(self.box)
         lay.addWidget(self.scroll)
 
-        self.msg_lab = label("用农场金币为萌宠添置装扮、染色和道具，或装点 2.5D 田园！", "faint", wrap=True)
+        self.msg_lab = label("用农场金币为萌宠添置装扮、染色和道具，或为 3D / 2D 农田摆满可见装饰！", "faint", wrap=True)
         lay.addWidget(self.msg_lab)
 
         foot = QHBoxLayout()
@@ -418,18 +422,28 @@ class FarmShopDialog(Dialog):
                 self.bl.addWidget(card)
 
         elif self.tab == "decor":
-            slot_names = {"fence": "围栏", "path": "小路", "prop": "田边摆件", "house": "主建筑"}
+            owned_n = sum(1 for d in CFG.FARM_DECORS if d["id"] in self.model.decor_owned)
+            active_n = sum(1 for d in CFG.FARM_DECORS if self.model.is_decor_active(d["id"]))
+            self.bl.addWidget(label(
+                f"已拥有 {owned_n}/{len(CFG.FARM_DECORS)} 件 · 当前摆出 {active_n} 件 · 每件均可单独「摆出 / 收起」，互不顶替，3D 与 2D 画面同步可见",
+                "faint", wrap=True,
+            ))
             for d in CFG.FARM_DECORS:
                 owned = d["id"] in self.model.decor_owned
-                equipped = self.model.decor_equipped.get(d["slot"]) == d["id"]
+                equipped = self.model.is_decor_active(d["id"])
                 card = QFrame(self.box)
                 card.setObjectName("plainCard")
                 rl = QHBoxLayout(card)
                 rl.setContentsMargins(10, 7, 10, 7)
-                st_txt = "✅ 已摆放（田园可见）" if equipped else ("📦 已拥有" if owned else f"{d['price']:,} 💰")
-                rl.addWidget(label(f"{d['ico']} {d['name']}  [{slot_names.get(d['slot'], '装饰')}]  ·  {st_txt}", "cardTitle"), 1)
+                col = QVBoxLayout()
+                col.setSpacing(2)
+                st_txt = "✅ 已摆出（农田可见）" if equipped else ("📦 已收起" if owned else f"{d['price']:,} 💰")
+                col.addWidget(label(f"{d['ico']} {d['name']}  ·  {st_txt}", "cardTitle"))
+                if d.get("desc"):
+                    col.addWidget(label(d["desc"], "faint", wrap=True))
+                rl.addLayout(col, 1)
                 if owned:
-                    b = button("收起" if equipped else "摆放", "" if equipped else "primary",
+                    b = button("收起" if equipped else "摆出", "" if equipped else "primary",
                                lambda _=False, did=d["id"]: self._toggle_decor(did), 74)
                 else:
                     b = button("购买", "primary", lambda _=False, did=d["id"]: self._buy_decor(did), 74)

@@ -190,6 +190,7 @@ class SocialMixin:
             "level": self.level,
             "unlocked": unlocked,
             "decor_eq": dict(self.decor_equipped),
+            "decor_active": sorted(self.decor_active),
             "prestige": self.prestige_level,
             "title": self.active_season_title(t_now),
             "pet": {

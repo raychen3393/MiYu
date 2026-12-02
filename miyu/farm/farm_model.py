@@ -263,7 +263,8 @@ class FarmModel(SocialMixin, SeasonMixin):
             "orders_done": 0, "pending_tickets": 0,
         }
         self.decor_owned: set[str] = set()
-        self.decor_equipped: dict[str, str] = {}
+        self.decor_active: set[str] = set()        # 4.4.6：按件独立摆出/收起，互不顶替
+        self.decor_equipped: dict[str, str] = {}   # 向旧版联机/存档保留的槽位兼容视图
         self.shop_limits: dict[str, dict] = {}
         self.prestige_level: int = 0
         self.achievements: dict[str, str] = {}
@@ -404,9 +405,21 @@ class FarmModel(SocialMixin, SeasonMixin):
                 if k in raw_st:
                     self.stats[k] = max(0, int(raw_st[k] or 0))
 
-        self.decor_owned = {str(x) for x in (d.get("decor_owned") or []) if isinstance(x, str)}
-        if isinstance(d.get("decor_eq"), dict):
-            self.decor_equipped = {str(k): str(v) for k, v in d["decor_eq"].items() if isinstance(k, str) and isinstance(v, str)}
+        raw_owned = d.get("decor_owned")
+        self.decor_owned = {
+            x for x in (raw_owned if isinstance(raw_owned, list) else [])
+            if isinstance(x, str) and x in CFG.FARM_DECOR_BY_ID
+        }
+        # 4.4.6：优先读取按件开关 decor_active；旧存档只有 decor_eq 时自动迁移保留已摆放装饰
+        if "decor_active" in d:
+            cand = CFG.active_decor_set(decor_active=d.get("decor_active"))
+        else:
+            cand = CFG.active_decor_set(decor_eq=d.get("decor_eq"))
+        # 已摆放的合法装饰必须属于已拥有集合（若极老存档缺 decor_owned 但有 decor_eq，也一并补回不丢装饰）
+        if not raw_owned and cand:
+            self.decor_owned |= cand
+        self.decor_active = {x for x in cand if x in self.decor_owned}
+        self._sync_legacy_decor_eq()
         if isinstance(d.get("shop_limits"), dict):
             self.shop_limits = dict(d["shop_limits"])
         self.prestige_level = max(0, int(d.get("prestige", 0) or 0))
@@ -505,6 +518,7 @@ class FarmModel(SocialMixin, SeasonMixin):
             "codex_done": sorted(self.codex_completed),
             "stats": dict(self.stats),
             "decor_owned": sorted(self.decor_owned),
+            "decor_active": sorted(self.decor_active),
             "decor_eq": dict(self.decor_equipped),
             "shop_limits": dict(self.shop_limits),
             "prestige": self.prestige_level,
@@ -1010,8 +1024,14 @@ class FarmModel(SocialMixin, SeasonMixin):
         }
 
     # ---------------------------------------------------------------- 长期消耗（装饰 / 商店 / 星辉礼盒）
+    def _sync_legacy_decor_eq(self) -> None:
+        self.decor_equipped = CFG.legacy_decor_eq(self.decor_active)
+
+    def is_decor_active(self, decor_id: str) -> bool:
+        return decor_id in self.decor_active
+
     def buy_decor(self, decor_id: str, *, now: float | None = None) -> tuple[bool, str]:
-        spec = next((x for x in CFG.FARM_DECORS if x["id"] == decor_id), None)
+        spec = CFG.FARM_DECOR_BY_ID.get(decor_id)
         if spec is None:
             return False, "未知装饰"
         if decor_id in self.decor_owned:
@@ -1021,20 +1041,22 @@ class FarmModel(SocialMixin, SeasonMixin):
         self.gold -= spec["price"]
         self.total_gold_spent += spec["price"]
         self.decor_owned.add(decor_id)
-        self.decor_equipped[spec["slot"]] = decor_id
+        self.decor_active.add(decor_id)
+        self._sync_legacy_decor_eq()
         self.check_achievements(now)
-        return True, f"🎉 已购买并装扮「{spec['name']}」!"
+        return True, f"🎉 已购买并摆出「{spec['name']}」!"
 
     def toggle_decor(self, decor_id: str) -> tuple[bool, str]:
-        spec = next((x for x in CFG.FARM_DECORS if x["id"] == decor_id), None)
+        spec = CFG.FARM_DECOR_BY_ID.get(decor_id)
         if spec is None or decor_id not in self.decor_owned:
             return False, "尚未拥有该装饰"
-        slot = spec["slot"]
-        if self.decor_equipped.get(slot) == decor_id:
-            self.decor_equipped.pop(slot, None)
+        if decor_id in self.decor_active:
+            self.decor_active.discard(decor_id)
+            self._sync_legacy_decor_eq()
             return True, f"已收起「{spec['name']}」"
-        self.decor_equipped[slot] = decor_id
-        return True, f"✨ 已在田园摆放「{spec['name']}」"
+        self.decor_active.add(decor_id)
+        self._sync_legacy_decor_eq()
+        return True, f"✨ 已在田园摆出「{spec['name']}」"
 
     def prestige_box_cost(self) -> int:
         return min(80_000, int(round(18_000 * (1.15 ** min(self.prestige_level, 12)))))

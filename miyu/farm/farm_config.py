@@ -420,16 +420,85 @@ def fertilizer_cost(crop_id: str, kind: str) -> int:
 
 
 # ---------------------------------------------------------------- 长期金币消耗配置
+# 4.4.6：21 件农田可见装饰（原 8 件 + 新 13 件），按价位升序；全部支持按件独立摆出/收起、互不顶替
 FARM_DECORS: tuple[dict, ...] = (
-    {"id": "fence_wood",   "name": "原木栅栏",   "ico": "🪵", "price": 6_000,   "slot": "fence"},
-    {"id": "path_stone",   "name": "石板小路",   "ico": "🪨", "price": 12_000,  "slot": "path"},
-    {"id": "scarecrow",    "name": "呆萌稻草人", "ico": "🧸", "price": 20_000,  "slot": "prop"},
-    {"id": "cottage",      "name": "田园小屋",   "ico": "🏡", "price": 45_000,  "slot": "house"},
-    {"id": "waterwheel",   "name": "花园水车",   "ico": "🎡", "price": 80_000,  "slot": "prop"},
-    {"id": "fountain",     "name": "喷泉花坛",   "ico": "⛲", "price": 135_000, "slot": "house"},
-    {"id": "gold_mill",    "name": "黄金风车",   "ico": "🌬️", "price": 210_000, "slot": "house"},
-    {"id": "star_house",   "name": "星空温室",   "ico": "🌌", "price": 320_000, "slot": "house"},
+    {"id": "fence_wood",     "name": "原木栅栏",       "ico": "🪵", "price": 6_000,   "slot": "fence", "legacy": True,
+     "desc": "提前解锁下一档庄园围栏；满级时额外点缀花藤"},
+    {"id": "path_stone",     "name": "石板小路",       "ico": "🪨", "price": 12_000,  "slot": "path",  "legacy": True,
+     "desc": "提前铺设下一档石板步道；满级时点缀金边饰石"},
+    {"id": "pinwheel_bed",   "name": "彩虹风车花圃",   "ico": "🌷", "price": 18_000,  "slot": "yard",
+     "desc": "前院彩色小花圃，3 支彩虹风车迎风轻转"},
+    {"id": "scarecrow",      "name": "呆萌稻草人",     "ico": "🧸", "price": 20_000,  "slot": "prop",  "legacy": True,
+     "desc": "守在右田边的暖萌草帽稻草人，全等级可见"},
+    {"id": "bunting",        "name": "庆典三角彩旗",   "ico": "🚩", "price": 24_000,  "slot": "yard",
+     "desc": "横跨菜田后方的彩色三角旗绳，夜晚亮起柔光灯珠"},
+    {"id": "beehive",        "name": "蜂蜜养蜂箱",     "ico": "🐝", "price": 35_000,  "slot": "yard",
+     "desc": "左前草坪的鹅黄蜂箱，3 只小蜜蜂绕箱飞舞"},
+    {"id": "cottage",        "name": "田园小屋",       "ico": "🏡", "price": 45_000,  "slot": "house", "legacy": True,
+     "desc": "红瓦白墙软陶小花园屋，可与其它地标同时摆出"},
+    {"id": "sakura_tea",     "name": "樱花茶亭桌",     "ico": "🍵", "price": 55_000,  "slot": "yard",
+     "desc": "右前庭院的粉红和伞茶座，樱花瓣随风飘落"},
+    {"id": "mushroom_lamps", "name": "发光蘑菇灯阵",   "ico": "🍄", "price": 68_000,  "slot": "yard",
+     "desc": "田前右角的软陶小蘑菇丛，夜晚散发暖色呼吸微光"},
+    {"id": "waterwheel",     "name": "花园水车",       "ico": "🎡", "price": 80_000,  "slot": "prop",  "legacy": True,
+     "desc": "左侧溪畔缓缓旋转的木质水车"},
+    {"id": "camp_tent",      "name": "露营小帐篷",     "ico": "⛺", "price": 85_000,  "slot": "yard",
+     "desc": "前院奶油尖顶帐篷与圆石小篝火，夜晚火光跃动"},
+    {"id": "firefly_jars",   "name": "萤火玻璃罐灯",   "ico": "✨", "price": 110_000, "slot": "yard",
+     "desc": "环绕菜田四角的萤火虫玻璃罐，夜里星火闪烁"},
+    {"id": "fountain",       "name": "喷泉花坛",       "ico": "⛲", "price": 135_000, "slot": "house", "legacy": True,
+     "desc": "水柱欢跃的软陶花园喷泉，全等级清晰可见"},
+    {"id": "lucky_cat",      "name": "招财猫摆件",     "ico": "🐱", "price": 140_000, "slot": "yard",
+     "desc": "前院红垫圆润招财猫，左爪循环招手送财运"},
+    {"id": "onsen_pool",     "name": "露天温泉石池",   "ico": "♨️", "price": 180_000, "slot": "yard",
+     "desc": "屋侧石砌汤池，热气袅袅、夜晚泉水泛微蓝柔光"},
+    {"id": "gold_mill",      "name": "黄金风车",       "ico": "🌬️", "price": 210_000, "slot": "house", "legacy": True,
+     "desc": "后院巍峨转动的大风车，夜晚翼梢微光"},
+    {"id": "hot_balloon",    "name": "彩虹热气球",     "ico": "🎈", "price": 240_000, "slot": "sky",
+     "desc": "悬浮在右后云海上空的彩虹热气球，夜晚喷火暖亮"},
+    {"id": "carousel",       "name": "旋转木马音乐盒", "ico": "🎠", "price": 290_000, "slot": "yard",
+     "desc": "右后草坪的粉顶旋转木马，4 匹小马起伏转圈"},
+    {"id": "star_house",     "name": "星空温室",       "ico": "🌌", "price": 320_000, "slot": "house", "legacy": True,
+     "desc": "璀璨蓝紫条纹穹顶温室，夜晚星光透窗而出"},
+    {"id": "sky_lanterns",   "name": "祈福孔明灯阵",   "ico": "🏮", "price": 360_000, "slot": "sky",
+     "desc": "7 盏暖金孔明灯绕浮岛后空缓缓飘升闪烁"},
+    {"id": "ferris_wheel",   "name": "迷你摩天轮",     "ico": "🎡", "price": 480_000, "slot": "yard",
+     "desc": "后院正中压轴地标，8 座彩色轿厢匀速转动、夜亮星环"},
 )
+FARM_DECOR_BY_ID: dict[str, dict] = {d["id"]: d for d in FARM_DECORS}
+LEGACY_DECOR_IDS: frozenset[str] = frozenset(d["id"] for d in FARM_DECORS if d.get("legacy"))
+
+
+def active_decor_set(decor_active=None, decor_eq=None) -> set[str]:
+    """统一提取当前生效的合法装饰编号集合：
+    - 优先读取新版 decor_active（支持全 21 件同时摆出）；
+    - 旧存档或旧好友快照仅有 decor_eq 时自动兼容提取；
+    - 任何认不出的装饰编号或非法类型一律安全忽略。
+    """
+    out: set[str] = set()
+    if decor_active is not None:
+        if isinstance(decor_active, (list, tuple, set, frozenset)):
+            for x in decor_active:
+                if isinstance(x, str) and x in FARM_DECOR_BY_ID:
+                    out.add(x)
+        return out
+    if isinstance(decor_eq, dict):
+        for v in decor_eq.values():
+            if isinstance(v, str) and v in FARM_DECOR_BY_ID:
+                out.add(v)
+    return out
+
+
+def legacy_decor_eq(active_ids) -> dict[str, str]:
+    """从按件开关集合生成旧版 decor_eq 兼容映射（只填旧版认识的 8 件，避免旧客户端看到陌生编号）。"""
+    active = {x for x in (active_ids or ()) if isinstance(x, str) and x in LEGACY_DECOR_IDS}
+    eq: dict[str, str] = {}
+    # FARM_DECORS 已按价位升序排列，后覆盖前意味着同旧槽位优先保留更高阶的给旧版客户端展示
+    for d in FARM_DECORS:
+        did = d["id"]
+        if did in active:
+            eq[d["slot"]] = did
+    return eq
 
 PET_SHOP_ITEMS: tuple[dict, ...] = (
     {"id": "farm_treat",   "name": "农场特制宠粮", "ico": "🥫", "price": 2_000,  "kind": "care",     "limit": ("day", 2),

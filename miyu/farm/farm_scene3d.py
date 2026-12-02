@@ -296,11 +296,14 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
             item["badge"] = badge
         plots.append(item)
 
-    decor_eq = (visit_snap.get("decor_eq") or {}) if visit_snap is not None else model.decor_equipped
-    if not isinstance(decor_eq, dict):
-        decor_eq = {}
-    house = str(decor_eq.get("house", "") or "")
-    prop = str(decor_eq.get("prop", "") or "")
+    if visit_snap is not None:
+        raw_active = visit_snap.get("decor_active") if "decor_active" in visit_snap else None
+        active_decors = CFG.active_decor_set(decor_active=raw_active, decor_eq=visit_snap.get("decor_eq"))
+    else:
+        active_decors = CFG.active_decor_set(decor_active=model.decor_active)
+    legacy_eq = CFG.legacy_decor_eq(active_decors)
+    house = str(legacy_eq.get("house", "") or "")
+    prop = str(legacy_eq.get("prop", "") or "")
     pet = guard_pet(visit_snap, my_pet_info)
     weather = str(fc.get("weather_id") or "sunny")
     q = quick_action(model, visit_snap, now, rem_daily_steal)
@@ -311,9 +314,10 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
         "decor": {
             "house": house if house in HOUSE_IDS else "",
             "prop": prop if prop in PROP_IDS else "",
-            "fence": decor_eq.get("fence") == "fence_wood",
-            "path": decor_eq.get("path") == "path_stone",
+            "fence": legacy_eq.get("fence") == "fence_wood",
+            "path": legacy_eq.get("path") == "path_stone",
         },
+        "decors": sorted(active_decors),
         "sign": sign_text(visit_snap, fc),
         "pet": {"species": str(pet.get("species") or "cat"), "name": str(pet.get("name") or "萌宠")[:10]},
         "guardTag": guard_tag(pet) if visit_snap is not None else "",

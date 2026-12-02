@@ -103,16 +103,27 @@ export function createWorld(K, look, opts = {}) {
   };
   const cur = { estateKey: '', dim: 0, pet: '', sign: '', weather: '', S: null };
 
-  // 庄园：农场等级决定房子 / 围栏 / 小路 / 路灯；商店装饰改成摆件摆在院子里
+  // 庄园：农场等级决定房子 / 围栏 / 小路 / 路灯；商店装饰改成按件独立摆件（21 件全开互不顶替）
   let estate = null;
   let sign = null;
   const HOUSE_DECOR = { cottage: 'cottage', fountain: 'fountain', gold_mill: 'gold_mill', star_house: 'star_house' };
   const PROP_DECOR = { waterwheel: 'waterwheel', scarecrow: 'scarecrow' };
-  function setEstate(level, decor) {
+  const KNOWN_DECORS = new Set([
+    'fence_wood', 'path_stone', 'scarecrow', 'cottage', 'waterwheel', 'fountain', 'gold_mill', 'star_house',
+    'pinwheel_bed', 'bunting', 'beehive', 'sakura_tea', 'mushroom_lamps', 'camp_tent',
+    'firefly_jars', 'lucky_cat', 'onsen_pool', 'hot_balloon', 'carousel', 'sky_lanterns', 'ferris_wheel',
+  ]);
+  function setEstate(level, decor, decors) {
     const tier = tierOf(level);
     const flags = {};
-    if (HOUSE_DECOR[decor.house]) flags[HOUSE_DECOR[decor.house]] = true;
-    if (PROP_DECOR[decor.prop]) flags[PROP_DECOR[decor.prop]] = true;
+    if (Array.isArray(decors)) {
+      for (const id of decors) if (typeof id === 'string' && KNOWN_DECORS.has(id)) flags[id] = true;
+    } else if (decor && typeof decor === 'object') {
+      if (HOUSE_DECOR[decor.house]) flags[HOUSE_DECOR[decor.house]] = true;
+      if (PROP_DECOR[decor.prop]) flags[PROP_DECOR[decor.prop]] = true;
+      if (decor.fence) flags.fence_wood = true;
+      if (decor.path) flags.path_stone = true;
+    }
     const key = `${tier}|${Object.keys(flags).sort().join(',')}`;
     if (key === cur.estateKey) return;
     cur.estateKey = key;
@@ -205,7 +216,7 @@ export function createWorld(K, look, opts = {}) {
       syncPlot(pl);
     });
     const d = state.decor || {};
-    setEstate(Number.isFinite(+state.level) ? +state.level : 1, d);
+    setEstate(Number.isFinite(+state.level) ? +state.level : 1, d, state.decors);
     if (Array.isArray(state.gallery)) {
       cur.gallery = state.gallery.slice(0, 24);
       cur.galOwner = String(state.galOwner || '我').slice(0, 8);

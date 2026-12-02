@@ -108,13 +108,21 @@ def _draw_flower_tuft(p: QPainter, x: float, y: float, col: str, scale: float = 
     p.restore()
 
 
+def _resolve_active_decors(decors) -> set[str]:
+    """兼容新版按件开关集合与旧版 decor_eq 字典，安全忽略未知装饰编号。"""
+    if isinstance(decors, dict):
+        return CFG.active_decor_set(decor_eq=decors)
+    return CFG.active_decor_set(decor_active=decors)
+
+
 # ---------------------------------------------------------------- 静态田园全景缓存构建
 def build_scenic_backdrop(
-    w: int, h: int, dark: bool, decor_eq: dict[str, str], sign_text: str,
+    w: int, h: int, dark: bool, decor_eq, sign_text: str,
     grid_dim: int, origin_x: float, origin_y: float, step_x: float, step_y: float,
     tile_w: float, tile_h: float, base_font: QFont | None = None,
 ) -> QPixmap:
-    """将全部静态田园背景、池塘、小屋、宠窝、木牌、石板路、田埂外框预渲染到 QPixmap。"""
+    """将全部静态田园背景、池塘、小屋、宠窝、木牌、石板路、田埂外框与 21 件可见装饰预渲染到 QPixmap。"""
+    active = _resolve_active_decors(decor_eq)
     pm = QPixmap(w, h)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -251,7 +259,7 @@ def build_scenic_backdrop(
 
     # 6) 蜿蜒鹅卵石小路（从农舍门口通向农田与木牌；拥有石板小路装饰时更精致）
     stone_col = QColor("#E9DFC8" if not dark else "#5C686E")
-    if decor_eq.get("path") == "path_stone":
+    if "path_stone" in active:
         stone_col = QColor("#F5EEDC" if not dark else "#74838A")
     stones = (
         (518, 148, 11, 5.5), (492, 158, 10, 5.0), (466, 164, 9.5, 4.8),
@@ -263,25 +271,62 @@ def build_scenic_backdrop(
         p.setBrush(stone_col)
         p.drawEllipse(QPointF(sx, sy), rx, ry)
 
+    # 6.5) 远空与后排地标装饰（不遮挡农田，21 件可同时摆出）
+    if "hot_balloon" in active:
+        _draw_hot_balloon_2d(p, 622.0, 44.0, dark)
+    if "ferris_wheel" in active:
+        _draw_ferris_base_2d(p, 286.0, 90.0, dark)
+    if "gold_mill" in active:
+        _draw_gold_mill_tower_2d(p, 442.0, 108.0, dark)
+
     # 7) 左侧田园木牌（类似图二「劳动光荣」木牌，带藤蔓与当日主题字）
     _draw_wooden_sign(p, 158.0, 174.0, sign_text, dark)
 
     # 8) 中上草坪：萌宠专属小木窝（带骨头/爪印牌 + 食盆，类似图二狗狗小窝）
     _draw_pet_house(p, 350.0, 126.0, dark)
 
-    # 9) 右上角：精致田园农舍 / 升级建筑（默认茅草木屋，按装备装饰升级展示！）
-    _draw_cottage_or_house(p, 562.0, 112.0, decor_eq.get("house", ""), dark)
+    # 9) 右上角：精致田园农舍 / 星空温室 / 喷泉（4.4.6 支持按件同时摆出）
+    if "star_house" in active and "cottage" not in active:
+        _draw_cottage_or_house(p, 562.0, 112.0, "star_house", dark)
+    else:
+        _draw_cottage_or_house(p, 562.0, 112.0, "cottage" if "cottage" in active else "", dark)
+        if "star_house" in active:
+            _draw_mini_star_house_2d(p, 626.0, 148.0, dark)
+    if "fountain" in active:
+        _draw_fountain_2d(p, 492.0, 138.0, dark)
 
-    # 10) 若装备原木栅栏或稻草人，绘制在田园外围
-    if decor_eq.get("fence") == "fence_wood":
+    # 10) 外围原有 + 新增庭院可见装饰（全部摆在田地四周，不挡地块与气泡）
+    if "fence_wood" in active:
         _draw_back_fence(p, dark)
-    if decor_eq.get("prop") == "scarecrow":
-        _draw_scarecrow(p, 616.0, 224.0, dark)
-    elif decor_eq.get("prop") == "waterwheel":
-        _draw_waterwheel_static(p, 118.0, 128.0, dark)
+    if "bunting" in active:
+        _draw_bunting_2d(p, dark)
+    if "waterwheel" in active:
+        _draw_waterwheel_static(p, 122.0, 132.0, dark)
+    if "onsen_pool" in active:
+        _draw_onsen_pool_2d(p, 50.0, 214.0, dark)
+    if "carousel" in active:
+        _draw_carousel_2d(p, 616.0, 198.0, dark)
+    if "scarecrow" in active:
+        _draw_scarecrow(p, 606.0, 252.0, dark)
 
     # 11) 农田石砌/木楞外围大边框（把所有土包紧致包裹成一块完整菜园）
     _draw_field_frame(p, grid_dim, origin_x, origin_y, step_x, step_y, tile_w, tile_h, dark)
+
+    # 11.5) 前排两侧与田角装饰（位于田埂外侧，完全不遮挡土包）
+    if "beehive" in active:
+        _draw_beehive_2d(p, 56.0, 286.0, dark)
+    if "pinwheel_bed" in active:
+        _draw_pinwheel_bed_2d(p, 124.0, 336.0, dark)
+    if "lucky_cat" in active:
+        _draw_lucky_cat_2d(p, 198.0, 384.0, dark)
+    if "sakura_tea" in active:
+        _draw_sakura_tea_2d(p, 614.0, 314.0, dark)
+    if "camp_tent" in active:
+        _draw_camp_tent_2d(p, 538.0, 370.0, dark)
+    if "mushroom_lamps" in active:
+        _draw_mushroom_lamps_2d(p, 456.0, 396.0, dark)
+    if "firefly_jars" in active:
+        _draw_firefly_jars_2d(p, grid_dim, origin_x, origin_y, step_x, step_y, tile_w, tile_h, dark)
 
     # 12) 草地散落小花丛（增加生机）
     flowers = (
@@ -559,9 +604,311 @@ def _draw_scarecrow(p: QPainter, rx: float, ry: float, dark: bool) -> None:
 def _draw_waterwheel_static(p: QPainter, rx: float, ry: float, dark: bool) -> None:
     p.save()
     p.translate(rx, ry)
-    p.setPen(QPen(QColor("#6E4627"), 1.5))
-    p.setBrush(QColor("#B07D4F"))
-    p.drawRoundedRect(QRectF(-12, -10, 24, 24), 4, 4)
+    p.setPen(QPen(QColor("#6E4627"), 1.6))
+    p.setBrush(QColor("#B07D4F" if not dark else "#755132"))
+    p.drawRoundedRect(QRectF(-12, 2, 24, 14), 3, 3)
+    p.setPen(QPen(QColor("#7A4E2A"), 2.2))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QPointF(0, -2), 14, 14)
+    for a in range(0, 180, 45):
+        rad = math.radians(a)
+        p.drawLine(QPointF(-math.cos(rad) * 14, -2 - math.sin(rad) * 14),
+                   QPointF(math.cos(rad) * 14, -2 + math.sin(rad) * 14))
+    p.setBrush(QColor("#D9A05B"))
+    p.drawEllipse(QPointF(0, -2), 3.6, 3.6)
+    p.restore()
+
+
+def _draw_fountain_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#7F8C8D"), 1.2))
+    p.setBrush(QColor("#E9ECEF" if not dark else "#6C757D"))
+    p.drawEllipse(QPointF(0, 6), 19, 8)
+    p.setBrush(QColor("#74C0FC" if not dark else "#339AF0"))
+    p.drawEllipse(QPointF(0, 5), 14, 5.2)
+    p.setBrush(QColor("#F8F9FA" if not dark else "#ADB5BD"))
+    p.drawRoundedRect(QRectF(-3, -9, 6, 14), 2, 2)
+    p.setPen(QPen(QColor("#A5D8FF"), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawArc(QRectF(-10, -14, 10, 12), 10 * 16, 150 * 16)
+    p.drawArc(QRectF(0, -14, 10, 12), 20 * 16, 150 * 16)
+    p.restore()
+
+
+def _draw_gold_mill_tower_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#8C5208"), 1.4))
+    p.setBrush(QColor("#FFF3BF" if not dark else "#8F7848"))
+    p.drawPolygon(QPolygonF([QPointF(-11, 20), QPointF(-7, -14), QPointF(7, -14), QPointF(11, 20)]))
+    p.setBrush(QColor("#F08C00" if not dark else "#9E5E12"))
+    p.drawChord(QRectF(-9, -22, 18, 16), 0, 180 * 16)
+    p.setBrush(QColor("#6E4627"))
+    p.drawRoundedRect(QRectF(-3.5, 8, 7, 12), 2, 2)
+    p.restore()
+
+
+def _draw_mini_star_house_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#9775FA"), 1.4))
+    p.setBrush(QColor(135, 160, 255, 180))
+    p.drawChord(QRectF(-18, -16, 36, 28), 0, 180 * 16)
+    p.setBrush(QColor("#F3F0FF" if not dark else "#3E3B70"))
+    p.drawRoundedRect(QRectF(-19, -2, 38, 13), 4, 4)
+    p.setBrush(QColor("#FFE066" if dark else "#845EF7"))
+    p.drawRoundedRect(QRectF(-4, 2, 8, 9), 2, 2)
+    p.restore()
+
+
+def _draw_hot_balloon_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#5C4028"), 1.0))
+    p.drawLine(QPointF(-4, 10), QPointF(-3, 21))
+    p.drawLine(QPointF(4, 10), QPointF(3, 21))
+    p.setBrush(QColor("#B07A4C"))
+    p.drawRoundedRect(QRectF(-5.5, 20, 11, 8), 2, 2)
+    if dark:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 212, 59, 170))
+        p.drawEllipse(QPointF(0, 14), 5, 4)
+    cols = ("#FF6B8A", "#FFB347", "#FFE066", "#69DB7C", "#74C0FC")
+    p.setPen(QPen(QColor("#6E4627"), 1.1))
+    p.setBrush(QColor(cols[0]))
+    p.drawEllipse(QPointF(0, -4), 16, 18)
+    p.setPen(Qt.PenStyle.NoPen)
+    for dx, w_s, col in ((-9, 5, cols[1]), (-3, 5, cols[2]), (3, 5, cols[3]), (9, 4.5, cols[4])):
+        p.setBrush(QColor(col))
+        p.drawEllipse(QPointF(dx * 0.72, -4), w_s, 16)
+    p.restore()
+
+
+def _draw_ferris_base_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#D0C8BE" if not dark else "#7C8594"), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(-16, 26), QPointF(0, -4))
+    p.drawLine(QPointF(16, 26), QPointF(0, -4))
+    p.setPen(QPen(QColor("#8D7B68"), 1.2))
+    p.setBrush(QColor("#F1E9DC" if not dark else "#495057"))
+    p.drawRoundedRect(QRectF(-20, 23, 40, 6), 2.5, 2.5)
+    p.restore()
+
+
+def _draw_bunting_2d(p: QPainter, dark: bool) -> None:
+    p.save()
+    cols = ("#FF6B8A", "#FFD43B", "#69DB7C", "#74C0FC", "#C7A4FF")
+    for (x1, y1), (x2, y2) in (((224, 152), (308, 134)), ((404, 134), (478, 154))):
+        p.setPen(QPen(QColor("#6E4627"), 1.2))
+        path = QPainterPath(QPointF(x1, y1))
+        path.quadTo((x1 + x2) / 2, (y1 + y2) / 2 + 12, x2, y2)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
+        for i in range(6):
+            t = (i + 0.5) / 6.0
+            px = x1 + (x2 - x1) * t
+            py = y1 + (y2 - y1) * t + math.sin(t * math.pi) * 6.5
+            p.setPen(QPen(QColor(255, 255, 255, 130), 0.7))
+            p.setBrush(QColor(cols[i % len(cols)]))
+            p.drawPolygon(QPolygonF([QPointF(px - 4.5, py), QPointF(px + 4.5, py), QPointF(px, py + 9)]))
+            if dark:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#FFF3BF"))
+                p.drawEllipse(QPointF(px, py - 1), 1.8, 1.8)
+    p.restore()
+
+
+def _draw_onsen_pool_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#5C646B"), 1.2))
+    p.setBrush(QColor("#A5AEB8" if not dark else "#495057"))
+    for i in range(10):
+        a = (i / 10.0) * math.tau
+        p.drawEllipse(QPointF(math.cos(a) * 20, math.sin(a) * 10), 6.5, 4.8)
+    wg = QRadialGradient(QPointF(-3, -2), 18)
+    wg.setColorAt(0.0, QColor("#A5F3FC" if dark else "#99E9F2"))
+    wg.setColorAt(1.0, QColor("#22B8CF" if not dark else "#15AABF"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(wg))
+    p.drawEllipse(QPointF(0, 0), 17, 8.5)
+    # 温泉小木牌
+    p.setPen(QPen(QColor("#6E4627"), 1.0))
+    p.setBrush(QColor("#D9A66C"))
+    p.drawRoundedRect(QRectF(14, -18, 12, 11), 2, 2)
+    p.setPen(QColor("#C92A2A"))
+    f = QFont(p.font())
+    f.setPixelSize(8)
+    p.setFont(f)
+    p.drawText(QRectF(14, -18, 12, 11), "汤", QTextOption(Qt.AlignmentFlag.AlignCenter))
+    p.restore()
+
+
+def _draw_carousel_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(22, 56, 20, 62))
+    p.drawEllipse(QPointF(0, 14), 22, 7)
+    p.setPen(QPen(QColor("#8C6239"), 1.2))
+    p.setBrush(QColor("#FFF4DC" if not dark else "#6C6050"))
+    p.drawRoundedRect(QRectF(-18, 6, 36, 9), 4, 4)
+    # 柱子 + 迷你彩马点缀
+    p.setPen(QPen(QColor("#FFD43B"), 1.6))
+    for px, col in ((-10, "#FF8FA3"), (0, "#74C0FC"), (10, "#FFE066")):
+        p.drawLine(QPointF(px, -8), QPointF(px, 7))
+        p.setBrush(QColor(col))
+        p.drawEllipse(QPointF(px, 1), 3.6, 2.6)
+    # 粉白圆锥顶棚
+    p.setPen(QPen(QColor("#C2255C"), 1.2))
+    p.setBrush(QColor("#FF85A1" if not dark else "#B84463"))
+    p.drawPolygon(QPolygonF([QPointF(-22, -7), QPointF(0, -24), QPointF(22, -7)]))
+    p.setBrush(QColor("#FFD43B"))
+    p.drawEllipse(QPointF(0, -25), 3.0, 3.0)
+    p.restore()
+
+
+def _draw_beehive_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#6E4627"), 1.2))
+    p.setBrush(QColor("#FFD43B" if not dark else "#B58D2A"))
+    p.drawRoundedRect(QRectF(-11, -6, 22, 16), 3, 3)
+    p.drawLine(QPointF(-11, 2), QPointF(11, 2))
+    p.setBrush(QColor("#D9480F"))
+    p.drawRoundedRect(QRectF(-13, -11, 26, 6), 2.5, 2.5)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#3B2D26"))
+    p.drawRect(QRectF(-3, 4, 6, 3))
+    # 两只小蜜蜂
+    for bx, by in ((-14, -14), (13, -10)):
+        p.setBrush(QColor("#FFE066"))
+        p.drawEllipse(QPointF(bx, by), 3.0, 2.2)
+        p.setBrush(QColor("#2B2522"))
+        p.drawRect(QRectF(bx - 0.6, by - 2.0, 1.2, 4.0))
+    p.restore()
+
+
+def _draw_pinwheel_bed_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#7A4E2A"), 1.2))
+    p.setBrush(QColor("#C68B59" if not dark else "#6E4A2E"))
+    p.drawRoundedRect(QRectF(-22, 0, 44, 12), 4, 4)
+    p.setBrush(QColor("#5C3D24"))
+    p.drawRoundedRect(QRectF(-18, 2, 36, 7), 3, 3)
+    p_cols = ("#FF6B8A", "#74C0FC", "#FFE066")
+    for i, px in enumerate((-12, 0, 12)):
+        p.setPen(QPen(QColor("#5C3D24"), 1.3))
+        p.drawLine(QPointF(px, 4), QPointF(px, -11))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(p_cols[i]))
+        p.drawEllipse(QPointF(px - 3, -11), 3.2, 2.2)
+        p.drawEllipse(QPointF(px + 3, -11), 3.2, 2.2)
+        p.drawEllipse(QPointF(px, -14), 2.2, 3.2)
+        p.drawEllipse(QPointF(px, -8), 2.2, 3.2)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(QPointF(px, -11), 1.6, 1.6)
+    p.restore()
+
+
+def _draw_lucky_cat_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#992B22"), 1.1))
+    p.setBrush(QColor("#E03131"))
+    p.drawRoundedRect(QRectF(-13, 4, 26, 8), 3, 3)
+    p.setPen(QPen(QColor("#ADB5BD"), 1.2))
+    p.setBrush(QColor("#FFFDF8" if not dark else "#CED4DA"))
+    p.drawEllipse(QPointF(0, -2), 10, 10)
+    p.drawPolygon(QPolygonF([QPointF(-8, -9), QPointF(-6, -16), QPointF(-2, -10)]))
+    p.drawPolygon(QPolygonF([QPointF(8, -9), QPointF(6, -16), QPointF(2, -10)]))
+    # 举起的招财左爪 + 金色铃铛
+    p.drawEllipse(QPointF(-9, -8), 3.2, 4.8)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#FFD43B"))
+    p.drawEllipse(QPointF(0, 3), 3.5, 2.8)
+    p.setBrush(QColor("#2B2D42"))
+    p.drawEllipse(QPointF(-3.2, -4), 1.3, 1.5)
+    p.drawEllipse(QPointF(3.2, -4), 1.3, 1.5)
+    p.restore()
+
+
+def _draw_sakura_tea_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#6E4627"), 1.4))
+    p.drawLine(QPointF(0, -14), QPointF(0, 12))
+    p.setBrush(QColor("#D9A66C" if not dark else "#8A623C"))
+    p.drawEllipse(QPointF(0, 11), 13, 5)
+    p.setPen(QPen(QColor("#C2255C"), 1.2))
+    p.setBrush(QColor("#FFAFCC" if not dark else "#B55D7E"))
+    p.drawChord(QRectF(-20, -22, 40, 26), 0, 180 * 16)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#FFD43B"))
+    p.drawEllipse(QPointF(0, -22), 2.5, 2.5)
+    p.restore()
+
+
+def _draw_camp_tent_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    p.setPen(QPen(QColor("#A86048"), 1.3))
+    p.setBrush(QColor("#FFF5E4" if not dark else "#A89E8E"))
+    p.drawPolygon(QPolygonF([QPointF(-18, 12), QPointF(0, -16), QPointF(18, 12)]))
+    p.setBrush(QColor("#E07A5F"))
+    p.drawRect(QRectF(-16, 7, 32, 5))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#3D302A"))
+    p.drawPolygon(QPolygonF([QPointF(-6, 12), QPointF(0, -2), QPointF(6, 12)]))
+    # 门口暖橘小篝火
+    p.setBrush(QColor("#FF6B2B"))
+    p.drawEllipse(QPointF(21, 9), 4.5, 5.5)
+    p.setBrush(QColor("#FFE066"))
+    p.drawEllipse(QPointF(21, 10), 2.5, 3.2)
+    p.restore()
+
+
+def _draw_mushroom_lamps_2d(p: QPainter, cx: float, cy: float, dark: bool) -> None:
+    p.save()
+    p.translate(cx, cy)
+    for mx, my, s, col in ((-10, 2, 0.85, "#FF6B6B"), (0, -2, 1.1, "#FF922B"), (11, 3, 0.78, "#FFD43B")):
+        if dark:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 224, 102, 75))
+            p.drawEllipse(QPointF(mx, my - 4 * s), 11 * s, 9 * s)
+        p.setPen(QPen(QColor("#6E4627"), 1.0))
+        p.setBrush(QColor("#FFF4E6"))
+        p.drawRoundedRect(QRectF(mx - 2.5 * s, my - 2 * s, 5 * s, 9 * s), 2, 2)
+        p.setBrush(QColor(col))
+        p.drawChord(QRectF(mx - 7.5 * s, my - 9 * s, 15 * s, 12 * s), 0, 180 * 16)
+    p.restore()
+
+
+def _draw_firefly_jars_2d(
+    p: QPainter, grid_dim: int, ox: float, oy: float,
+    step_x: float, step_y: float, tile_w: float, tile_h: float, dark: bool,
+) -> None:
+    n = grid_dim
+    corners = (
+        (ox, oy - tile_h * 0.52 - 14),
+        (ox + (n - 1) * step_x + tile_w * 0.52 + 20, oy + (n - 1) * step_y),
+        (ox, oy + 2 * (n - 1) * step_y + tile_h * 0.52 + 19),
+        (ox - (n - 1) * step_x - tile_w * 0.52 - 20, oy + (n - 1) * step_y),
+    )
+    p.save()
+    for jx, jy in corners:
+        if dark:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 232, 120, 95))
+            p.drawEllipse(QPointF(jx, jy), 10, 10)
+        p.setPen(QPen(QColor("#74C0FC"), 1.1))
+        p.setBrush(QColor(225, 245, 255, 190))
+        p.drawRoundedRect(QRectF(jx - 4, jy - 5, 8, 10), 2.5, 2.5)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#FFE066"))
+        p.drawEllipse(QPointF(jx, jy), 2.4, 2.4)
     p.restore()
 
 
@@ -636,14 +983,15 @@ def _draw_foreground_fence(p: QPainter, w: int, h: int, dark: bool) -> None:
     p.restore()
 
 
-# ---------------------------------------------------------------- 动态田园微动效（烟囱青烟/游鱼/风车/看家宠）
+# ---------------------------------------------------------------- 动态田园微动效（烟囱青烟/游鱼/风车/摩天轮/孔明灯/看家宠）
 def paint_live_scenic_fx(
-    p: QPainter, phase: float, decor_eq: dict[str, str], guard_pet: dict,
+    p: QPainter, phase: float, decor_eq, guard_pet: dict,
     dark: bool, chase_active: bool,
 ) -> None:
-    """在缓存静态背景之上叠加轻盈的动态点缀（青烟、游鱼、风车旋转、门口看家萌宠）。"""
+    """在缓存静态背景之上叠加轻盈的动态点缀（青烟、游鱼、风车/摩天轮旋转、孔明灯飘升、温泉热气、门口看家萌宠）。"""
+    active = _resolve_active_decors(decor_eq)
     # 1) 烟囱袅袅青烟
-    if decor_eq.get("house", "") != "star_house":
+    if not ("star_house" in active and "cottage" not in active):
         p.save()
         p.setPen(Qt.PenStyle.NoPen)
         for i in range(3):
@@ -656,19 +1004,62 @@ def paint_live_scenic_fx(
         p.restore()
 
     # 2) 黄金风车旋转叶片
-    if decor_eq.get("house") == "gold_mill":
+    if "gold_mill" in active:
         p.save()
-        p.translate(562.0, 82.0)
+        p.translate(442.0, 92.0)
         p.rotate(math.degrees(phase * 0.7))
-        p.setPen(QPen(QColor("#7A4E2A"), 1.3))
+        p.setPen(QPen(QColor("#7A4E2A"), 1.2))
         p.setBrush(QColor("#FFF3BF"))
         for a in (0, 90, 180, 270):
             p.save()
             p.rotate(a)
-            p.drawRoundedRect(QRectF(-3.2, -30, 6.4, 26), 2, 2)
+            p.drawRoundedRect(QRectF(-2.8, -24, 5.6, 21), 2, 2)
             p.restore()
         p.setBrush(QColor("#F08C00"))
-        p.drawEllipse(QPointF(0, 0), 5.0, 5.0)
+        p.drawEllipse(QPointF(0, 0), 4.2, 4.2)
+        p.restore()
+
+    # 2.5) 迷你摩天轮缓慢旋转 + 彩色轿厢
+    if "ferris_wheel" in active:
+        p.save()
+        p.translate(286.0, 86.0)
+        p.setPen(QPen(QColor("#FFE066" if dark else "#F8F0E3"), 2.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(0, 0), 22, 22)
+        g_cols = ("#FF6B8A", "#FFB347", "#FFE066", "#69DB7C", "#74C0FC", "#C7A4FF")
+        for i in range(6):
+            ang = phase * 0.45 + i * (math.tau / 6.0)
+            gx, gy = math.cos(ang) * 22.0, math.sin(ang) * 22.0
+            p.setPen(QPen(QColor(240, 232, 220, 160), 1.0))
+            p.drawLine(QPointF(0, 0), QPointF(gx, gy))
+            p.setPen(QPen(QColor("#5C4028"), 0.9))
+            p.setBrush(QColor(g_cols[i]))
+            p.drawRoundedRect(QRectF(gx - 3.2, gy - 2.4, 6.4, 5.6), 2, 2)
+        p.restore()
+
+    # 2.6) 祈福孔明灯阵缓缓飘升
+    if "sky_lanterns" in active:
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        for i, (lx, ly0) in enumerate(((248.0, 42.0), (312.0, 30.0), (378.0, 38.0), (446.0, 26.0), (508.0, 40.0))):
+            dy = math.sin(phase * 0.7 + i * 1.4) * 5.0
+            if dark:
+                p.setBrush(QColor(255, 200, 90, 95))
+                p.drawEllipse(QPointF(lx, ly0 + dy), 9.5, 9.5)
+            p.setBrush(QColor("#FFB84D" if i % 2 == 0 else "#FFE066"))
+            p.drawRoundedRect(QRectF(lx - 4.0, ly0 + dy - 5.5, 8.0, 10.5), 3, 3)
+        p.restore()
+
+    # 2.7) 露天温泉袅袅热气
+    if "onsen_pool" in active:
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(3):
+            prog = (phase * 0.35 + i * 0.33) % 1.0
+            sx = 44.0 + i * 6.0 + math.sin(phase * 1.6 + i) * 3.0
+            sy = 208.0 - prog * 18.0
+            p.setBrush(QColor(255, 255, 255, int(130 * (1.0 - prog))))
+            p.drawEllipse(QPointF(sx, sy), 3.0 + prog * 3.0, 2.2 + prog * 2.2)
         p.restore()
 
     # 3) 池塘里两条小锦鲤悠闲游动
