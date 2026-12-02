@@ -2,35 +2,43 @@
 // 岛面是圆角方形（超椭圆），侧面露出分层的草皮 / 黑土 / 黄土 / 岩石，底下收成岩石尖底；
 // 根须和藤蔓从断面垂下，池塘的小溪从岛边流成瀑布；周围有几块小浮石，下面是会随天色变色的云海。
 import * as THREE from 'three';
-import { TAU, rand } from './kit.js';
+import { TAU, rand, bakeStatic } from './kit.js';
 
 // 更方的切面浮岛；后边收近一点，默认镜头就能看到围墙后面的断崖和云海
+// 4.5.0：两档浮岛——标准岛（3×3 / 4×4）与开垦第 17 块后扩建的 5×5 大浮岛
 export const ISLAND = { cx: 0, cz: 0.3, rx: 6.85, rzBack: 5.5, rzFront: 6.5, p: 5 };
+export const ISLAND_BIG = { cx: 0, cz: 0.3, rx: 8.6, rzBack: 7.0, rzFront: 7.8, p: 5 };
+export const EXPAND_SX = ISLAND_BIG.rx / ISLAND.rx;
+export const EXPAND_SZ = ISLAND_BIG.rzBack / ISLAND.rzBack;
 const N = 84;
 
 function edgeR(a) {
   // 岛边轻微起伏，避免死板的几何形
   return 1 + Math.sin(a * 3 + 0.7) * 0.022 + Math.sin(a * 7 + 1.9) * 0.014 + (rand(Math.round(a * 100)) - 0.5) * 0.01;
 }
-function outline(a) {
+function outline(a, isl = ISLAND) {
   const c = Math.cos(a);
   const s = Math.sin(a);
-  const k = 2 / ISLAND.p;
+  const k = 2 / isl.p;
   const e = edgeR(a);
-  const rz = s < 0 ? ISLAND.rzBack : ISLAND.rzFront;
-  return [ISLAND.cx + ISLAND.rx * e * Math.sign(c) * Math.abs(c) ** k, ISLAND.cz + rz * e * Math.sign(s) * Math.abs(s) ** k];
+  const rz = s < 0 ? isl.rzBack : isl.rzFront;
+  return [isl.cx + isl.rx * e * Math.sign(c) * Math.abs(c) ** k, isl.cz + rz * e * Math.sign(s) * Math.abs(s) ** k];
 }
 const CREEK = { x1: -4.85, z1: 3.6 };
-export function nearCreek(x, z, w = 0.42) {
-  const [fx, fz] = outline(Math.atan2(0.82, -1));
-  const vx = fx - CREEK.x1, vz = fz - CREEK.z1;
-  const u = Math.max(0, Math.min(1, ((x - CREEK.x1) * vx + (z - CREEK.z1) * vz) / (vx * vx + vz * vz)));
-  return Math.hypot(x - (CREEK.x1 + vx * u), z - (CREEK.z1 + vz * u)) < w;
+export function nearCreek(x, z, w = 0.42, isl = ISLAND) {
+  const sx = isl.rx / ISLAND.rx;
+  const sz = isl.rzBack / ISLAND.rzBack;
+  const cx1 = CREEK.x1 * sx;
+  const cz1 = CREEK.z1 * sz;
+  const [fx, fz] = outline(Math.atan2(0.82, -1), isl);
+  const vx = fx - cx1, vz = fz - cz1;
+  const u = Math.max(0, Math.min(1, ((x - cx1) * vx + (z - cz1) * vz) / (vx * vx + vz * vz)));
+  return Math.hypot(x - (cx1 + vx * u), z - (cz1 + vz * u)) < w;
 }
-export function insideIsland(x, z, margin = 0.45) {
-  const u = Math.abs((x - ISLAND.cx) / (ISLAND.rx - margin));
-  const v = Math.abs((z - ISLAND.cz) / ((z < ISLAND.cz ? ISLAND.rzBack : ISLAND.rzFront) - margin));
-  return u ** ISLAND.p + v ** ISLAND.p < 0.96;
+export function insideIsland(x, z, margin = 0.45, isl = ISLAND) {
+  const u = Math.abs((x - isl.cx) / (isl.rx - margin));
+  const v = Math.abs((z - isl.cz) / ((z < isl.cz ? isl.rzBack : isl.rzFront) - margin));
+  return u ** isl.p + v ** isl.p < 0.96;
 }
 
 const BANDS = [
@@ -49,11 +57,14 @@ const BANDS = [
 
 function bandColor(i) { return new THREE.Color(BANDS[Math.min(i, BANDS.length - 1)].c); }
 
-export function buildIsland(K, { high = true } = {}) {
+export function buildIsland(K, { high = true, expanded = false } = {}) {
+  const isl = expanded ? ISLAND_BIG : ISLAND;
+  const sx = isl.rx / ISLAND.rx;
+  const sz = isl.rzBack / ISLAND.rzBack;
   const group = new THREE.Group();
   const anims = [];
   const ring = [];
-  for (let k = 0; k < N; k++) ring.push(outline((k / N) * TAU));
+  for (let k = 0; k < N; k++) ring.push(outline((k / N) * TAU, isl));
 
   // ---- 岛面：从中心往外一圈圈三角面，边缘往下圆一点
   {
@@ -67,7 +78,7 @@ export function buildIsland(K, { high = true } = {}) {
     const P = (ri, k) => {
       const [ex, ez] = ring[k % N];
       const f = fr[ri];
-      return [ISLAND.cx + (ex - ISLAND.cx) * f, yAt(f), ISLAND.cz + (ez - ISLAND.cz) * f];
+      return [isl.cx + (ex - isl.cx) * f, yAt(f), isl.cz + (ez - isl.cz) * f];
     };
     const c = new THREE.Color();
     for (let ri = 0; ri < fr.length - 1; ri++) {
@@ -104,9 +115,9 @@ export function buildIsland(K, { high = true } = {}) {
       const jit = 1 + (rand(bi * 977 + k * 13.7) - 0.5) * 2 * b.j;
       const s = b.s * jit;
       const y = b.y + (bi > 5 ? (rand(bi * 31 + k * 5.3) - 0.5) * 0.22 : 0);
-      return [ISLAND.cx + (ex - ISLAND.cx) * s + Math.cos(a) * 0.0, y, ISLAND.cz + (ez - ISLAND.cz) * s];
+      return [isl.cx + (ex - isl.cx) * s + Math.cos(a) * 0.0, y, isl.cz + (ez - isl.cz) * s];
     }));
-    const tip = [ISLAND.cx + 0.35, -7.7, ISLAND.cz + 0.4];
+    const tip = [isl.cx + 0.35, expanded ? -8.5 : -7.7, isl.cz + 0.4];
     const pos = [];
     const colA = [];
     const c = new THREE.Color();
@@ -141,27 +152,30 @@ export function buildIsland(K, { high = true } = {}) {
 
     // 几根副尖岩，让底部更有层次
     const rock = K.toon(0x767a8c);
+    const rockG = new THREE.Group();
     for (let i = 0; i < 6; i++) {
       const a = i * 1.05 + 0.4;
-      const r = 1.6 + rand(i * 3.1) * 1.4;
+      const r = (1.6 + rand(i * 3.1) * 1.4) * sx;
       const h = 1.6 + rand(i * 5.7) * 1.8;
-      group.add(K.mesh(K.cone(0.5 + rand(i) * 0.35, h, 5), rock, ISLAND.cx + Math.cos(a) * r, -3.6 - rand(i * 2) * 0.9 - h / 2, ISLAND.cz + Math.sin(a) * r * 0.8, { r: [Math.PI, a, 0], shadow: false }));
+      rockG.add(K.mesh(K.cone(0.5 + rand(i) * 0.35, h, 5), rock, isl.cx + Math.cos(a) * r, -3.6 - rand(i * 2) * 0.9 - h / 2, isl.cz + Math.sin(a) * r * 0.8, { r: [Math.PI, a, 0], shadow: false }));
     }
+    group.add(bakeStatic(rockG, 2));
   }
 
-  // ---- 垂下来的根须和藤蔓
+  // ---- 垂下来的根须和藤蔓（合批降 DrawCall）
   {
     const root = K.toon(0x5a3d29);
     const vine = K.toon(0x5c9e57);
     const leaf = K.toon(0x6fb35e);
+    const hangG = new THREE.Group();
     for (let i = 0; i < 26; i++) {
       const k = Math.floor(rand(i * 7.7) * N);
       const [ex, ez] = ring[k];
       const a = (k / N) * TAU;
-      const inx = ISLAND.cx + (ex - ISLAND.cx) * 0.965;
-      const inz = ISLAND.cz + (ez - ISLAND.cz) * 0.965;
+      const inx = isl.cx + (ex - isl.cx) * 0.965;
+      const inz = isl.cz + (ez - isl.cz) * 0.965;
       const len = 0.4 + rand(i * 3.3) * 0.9;
-      group.add(K.mesh(K.cone(0.035, len, 4), root, inx + Math.cos(a) * 0.02, -1.0 - len / 2, inz + Math.sin(a) * 0.02, { r: [Math.PI + (rand(i) - 0.5) * 0.3, 0, (rand(i * 2) - 0.5) * 0.3], shadow: false }));
+      hangG.add(K.mesh(K.cone(0.035, len, 4), root, inx + Math.cos(a) * 0.02, -1.0 - len / 2, inz + Math.sin(a) * 0.02, { r: [Math.PI + (rand(i) - 0.5) * 0.3, 0, (rand(i * 2) - 0.5) * 0.3], shadow: false }));
     }
     for (let i = 0; i < 14; i++) {
       const k = Math.floor(rand(i * 11.3 + 2) * N);
@@ -170,9 +184,10 @@ export function buildIsland(K, { high = true } = {}) {
       const len = 0.5 + rand(i * 2.9) * 0.9;
       const vx = ex + Math.cos(a) * 0.08;
       const vz = ez + Math.sin(a) * 0.08;
-      group.add(K.mesh(K.caps(0.018, len, 4), vine, vx, -0.2 - len / 2, vz, { shadow: false }));
-      for (let j = 0; j < 4; j++) group.add(K.mesh(K.sph(0.05, 5, 3), leaf, vx + Math.cos(a + j) * 0.04, -0.3 - (j / 4) * len, vz + Math.sin(a + j) * 0.04, { s: [1, 0.5, 1], shadow: false }));
+      hangG.add(K.mesh(K.caps(0.018, len, 4), vine, vx, -0.2 - len / 2, vz, { shadow: false }));
+      for (let j = 0; j < 4; j++) hangG.add(K.mesh(K.sph(0.05, 5, 3), leaf, vx + Math.cos(a + j) * 0.04, -0.3 - (j / 4) * len, vz + Math.sin(a + j) * 0.04, { s: [1, 0.5, 1], shadow: false }));
     }
+    group.add(bakeStatic(hangG, 2));
   }
 
   // ---- 小溪 + 瀑布（升级版：连续弯曲流动水带 + 双层交错水帘 + 随天色变光）
@@ -181,9 +196,9 @@ export function buildIsland(K, { high = true } = {}) {
   let creekMat = null;
   {
     const aFall = Math.atan2(0.82, -1);            // 左前角
-    const [fx, fz] = outline(aFall);
-    const dir = new THREE.Vector2(fx - ISLAND.cx, fz - ISLAND.cz).normalize();
-    const start = new THREE.Vector2(-4.85, 3.6);
+    const [fx, fz] = outline(aFall, isl);
+    const dir = new THREE.Vector2(fx - isl.cx, fz - isl.cz).normalize();
+    const start = new THREE.Vector2(CREEK.x1 * sx, CREEK.z1 * sz);
     const end = new THREE.Vector2(fx - dir.x * 0.06, fz - dir.y * 0.06);
 
     // 连续弯曲小溪网格 + 流动水波贴图
@@ -362,7 +377,9 @@ export function buildIsland(K, { high = true } = {}) {
         g.add(K.mesh(K.sph(0.22, 6, 4), K.toon(0x6cb85e), -0.25, 0.15, 0.1));
         g.add(K.mesh(K.sph(0.05, 5, 3), K.toon(0xffb3c6), -0.2, 0.33, 0.15));
       }
-      g.position.set(x, y, z);
+      const px = expanded && !far ? x * 1.18 : x;
+      const pz = expanded && !far ? z * 1.14 : z;
+      g.position.set(px, y, pz);
       g.scale.setScalar(s);
       group.add(g);
       anims.push((t) => {
@@ -436,5 +453,5 @@ export function buildIsland(K, { high = true } = {}) {
     }
   }
 
-  return { group, inside: (x, z) => insideIsland(x, z) && !nearCreek(x, z), update };
+  return { group, inside: (x, z) => insideIsland(x, z, 0.45, isl) && !nearCreek(x, z, 0.42, isl), update };
 }

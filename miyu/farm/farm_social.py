@@ -132,9 +132,10 @@ class SocialMixin:
         return cnt
 
     def public_snapshot(self, viewer_id: str, host_nick: str, pet_info: dict | None = None,
-                        *, now: float | None = None) -> dict:
+                        *, now: float | None = None, max_plots: int | None = None) -> dict:
         t_now = time.time() if now is None else float(now)
-        unlocked = self.unlocked_plots()
+        cap = CFG.MAX_PLOTS if max_plots is None else max(9, min(CFG.MAX_PLOTS, int(max_plots)))
+        unlocked = min(self.unlocked_plots(), cap)
         plots_pub: list[dict] = []
         stealable = 0
         waterable = 0
@@ -201,6 +202,11 @@ class SocialMixin:
             },
             "stealable": stealable,
             "waterable": waterable,
+            "rl": {
+                "steal": CFG.RATE_LIMIT_MAX_STEAL,
+                "water": CFG.RATE_LIMIT_MAX_WATER,
+                "win": CFG.RATE_LIMIT_WINDOW_S,
+            },
             "ts": round(t_now, 2),
             "plots": plots_pub,
             "gal": [self._exhibit_pub(e) for e in self.gallery[:CFG.GALLERY_SLOTS]],

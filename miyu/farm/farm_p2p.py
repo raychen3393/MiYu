@@ -173,7 +173,11 @@ class FarmP2PService:
             return False
         if not self.adapter.is_peer_online(peer_id):
             return False
-        return self.adapter.send_to_peer(peer_id, EV_SNAP_REQ, {"pv": CFG.P2P_PROTOCOL_VERSION})
+        # 4.5.0：保持 pv=1 不变，通过 maxp=25 声明支持 5×5 大农田；旧版不带 maxp 时主人自动截断到前 16 块
+        return self.adapter.send_to_peer(peer_id, EV_SNAP_REQ, {
+            "pv": CFG.P2P_PROTOCOL_VERSION,
+            "maxp": CFG.MAX_PLOTS,
+        })
 
     def request_steal(self, peer_id: str, plot_idx: int, *, now: float | None = None) -> bool:
         if not peer_id or peer_id == self.adapter.my_id():
@@ -254,7 +258,7 @@ class FarmP2PService:
         # 对高敏/请求型消息做严格滑动窗口限频
         if msg_type in (EV_SNAP_REQ, EV_STEAL_REQ, EV_WATER_REQ, EV_PRES, EV_NEWS, EV_COOP_PUSH):
             if not self._rl.allow(peer_id, msg_type, self._rate_limit_for(msg_type), now=mono):
-                # 4.4.4：偷菜请求被限频时回一条「点太快」（每个窗口每人最多回 1 条），访客端不再「狂点没反应」
+                # 4.4.4 / 4.5.0：偷菜或帮浇被限频时回一条「点太快」（每个窗口每人最多回 1 条）
                 if msg_type == EV_STEAL_REQ and self._rl.allow(peer_id, "steal_throttle_note", 1, now=mono):
                     try:
                         plot = int(data.get("plot", -1))
@@ -266,6 +270,17 @@ class FarmP2PService:
                             "msg": f"✋ 点太快啦，主人家的菜地需要喘口气（每 {int(CFG.RATE_LIMIT_WINDOW_S)} 秒最多 "
                                    f"{CFG.RATE_LIMIT_MAX_STEAL} 次），稍等几秒再来~",
                         })
+                elif msg_type == EV_WATER_REQ and self._rl.allow(peer_id, "water_throttle_note", 1, now=mono):
+                    try:
+                        plot = int(data.get("plot", -1))
+                    except (TypeError, ValueError):
+                        plot = -1
+                    if 0 <= plot < CFG.MAX_PLOTS:
+                        self.adapter.send_to_peer(peer_id, EV_WATER_RESP, {
+                            "pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "rate_limited", "plot": plot,
+                            "msg": f"✋ 帮浇点太快啦，每 {int(CFG.RATE_LIMIT_WINDOW_S)} 秒最多 "
+                                   f"{CFG.RATE_LIMIT_MAX_WATER} 次，稍等几秒再继续~",
+                        })
                 return {"dropped": "rate_limit"}
 
         t_now = time.time() if now is None else float(now)
@@ -274,7 +289,7 @@ class FarmP2PService:
         if msg_type == EV_PRES:
             return self._handle_presence(peer_id, peer_nick, data, t_now)
         if msg_type == EV_SNAP_REQ:
-            return self._handle_snap_req(peer_id, t_now)
+            return self._handle_snap_req(peer_id, data, t_now)
         if msg_type == EV_SNAP_RESP:
             return self._handle_snap_resp(peer_id, peer_nick, data, t_now)
         if msg_type == EV_STEAL_REQ:
@@ -345,12 +360,19 @@ class FarmP2PService:
         self.adapter.on_ui_event("presence", rec)
         return rec
 
-    def _handle_snap_req(self, peer_id: str, now: float) -> dict:
+    def _handle_snap_req(self, peer_id: str, data: dict, now: float) -> dict:
+        # 4.5.0：旧版好友请求不带 maxp 时，只发前 16 块地且 unlocked 最多报 16，避免旧版画布越界
+        raw_maxp = data.get("maxp") if isinstance(data, dict) else None
+        if isinstance(raw_maxp, int) and not isinstance(raw_maxp, bool):
+            max_plots = max(9, min(CFG.MAX_PLOTS, raw_maxp))
+        else:
+            max_plots = CFG.LEGACY_MAX_PLOTS
         snap = self.model.public_snapshot(
             viewer_id=peer_id,
             host_nick=self.adapter.my_nick(),
             pet_info=self.adapter.my_pet_info(),
             now=now,
+            max_plots=max_plots,
         )
         self.adapter.send_to_peer(peer_id, EV_SNAP_RESP, snap)
         return snap

@@ -3,11 +3,11 @@
 import * as THREE from 'three';
 import { CAM_DIR, TAU, rand } from './kit.js';
 import { CROP_BY_ID, buildCrop, animateCrop, normalizeVariant } from './crops.js';
-import { SOILS, plotCenter, fieldHalf, FIELD, MOUND_TOP, buildFieldBed, buildMound } from './props.js';
+import { SOILS, plotCenter, fieldHalf, pitchFor, FIELD, MOUND_TOP, buildFieldBed, buildMound } from './props.js';
 import { buildPet, animatePet, SPECIES } from './pets.js';
 import { createSky, gameHour, dewRainLevel } from './sky.js';
 import { buildEstate, tierOf } from './estate.js';
-import { buildIsland } from './island.js';
+import { buildIsland, EXPAND_SX, EXPAND_SZ } from './island.js';
 import { createAmbient } from './ambient.js';
 import { createGallery } from './gallery.js';
 
@@ -39,10 +39,11 @@ export function makePath(points, speed, tStart) {
 const STRIDE_K = TAU / 0.34;
 const HOME = [3.4, -0.3];
 
-function buildPatrol(dim) {
+function buildPatrol(dim, expanded = false) {
+  const home = expanded ? [HOME[0] * EXPAND_SX, HOME[1] * EXPAND_SZ] : HOME;
   const hx = fieldHalf(dim) + 0.5;
   const front = FIELD.z0 + fieldHalf(dim) + 0.55;
-  const P = [HOME, [hx, FIELD.z0 + 0.3], [hx, front - 0.25], [1.0, front], [-0.6, front]];
+  const P = [home, [hx, FIELD.z0 + 0.3], [hx, front - 0.25], [1.0, front], [-0.6, front]];
   const out = makePath(P, 0.55, 0);
   const back = makePath([...P].reverse(), 0.55, 0);
   const segs = [
@@ -73,9 +74,9 @@ export function createWorld(K, look, opts = {}) {
     for (const { l, d, n } of reg.lights) l.intensity = d + (n - d) * k;
     for (const { h, d, n } of reg.halos) h.material.opacity = d + (n - d) * k;
   });
-  const island = buildIsland(K, { high });
+  let island = buildIsland(K, { high, expanded: false });
   scene.add(island.group);
-  const ambient = createAmbient(K, { high, inside: island.inside });
+  let ambient = createAmbient(K, { high, inside: island.inside });
   scene.add(ambient.root);
 
   const animated = [];
@@ -101,9 +102,9 @@ export function createWorld(K, look, opts = {}) {
     }
     slots[slot] = g ? addDecor(g, x, z, ry) : null;
   };
-  const cur = { estateKey: '', dim: 0, pet: '', sign: '', weather: '', S: null };
+  const cur = { estateKey: '', dim: 0, expanded: false, hasAnimDecors: false, pet: '', sign: '', weather: '', S: null };
 
-  // 庄园：农场等级决定房子 / 围栏 / 小路 / 路灯；商店装饰改成按件独立摆件（21 件全开互不顶替）
+  // 庄园：农场等级决定房子 / 围栏 / 小路 / 路灯；商店装饰改成按件独立摆件（26 件全开互不顶替）
   let estate = null;
   let sign = null;
   const HOUSE_DECOR = { cottage: 'cottage', fountain: 'fountain', gold_mill: 'gold_mill', star_house: 'star_house' };
@@ -112,8 +113,14 @@ export function createWorld(K, look, opts = {}) {
     'fence_wood', 'path_stone', 'scarecrow', 'cottage', 'waterwheel', 'fountain', 'gold_mill', 'star_house',
     'pinwheel_bed', 'bunting', 'beehive', 'sakura_tea', 'mushroom_lamps', 'camp_tent',
     'firefly_jars', 'lucky_cat', 'onsen_pool', 'hot_balloon', 'carousel', 'sky_lanterns', 'ferris_wheel',
+    'sakura_tree', 'rainbow_arch', 'bubble_machine', 'observatory', 'fairy_treehouse',
   ]);
-  function setEstate(level, decor, decors) {
+  const ANIM_DECORS = new Set([
+    'waterwheel', 'fountain', 'gold_mill', 'pinwheel_bed', 'bunting', 'firefly_jars', 'lucky_cat',
+    'onsen_pool', 'hot_balloon', 'carousel', 'sky_lanterns', 'ferris_wheel',
+    'sakura_tree', 'rainbow_arch', 'bubble_machine', 'observatory', 'fairy_treehouse',
+  ]);
+  function setEstate(level, decor, decors, expanded, dim) {
     const tier = tierOf(level);
     const flags = {};
     if (Array.isArray(decors)) {
@@ -124,12 +131,13 @@ export function createWorld(K, look, opts = {}) {
       if (decor.fence) flags.fence_wood = true;
       if (decor.path) flags.path_stone = true;
     }
-    const key = `${tier}|${Object.keys(flags).sort().join(',')}`;
+    cur.hasAnimDecors = Object.keys(flags).some(k => ANIM_DECORS.has(k));
+    const key = `${tier}|${expanded ? 1 : 0}|${dim}|${Object.keys(flags).sort().join(',')}`;
     if (key === cur.estateKey) return;
     cur.estateKey = key;
     if (estate) scene.remove(estate);
     reg.nights.length = 0; reg.lights.length = 0; reg.halos.length = 0;
-    estate = buildEstate(K, reg, tier, flags);
+    estate = buildEstate(K, reg, tier, flags, { expanded, dim });
     sign = estate.userData.sign;
     if (sign && cur.sign) sign.userData.setText(cur.sign);
     scene.add(estate);
@@ -200,23 +208,40 @@ export function createWorld(K, look, opts = {}) {
   // ---------------------------------------------------------------- 画面状态（来自软件）
   function apply(state) {
     S.state = state;
-    const dim = state.grid === 3 ? 3 : 4;
+    const dim = state.grid === 5 ? 5 : state.grid === 3 ? 3 : 4;
+    const expanded = !!state.expanded || dim >= 5;
+    if (expanded !== cur.expanded) {
+      cur.expanded = expanded;
+      scene.remove(island.group);
+      scene.remove(ambient.root);
+      island = buildIsland(K, { high, expanded });
+      scene.add(island.group);
+      ambient = createAmbient(K, { high, inside: island.inside });
+      scene.add(ambient.root);
+      const sx = expanded ? EXPAND_SX : 1;
+      const sz = expanded ? EXPAND_SZ : 1;
+      PET_HOUSE.set(3.85 * sx, 0, -0.85 * sz);
+      S.patrol = buildPatrol(dim, expanded);
+      S.patrolT = 0;
+    }
     if (dim !== cur.dim) {
       cur.dim = dim;
       swap('bed', buildFieldBed(K, dim));
-      S.patrol = buildPatrol(dim);
+      S.patrol = buildPatrol(dim, expanded);
       S.patrolT = 0;
     }
     const list = Array.isArray(state.plots) ? state.plots : [];
     ensurePlots(list.length);
+    const hbScale = pitchFor(dim) / FIELD.pitch;
     list.forEach((p, i) => {
       const pl = plots[i];
       pl.st = p;
       pl.group.position.copy(plotCenter(p.r, p.c, dim));
+      pl.hit.scale.set(hbScale, 1, hbScale);
       syncPlot(pl);
     });
     const d = state.decor || {};
-    setEstate(Number.isFinite(+state.level) ? +state.level : 1, d, state.decors);
+    setEstate(Number.isFinite(+state.level) ? +state.level : 1, d, state.decors, expanded, dim);
     if (Array.isArray(state.gallery)) {
       cur.gallery = state.gallery.slice(0, 24);
       cur.galOwner = String(state.galOwner || '我').slice(0, 8);
@@ -280,22 +305,24 @@ export function createWorld(K, look, opts = {}) {
   function chase(t, { sp = 'cat', gname = '守护宠', thief: thiefNick = '小偷', fine = 0, host = true } = {}) {
     if (S.chase && t < S.chase.tEnd) return false;
     const dim = cur.dim || 4;
+    const sx = cur.expanded ? EXPAND_SX : 1;
+    const sz = cur.expanded ? EXPAND_SZ : 1;
     const tgt = pickTarget();
     const tp = plotCenter(tgt.r, tgt.c, dim);
     const edge = fieldHalf(dim) + 0.38;
     const A = new THREE.Vector3(Math.max(tp.x + 0.62, edge), 0, tp.z);
     const tA = t + 0.35;
-    const C = new THREE.Vector3(3.6, 0, -2.5);
-    const flee = makePath([A, [3.1, -1.4], C, [4.3, -3.5], [4.6, -4.05]], 1.75, tA + 0.9);
+    const C = new THREE.Vector3(3.6 * sx, 0, -2.5 * sz);
+    const flee = makePath([A, [3.1 * sx, -1.4 * sz], C, [4.3 * sx, -3.5 * sz], [4.6 * sx, -4.05 * sz]], 1.75, tA + 0.9);
     const tCoin = flee.timeAtVertex(2);
     const pAlert = patrolPose(S.patrolT, t);
     const petStart = pAlert.pos;
     const detour = petStart.z > S.patrol.front - 0.6 && petStart.x < edge ? [[edge + 0.12, S.patrol.front - 0.25]] : [];
-    const chaseP = makePath([petStart, ...detour, A.clone().add(new THREE.Vector3(0.12, 0, 0.38)), [3.1, -1.4], C, [4.25, -3.45]], 1.5, tA + 0.95);
+    const chaseP = makePath([petStart, ...detour, A.clone().add(new THREE.Vector3(0.12, 0, 0.38)), [3.1 * sx, -1.4 * sz], C, [4.25 * sx, -3.45 * sz]], 1.5, tA + 0.95);
     const tPickup = chaseP.timeAtVertex(3 + detour.length);
     const tBark = chaseP.tEnd;
     const home = S.patrol.home;
-    const back = makePath([[4.25, -3.45], [3.9, -2.2], [home.x, home.z]], 0.6, tBark + 1.3);
+    const back = makePath([[4.25 * sx, -3.45 * sz], [3.9 * sx, -2.2 * sz], [home.x, home.z]], 0.6, tBark + 1.3);
     S.chase = {
       t0: t, ti: Number.isInteger(tgt.i) ? tgt.i : -1, tp, A, tA, flee, chaseP, back, tCoin, tPickup, tBark, pAlert,
       jump0: flee.tEnd, jump1: flee.tEnd + 0.75, tEnd: back.tEnd + 0.2, host,
@@ -432,15 +459,18 @@ export function createWorld(K, look, opts = {}) {
     }
     if (S.hover >= 0 && S.hover < nShow && !(plots[S.hover].st && plots[S.hover].st.locked)) {
       const g = plots[S.hover].group;
+      const rs = cur.dim >= 5 ? 0.92 : 1;
       ring.visible = true;
       ring.position.set(g.position.x, MOUND_TOP + 0.02 + plots[S.hover].lift, g.position.z);
+      ring.scale.setScalar(rs);
     } else ring.visible = false;
     const sel = st ? st.selected : -1;
     if (sel >= 0 && sel < nShow) {
       const g = plots[sel].group;
+      const rs = cur.dim >= 5 ? 0.92 : 1;
       selRing.visible = true;
       selRing.position.set(g.position.x, MOUND_TOP + 0.03 + plots[sel].lift, g.position.z);
-      selRing.scale.setScalar(1 + Math.sin(t * 4) * 0.03);
+      selRing.scale.setScalar(rs * (1 + Math.sin(t * 4) * 0.03));
     } else selRing.visible = false;
 
     // 看家萌宠
@@ -558,6 +588,9 @@ export function createWorld(K, look, opts = {}) {
     scene, S, hitboxes, apply, update, fx, chase, badgeAnchors, pops, busy,
     get petRest() { return !!S.petRest; },
     get petHousePos() { return PET_HOUSE; },
+    get hasAnimDecors() { return !!cur.hasAnimDecors; },
+    get grid() { return cur.dim || 4; },
+    get expanded() { return !!cur.expanded; },
     sky() {
       const SS = cur.S;
       if (!SS) return ['#bfe6ff', '#effaff'];

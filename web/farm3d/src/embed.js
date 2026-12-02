@@ -46,9 +46,12 @@ const FOV = 30;
 const VIEWS = {
   farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 2.6,
     far: 1.4, farTarget: new THREE.Vector3(0, 0.35, -0.95) },   // 往外最多再拉 1.4 倍，同时往后挪，房子风车整个进画面
+  farm5: { target: new THREE.Vector3(0, 0.35, 0.52), elev: 52, az: CAM_AZIMUTH * 0.8, r: 4.45, near: 0.45, pan: 3.6,
+    far: 1.55, farTarget: new THREE.Vector3(0, 0.35, -1.15) }, // 5×5 大浮岛扩建视角（4.5.0）
   gallery: { target: new THREE.Vector3(0, 1.0, 0.1), elev: 24, az: 0.22, r: 6.6, near: 0.5, pan: 3.0 },
 };
 let view = 'farm';
+let curFarmGrid = 4;
 let TARGET = VIEWS.farm.target.clone();
 const camera = new THREE.PerspectiveCamera(FOV, 680 / 436, 0.3, 400);
 
@@ -71,12 +74,15 @@ window.addEventListener('dragstart', (ev) => ev.preventDefault());
 const fcam = createFixedCam(camera, canvas, { onChange: () => poke() });
 
 let fitDist = 12;
+function activeViewSpec() {
+  return (view === 'farm' && world.grid >= 5) ? VIEWS.farm5 : VIEWS[view];
+}
 function computeFit(aspect) {
   const tanV = Math.tan((FOV * Math.PI / 180) / 2);
-  return (VIEWS[view].r / Math.min(tanV, tanV * aspect)) * 0.9;
+  return (activeViewSpec().r / Math.min(tanV, tanV * aspect)) * 0.9;
 }
 function resetView() {
-  const v = VIEWS[view];
+  const v = activeViewSpec();
   TARGET = v.target.clone();
   fcam.setView({ target: TARGET, elev: v.elev, az: v.az, fitDist, near: v.near, far: v.far, farTarget: v.farTarget, panRadius: v.pan });
   poke();
@@ -259,6 +265,7 @@ function applyChrome(state) {
 }
 
 // ---------------------------------------------------------------- 主循环
+let lastRenderStats = { calls: 0, triangles: 0 };
 function renderOnce(now) {
   const dt = Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
   lastNow = now;
@@ -266,6 +273,8 @@ function renderOnce(now) {
   const active = isActive(now);
   if (fcam.update(dt)) poke();
   world.update(t, dt, camera, active);
+  renderer.info.autoReset = false;
+  renderer.info.reset();
   if (view === 'gallery') {
     const g = world.gallery();
     g.update(t, camera);
@@ -277,6 +286,8 @@ function renderOnce(now) {
     look.setTilt();
     look.render(world.scene, camera, t);
   }
+  lastRenderStats = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+  renderer.info.autoReset = true;
   const sky = world.sky();
   stage.style.setProperty('--sky-a', sky[0]);
   stage.style.setProperty('--sky-b', sky[1]);
@@ -285,6 +296,7 @@ function renderOnce(now) {
   return active;
 }
 let lastFrame = 0;
+const IDLE_ANIM_MS = 115;   // 有特效/动态装饰时静止降频到 ~8.7 FPS（8-10 FPS），兼顾温馨观感与低功耗
 function frame(now) {
   raf = 0;
   if (paused) return;
@@ -292,7 +304,7 @@ function frame(now) {
   lastFrame = now;
   const active = renderOnce(now);
   if (active) raf = requestAnimationFrame(frame);
-  else timer = setTimeout(() => { timer = 0; frame(performance.now()); }, 1000);
+  else timer = setTimeout(() => { timer = 0; frame(performance.now()); }, world.hasAnimDecors ? IDLE_ANIM_MS : 1000);
 }
 
 // ---------------------------------------------------------------- 软件调用接口
@@ -302,6 +314,14 @@ window.MIYU3D = {
     if (!state || typeof state !== 'object') return;
     lastState = state;
     world.apply(state);
+    const ng = world.grid >= 5 ? 5 : 4;
+    if (ng !== curFarmGrid) {
+      curFarmGrid = ng;
+      if (view === 'farm') {
+        fitDist = computeFit(camera.aspect);
+        resetView();
+      }
+    }
     applyChrome(state);
     if (!paused && !raf && !timer) frame(performance.now());
     if (!readySent) {
@@ -326,6 +346,16 @@ window.MIYU3D = {
   },
   resetView,
   setView,
+  zoomBy(factor) { fcam.zoomBy(factor); poke(); },
+  stats() {
+    return {
+      calls: lastRenderStats.calls,
+      triangles: lastRenderStats.triangles,
+      grid: world.grid,
+      expanded: world.expanded,
+      hasAnimDecors: world.hasAnimDecors,
+    };
+  },
 };
 
 resize();

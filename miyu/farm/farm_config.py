@@ -98,11 +98,12 @@ def item_variant(item: dict) -> tuple[bool, list[str]]:
 
 
 RARITIES: tuple[tuple[str, str, str, int], ...] = (
-    ("common", "普通", "#868E96", 0),
-    ("uncommon", "优良", "#40C057", 1),
-    ("rare", "稀有", "#339AF0", 2),
-    ("epic", "史诗", "#9775FA", 3),
+    ("common",    "普通", "#868E96", 0),
+    ("uncommon",  "优良", "#40C057", 1),
+    ("rare",      "稀有", "#339AF0", 2),
+    ("epic",      "史诗", "#9775FA", 3),
     ("legendary", "传说", "#F59F00", 4),
+    ("mythic",    "神话", "#FF6B9D", 5),
 )
 RARITY_BY_ID: dict[str, tuple[str, str, str, int]] = {r[0]: r for r in RARITIES}
 
@@ -117,17 +118,32 @@ DURATION_TIERS: tuple[tuple[str, str, float, float, str], ...] = (
 )
 TIER_BY_ID: dict[str, tuple[str, str, float, float, str]] = {t[0]: t for t in DURATION_TIERS}
 
-# 地块数量按等级解锁: 9 块 (3×3) → 16 块 (4×4)
+# 地块数量按等级解锁: 9 块 (3×3) → 16 块 (4×4) → 25 块 (5×5，第 17~25 块需 Lv.34+ 且花金币开垦)
+LEGACY_MAX_PLOTS = 16
 PLOT_UNLOCK_LEVELS: tuple[int, ...] = (
     1, 1, 1, 1, 1, 1, 1, 1, 1,
     4, 8, 12, 16, 22, 28, 34,
+    34, 35, 35, 36, 37, 38, 39, 39, 40,
 )
+# 第 17~25 块（索引 16~24）需等级达标 + 金币逐块开垦；开垦第 17 块（索引 16）即触发大浮岛扩建
+PLOT_RECLAIM_SPECS: dict[int, tuple[int, int]] = {
+    16: (34,  35_000),
+    17: (35,  45_000),
+    18: (35,  55_000),
+    19: (36,  70_000),
+    20: (37,  85_000),
+    21: (38, 100_000),
+    22: (39, 120_000),
+    23: (39, 145_000),
+    24: (40, 175_000),
+}
 MAX_PLOTS = len(PLOT_UNLOCK_LEVELS)
 
 
 def plots_for_level(level: int) -> int:
+    """仅靠等级免费解锁的基础地块数（9~16 块）；第 17~25 块需另行花金币开垦。"""
     lv = max(1, min(FARM_MAX_LEVEL, int(level)))
-    return sum(1 for req in PLOT_UNLOCK_LEVELS if lv >= req)
+    return sum(1 for req in PLOT_UNLOCK_LEVELS[:LEGACY_MAX_PLOTS] if lv >= req)
 
 
 def xp_for_next_level(level: int) -> int:
@@ -283,8 +299,8 @@ SOILS: tuple[SoilSpec, ...] = (
              "租金 1.2× 种子价 · 加速 -10% · 解锁史诗作物与 10% 巨型"),
     SoilSpec("gold",      "金壤",     20, 2.5, 0.96, 0.18, 0.15, 4, "#E9B949", "#B8861E", "#FFF3BF",
              "租金 2.5× 种子价 · 加速 -15% · 解锁传说作物与 18% 巨型"),
-    SoilSpec("starlight", "星辉土",   30, 4.0, 0.99, 0.28, 0.20, 4, "#5E5CE6", "#3B399E", "#D0BFFF",
-             "租金 4.0× 种子价 · 加速 -20% · 99% 存活 + 28% 超高巨型率"),
+    SoilSpec("starlight", "星辉土",   30, 4.0, 0.99, 0.28, 0.20, 5, "#5E5CE6", "#3B399E", "#D0BFFF",
+             "租金 4.0× 种子价 · 加速 -20% · 99% 存活 + 28% 巨型率 · 专属解锁神话作物"),
 )
 SOIL_BY_ID: dict[str, SoilSpec] = {s.id: s for s in SOILS}
 SOIL_ORDER: tuple[str, ...] = tuple(s.id for s in SOILS)
@@ -355,14 +371,25 @@ BASE_CROPS: tuple[CropSpec, ...] = (
     _mk_crop("fig",         "琥珀无花果", "🫒", "epic",     30,  "black",   "standard", 20.0,  9.5, 4.2, "#9C36B5", "#51CF66", "berry"),
     _mk_crop("dragonfruit", "霞光火龙果", "🐉", "epic",     30,  "black",   "long",     37.0,  9.5, 4.2, "#F06595", "#69DB7C", "round"),
     # Tier 8: Lv.35 传说(金) — 标准 20m + 挂机 60m
-    _mk_crop("peach",       "琉璃仙桃",   "🍑", "legendary", 35, "gold",    "standard", 20.0, 10.5, 4.7, "#FFA8A8", "#51CF66", "round"),
-    _mk_crop("starfruit",   "星辉杨桃",   "⭐", "legendary", 35, "gold",    "idle",    60.0, 10.5, 4.7, "#FFE066", "#74C0FC", "star"),
+    _mk_crop("peach",           "琉璃仙桃",   "🍑", "legendary", 35, "gold",      "standard", 20.0, 10.5, 4.7, "#FFA8A8", "#51CF66", "round"),
+    _mk_crop("starfruit",       "星辉杨桃",   "⭐", "legendary", 35, "gold",      "idle",     60.0, 10.5, 4.7, "#FFE066", "#74C0FC", "star"),
+    # 4.5.0 新增 9 款常驻作物（4 款亲民日常 + 5 款高阶/星辉土神话；全部经 EV 校准 ≤ +5%）
+    _mk_crop("potato",          "奶香土豆",   "🥔", "common",     1, "normal",    "quick",     1.5,  4.8, 1.9, "#E6B87D", "#51CF66", "root"),
+    _mk_crop("pea",             "翠绿豌豆",   "🫛", "common",     5, "normal",    "standard", 12.0,  5.2, 2.1, "#69DB7C", "#2F9E44", "cluster"),
+    _mk_crop("pineapple",       "蜜糖菠萝",   "🍍", "uncommon",  12, "normal",    "long",     30.0,  6.2, 2.5, "#FCC419", "#37B24D", "ear"),
+    _mk_crop("avocado",         "奶油牛油果", "🥑", "rare",      18, "fertile",   "standard", 18.0,  7.0, 2.9, "#82C91E", "#2B8A3E", "berry"),
+    _mk_crop("mango",           "黄金芒果",   "🥭", "epic",      28, "black",     "standard", 20.0,  8.6, 3.7, "#FFB020", "#40C057", "berry"),
+    _mk_crop("clover_gold",     "黄金四叶草", "🍀", "mythic",    32, "starlight", "standard", 20.0,  9.8, 4.3, "#FFE066", "#51CF66", "flower"),
+    _mk_crop("crystal_cherry",  "水晶蓝樱",   "💎", "legendary", 35, "gold",      "long",     35.0, 10.5, 4.7, "#74C0FC", "#38D9A9", "cluster"),
+    _mk_crop("celestial_peony", "琉璃牡丹",   "🌸", "mythic",    38, "starlight", "standard", 22.0, 10.9, 4.9, "#FF9EC7", "#FFE066", "flower"),
+    _mk_crop("galaxy_fruit",    "银河星辰果", "🪐", "mythic",    40, "starlight", "idle",     50.0, 11.0, 5.0, "#9775FA", "#66D9E8", "star"),
 )
 
-# 过夜作物 2 种（Lv.10 与 Lv.25 解锁，8 小时，最低要求沃土）
+# 过夜作物 3 种（Lv.10 / Lv.25 沃土 + Lv.36 星辉土神话，8 小时）
 OVERNIGHT_CROPS: tuple[CropSpec, ...] = (
-    _mk_crop("moonbean",  "月光魔豆", "🫘", "uncommon", 10, "fertile", "overnight", 480.0, 6.2, 2.5, "#74C0FC", "#38D9A9", "cluster", pool="overnight"),
-    _mk_crop("starbloom", "梦境星兰", "🌌", "epic",     25, "fertile", "overnight", 480.0, 8.6, 3.7, "#B197FC", "#FFE066", "flower",  pool="overnight"),
+    _mk_crop("moonbean",   "月光魔豆",   "🫘", "uncommon", 10, "fertile",   "overnight", 480.0, 6.2, 2.5, "#74C0FC", "#38D9A9", "cluster", pool="overnight"),
+    _mk_crop("starbloom",  "梦境星兰",   "🌌", "epic",     25, "fertile",   "overnight", 480.0, 8.6, 3.7, "#B197FC", "#FFE066", "flower",  pool="overnight"),
+    _mk_crop("moon_lotus", "永夜月光莲", "🌙", "mythic",   36, "starlight", "overnight", 480.0, 8.9, 3.9, "#A5D8FF", "#B197FC", "flower",  pool="overnight"),
 )
 
 WEEKLY_POOL_CROPS: tuple[CropSpec, ...] = (
@@ -462,8 +489,19 @@ FARM_DECORS: tuple[dict, ...] = (
      "desc": "璀璨蓝紫条纹穹顶温室，夜晚星光透窗而出"},
     {"id": "sky_lanterns",   "name": "祈福孔明灯阵",   "ico": "🏮", "price": 360_000, "slot": "sky",
      "desc": "7 盏暖金孔明灯绕浮岛后空缓缓飘升闪烁"},
-    {"id": "ferris_wheel",   "name": "迷你摩天轮",     "ico": "🎡", "price": 480_000, "slot": "yard",
+    {"id": "ferris_wheel",   "name": "迷你摩天轮",     "ico": "🎡", "price": 480_000,   "slot": "yard",
      "desc": "后院正中压轴地标，8 座彩色轿厢匀速转动、夜亮星环"},
+    # 4.5.0 新增 5 件高阶温馨特效奇观装饰（零真光源，全自发光 + 粒子柔光）
+    {"id": "sakura_tree",    "name": "千年樱花许愿树", "ico": "🌸", "price": 680_000,   "slot": "yard",
+     "desc": "挂满暖金许愿签的大樱花树，全院飘洒柔和粉色花瓣雨"},
+    {"id": "rainbow_arch",   "name": "彩虹云桥光拱",   "ico": "🌈", "price": 950_000,   "slot": "yard",
+     "desc": "横跨田后的七彩柔光云朵彩虹桥，夜晚化作微光星彩带"},
+    {"id": "bubble_machine", "name": "复古泡泡花园机", "ico": "🫧", "price": 1_200_000, "slot": "yard",
+     "desc": "软陶铜色泡泡风车机，持续吐出七彩反光大肥皂泡飘向空中"},
+    {"id": "observatory",    "name": "星愿流星观测台", "ico": "🔭", "price": 1_600_000, "slot": "yard",
+     "desc": "圆顶黄铜望远镜小屋，夜晚定时划过温柔金色小流星"},
+    {"id": "fairy_treehouse","name": "浮空精灵树屋岛", "ico": "✨", "price": 2_200_000, "slot": "sky",
+     "desc": "悬浮在侧边云海的发光迷你精灵树屋与吊桥，飘出星光音符"},
 )
 FARM_DECOR_BY_ID: dict[str, dict] = {d["id"]: d for d in FARM_DECORS}
 LEGACY_DECOR_IDS: frozenset[str] = frozenset(d["id"] for d in FARM_DECORS if d.get("legacy"))
@@ -598,11 +636,18 @@ def iso_week_key(day: str | None = None) -> str:
     return f"{y}-W{w:02d}"
 
 
+# 4.5.0：周限定与合作订单抽签池锁定为 4.4.5 原始编号列表，确保新旧版本局域网同一周结果 100% 一致
+WEEKLY_CROP_POOL_IDS: tuple[str, ...] = ("mint", "sunflower", "lavender", "rose", "truffle", "lotus")
+COOP_ORDER_T1_IDS: tuple[str, ...] = ("radish", "bokchoy", "carrot", "turnip", "tomato", "corn")
+COOP_ORDER_T2_IDS: tuple[str, ...] = ("strawberry", "blueberry", "cherry", "pumpkin")
+COOP_ORDER_T3_IDS: tuple[str, ...] = ("grape", "melon", "fig", "dragonfruit", "peach", "starfruit")
+
+
 def weekly_crop_ids(day: str | None = None) -> tuple[str, str]:
-    """按 ISO 周数纯函数轮换 2 种本周限定作物（跨进程零偏差）。"""
+    """按 ISO 周数纯函数轮换 2 种本周限定作物（锁定原始抽签池，跨版本零偏差）。"""
     wk = iso_week_key(day)
     rng = random.Random(_seed_int(f"{wk}:weekly"))
-    picks = rng.sample([c.id for c in WEEKLY_POOL_CROPS], 2)
+    picks = rng.sample(list(WEEKLY_CROP_POOL_IDS), 2)
     return picks[0], picks[1]
 
 
@@ -665,16 +710,13 @@ def daily_forecast(day: str | None = None) -> dict:
 
 
 def weekly_coop_order(day: str | None = None) -> dict:
-    """按 ISO 周数纯函数生成本周办公室合作订单（3 项不同等级段作物目标）。"""
+    """按 ISO 周数纯函数生成本周办公室合作订单（锁定原始抽签池，跨版本 100% 一致）。"""
     wk = iso_week_key(day)
     rng = random.Random(_seed_int(f"{wk}:coop"))
-    t1 = [c.id for c in BASE_CROPS if c.unlock_lv <= 10]
-    t2 = [c.id for c in BASE_CROPS if 10 < c.unlock_lv <= 20]
-    t3 = [c.id for c in BASE_CROPS if 20 < c.unlock_lv <= 35]
     items = [
-        {"crop": rng.choice(t1), "target": 120},
-        {"crop": rng.choice(t2), "target": 80},
-        {"crop": rng.choice(t3), "target": 50},
+        {"crop": rng.choice(COOP_ORDER_T1_IDS), "target": 120},
+        {"crop": rng.choice(COOP_ORDER_T2_IDS), "target": 80},
+        {"crop": rng.choice(COOP_ORDER_T3_IDS), "target": 50},
     ]
     return {
         "week": wk,

@@ -35,9 +35,8 @@ def _js(name: str) -> str:
 
 class FarmDecor446Tests(unittest.TestCase):
     def test_version_and_21_decor_catalog(self):
-        self.assertEqual(version.VERSION, "4.4.6")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.4.6")
-        self.assertEqual(len(CFG.FARM_DECORS), 21)
+        self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
+        self.assertGreaterEqual(len(CFG.FARM_DECORS), 21)
         ids = [d["id"] for d in CFG.FARM_DECORS]
         self.assertEqual(len(ids), len(set(ids)))
         for did in OLD_8_IDS + NEW_13_IDS:
@@ -49,22 +48,23 @@ class FarmDecor446Tests(unittest.TestCase):
 
     def test_per_item_toggle_never_replaces_other_decors(self):
         m = FarmModel(now=T0)
-        m.gold = 10_000_000
-        # 原本同属 house 槽位的 4 件 + 原 prop 2 件 + 全部 13 件新装饰，全部买下同时摆出
+        m.gold = 30_000_000
+        # 原本同属 house 槽位的 4 件 + 原 prop 2 件 + 全部新装饰，全部买下同时摆出
+        total = len(CFG.FARM_DECORS)
         for d in CFG.FARM_DECORS:
             ok, _msg = m.buy_decor(d["id"], now=T0)
             self.assertTrue(ok, f"buy_decor failed for {d['id']}")
-        self.assertEqual(len(m.decor_owned), 21)
-        self.assertEqual(len(m.decor_active), 21)
+        self.assertEqual(len(m.decor_owned), total)
+        self.assertEqual(len(m.decor_active), total)
         for did in ("cottage", "fountain", "gold_mill", "star_house", "scarecrow", "waterwheel", "ferris_wheel", "hot_balloon"):
             self.assertTrue(m.is_decor_active(did))
 
-        # 单独收起一件，其余 20 件纹丝不动
+        # 单独收起一件，其余纹丝不动
         ok, msg = m.toggle_decor("ferris_wheel")
         self.assertTrue(ok)
         self.assertIn("收起", msg)
         self.assertFalse(m.is_decor_active("ferris_wheel"))
-        self.assertEqual(len(m.decor_active), 20)
+        self.assertEqual(len(m.decor_active), total - 1)
         self.assertTrue(m.is_decor_active("gold_mill"))
         self.assertTrue(m.is_decor_active("star_house"))
 
@@ -73,18 +73,18 @@ class FarmDecor446Tests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("摆出", msg)
         self.assertTrue(m.is_decor_active("ferris_wheel"))
-        self.assertEqual(len(m.decor_active), 21)
+        self.assertEqual(len(m.decor_active), total)
 
         # 未拥有装饰不能切换
         m2 = FarmModel(now=T0)
         ok, _ = m2.toggle_decor("ferris_wheel")
         self.assertFalse(ok)
 
-        # 场景状态带出全部 21 件
+        # 场景状态带出全部已摆出装饰（含 4.4.6 的 21 件）
         st = S3.scene_state(m, None, {"species": "cat", "name": "橘子", "level": 10},
                             now=T0, hover=-1, selected=-1, dark=False)
-        self.assertEqual(len(st["decors"]), 21)
-        self.assertEqual(set(st["decors"]), set(OLD_8_IDS + NEW_13_IDS))
+        self.assertEqual(len(st["decors"]), total)
+        self.assertTrue(set(OLD_8_IDS + NEW_13_IDS).issubset(set(st["decors"])))
 
     def test_old_save_preserves_owned_and_equipped_decors(self):
         # 模拟 4.4.5 旧存档：只有 decor_owned 和 decor_eq，没有 decor_active，还夹杂一个旧/损坏未知编号

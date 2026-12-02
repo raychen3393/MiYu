@@ -2,17 +2,19 @@
 // 农场等级 1–40 分 5 档：房子本体、围栏、小路、路灯和摆件一步步变豪华；商店买的装饰作为额外摆件。
 // 周边：低多边形起伏山丘、远山雪顶、外围树林与湖泊，配合远景雾气做出电影感纵深。
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CAM_AZIMUTH, TAU, rand, lerpHex } from './kit.js';
+import { CAM_AZIMUTH, TAU, rand, lerpHex, bakeStatic } from './kit.js';
+export { bakeStatic };
 import {
   buildCottage,
   buildFountain, buildGoldMill, buildStarHouse, buildWaterwheel, buildScarecrow, buildPetHouse, buildSign, buildTree,
-  buildBush, buildPond, buildLantern, buildHaystack,
+  buildBush, buildPond, buildLantern, buildHaystack, fieldHalf,
 } from './props.js';
+import { EXPAND_SX, EXPAND_SZ } from './island.js';
 import {
   buildBunting, buildFireflyJars, buildPinwheelBed, buildMushroomLamps, buildLuckyCat,
   buildSakuraTea, buildOnsenPool, buildCarousel, buildBeehive, buildCampTent,
   buildHotBalloon, buildSkyLanterns, buildFerrisWheel,
+  buildSakuraTree, buildRainbowArch, buildBubbleMachine, buildObservatory, buildFairyTreehouse,
 } from './decor-extra.js';
 
 export const TIERS = [
@@ -32,36 +34,6 @@ const FLAT = { x: 7.6, z: 6.6 };          // 农场平地范围（以外开始�
 
 function noise2(x, z) {
   return Math.sin(x * 0.21 + Math.sin(z * 0.13) * 1.7) * 0.5 + Math.sin(z * 0.17 + x * 0.07) * 0.5 + Math.sin((x + z) * 0.41) * 0.18;
-}
-
-// 静态物件合批：同材质的网格合并成一个，几百根栅栏 / 几十棵树只占几次绘制，弱显卡也跑得动
-export function bakeStatic(group) {
-  group.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
-  const buckets = new Map();
-  const drop = [];
-  group.traverse(o => {
-    if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.material.transparent) return;
-    const g = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
-    const key = o.material.uuid + '|' + Object.keys(g.attributes).sort().join(',') + (g.index ? '|i' : '|n');
-    if (!buckets.has(key)) buckets.set(key, { mat: o.material, list: [], cast: false });
-    const b = buckets.get(key);
-    b.list.push(g);
-    b.cast = b.cast || o.castShadow;
-    drop.push(o);
-  });
-  if (drop.length < 8) return group;
-  for (const o of drop) o.parent.remove(o);
-  for (const { mat, list, cast } of buckets.values()) {
-    const merged = mergeGeometries(list, false);
-    list.forEach(x => x.dispose());
-    if (!merged) continue;
-    const m = new THREE.Mesh(merged, mat);
-    m.castShadow = cast;
-    m.receiveShadow = true;
-    group.add(m);
-  }
-  return group;
 }
 
 // ---------------------------------------------------------------- 地形与远景
@@ -170,7 +142,7 @@ function prism(K, w, h, d) {
   });
 }
 
-function windowUnit(K, reg, w, h, frame = 0xffffff, shutter = null) {
+function windowUnit(K, reg, w, h, frame = 0xffffff, shutter = null, sharedGlass = null) {
   const g = new THREE.Group();
   if (shutter != null) {
     const sm = K.toon(shutter);
@@ -181,8 +153,11 @@ function windowUnit(K, reg, w, h, frame = 0xffffff, shutter = null) {
     }
   }
   g.add(K.mesh(K.box(w + 0.07, h + 0.07, 0.05, 0.015), K.toon(frame), 0, 0, 0));
-  const glass = K.toon(0x9ad7f5, { emissive: 0xffc46b, emissiveIntensity: 0, roughness: 0.3 }).clone();
-  reg.night(glass, 0, 1.6);
+  let glass = sharedGlass;
+  if (!glass) {
+    glass = K.toon(0x9ad7f5, { emissive: 0xffc46b, emissiveIntensity: 0, roughness: 0.3 }).clone();
+    reg.night(glass, 0, 1.6);
+  }
   g.add(K.mesh(K.box(w, h, 0.06, 0.01), glass, 0, 0, 0.004));
   g.add(K.mesh(K.box(w, 0.02, 0.07, 0.004), K.toon(frame), 0, 0, 0.01, { shadow: false }));
   g.add(K.mesh(K.box(0.02, h, 0.07, 0.004), K.toon(frame), 0, 0, 0.01, { shadow: false }));
@@ -216,6 +191,8 @@ const WALLS = {
 export function buildHouse(K, reg, spec) {
   const g = new THREE.Group();
   const anims = [];
+  const sharedGlass = K.toon(0x9ad7f5, { emissive: 0xffc46b, emissiveIntensity: 0, roughness: 0.3 }).clone();
+  reg.night(sharedGlass, 0, 1.6);
   const { w, d, floors = 1, wall = 'wood', roof = 'gable', roofCol = 0xc95a43, trim = 0xffffff } = spec;
   const W = WALLS[wall];
   const fh = 0.95;
@@ -235,11 +212,11 @@ export function buildHouse(K, reg, spec) {
     for (let i = 0; i < nWin; i++) {
       const x = -ww / 2 + ((i + 0.5) * ww) / nWin;
       if (f === 0 && Math.abs(x - (spec.doorX ?? 0)) < 0.35) continue;
-      const wu = windowUnit(K, reg, 0.3, 0.34, trim, spec.shutter ?? null);
+      const wu = windowUnit(K, reg, 0.3, 0.34, trim, spec.shutter ?? null, sharedGlass);
       wu.position.set(x, y0 + fh * 0.55, d / 2 + 0.02);
       g.add(wu);
     }
-    const sideW = windowUnit(K, reg, 0.28, 0.3, trim);
+    const sideW = windowUnit(K, reg, 0.28, 0.3, trim, null, sharedGlass);
     sideW.position.set(ww / 2 + 0.02, y0 + fh * 0.55, 0);
     sideW.rotation.y = Math.PI / 2;
     g.add(sideW);
@@ -268,7 +245,7 @@ export function buildHouse(K, reg, spec) {
     const dm = new THREE.Group();
     dm.add(K.mesh(K.box(0.5, 0.42, 0.4, 0.02), K.toon(W.col), 0, 0.21, 0));
     dm.add(K.mesh(prism(K, 0.62, 0.3, 0.46), rc, 0, 0.42, 0));
-    const wu = windowUnit(K, reg, 0.24, 0.22, trim);
+    const wu = windowUnit(K, reg, 0.24, 0.22, trim, null, sharedGlass);
     wu.position.set(0, 0.22, 0.21);
     dm.add(wu);
     dm.position.set(-w * 0.2, topY + 0.12, d * 0.18);
@@ -305,7 +282,7 @@ export function buildHouse(K, reg, spec) {
       tg.add(K.mesh(K.cyl(0.42, 0.46, th, 8), K.toon(W.col), 0, th / 2, 0));
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * TAU + 0.4;
-        const wu = windowUnit(K, reg, 0.18, 0.28, trim);
+        const wu = windowUnit(K, reg, 0.18, 0.28, trim, null, sharedGlass);
         wu.position.set(Math.sin(a) * 0.44, th - 0.45, Math.cos(a) * 0.44);
         wu.rotation.y = a;
         tg.add(wu);
@@ -381,10 +358,11 @@ const FENCE_LINES = [
   [[5.35, -4.35], [5.35, 3.55]],
 ];
 
-export function buildFence(K, tier) {
+export function buildFence(K, tier, sx = 1, sz = 1) {
   const g = new THREE.Group();
   const anims = [];
-  for (const [[x1, z1], [x2, z2]] of FENCE_LINES) {
+  for (const [[bx1, bz1], [bx2, bz2]] of FENCE_LINES) {
+    const x1 = bx1 * sx, z1 = bz1 * sz, x2 = bx2 * sx, z2 = bz2 * sz;
     const len = Math.hypot(x2 - x1, z2 - z1);
     const ang = Math.atan2(x2 - x1, z2 - z1);
     const mx = (x1 + x2) / 2;
@@ -446,19 +424,20 @@ export function buildFence(K, tier) {
 
 // ---------------------------------------------------------------- 小路
 const PATH_PTS = [[-3.35, -1.85], [-3.2, -1.25], [-3.05, -0.65], [-2.98, 0.0], [-2.98, 0.65], [-2.95, 1.3], [-2.88, 1.95], [-2.7, 2.55], [-2.3, 3.05], [-1.65, 3.3], [-0.95, 3.4], [-0.2, 3.45], [0.6, 3.45]];
-export function buildPath(K, tier) {
+export function buildPath(K, tier, sx = 1, sz = 1) {
   const g = new THREE.Group();
+  const pts = PATH_PTS.map(([x, z]) => [x * sx, z * sz]);
   if (tier === 0) {
     const dirt = K.toon(0xb08a5e);
-    PATH_PTS.forEach(([x, z], i) => g.add(K.mesh(K.sph(0.5, 8, 4), dirt, x, 0.0, z, { s: [0.55, 0.03, 0.45], r: [0, rand(i) * 3, 0] })));
+    pts.forEach(([x, z], i) => g.add(K.mesh(K.sph(0.5, 8, 4), dirt, x, 0.0, z, { s: [0.55, 0.03, 0.45], r: [0, rand(i) * 3, 0] })));
   } else if (tier === 1) {
     const st = [K.toon(0xd9d2c5), K.toon(0xc9c0b0)];
-    PATH_PTS.forEach(([x, z], i) => g.add(K.mesh(K.sph(0.5, 7, 4), st[i % 2], x + (rand(i) - 0.5) * 0.08, 0.01, z, { s: [0.42, 0.07, 0.34], r: [0, rand(i * 3) * 3, 0] })));
+    pts.forEach(([x, z], i) => g.add(K.mesh(K.sph(0.5, 7, 4), st[i % 2], x + (rand(i) - 0.5) * 0.08, 0.01, z, { s: [0.42, 0.07, 0.34], r: [0, rand(i * 3) * 3, 0] })));
   } else {
     const paver = [K.toon(tier >= 4 ? 0xf1ece2 : 0xd6cdbd), K.toon(tier >= 4 ? 0xe2d9c8 : 0xc4b9a6)];
-    for (let i = 0; i < PATH_PTS.length - 1; i++) {
-      const [x1, z1] = PATH_PTS[i];
-      const [x2, z2] = PATH_PTS[i + 1];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, z1] = pts[i];
+      const [x2, z2] = pts[i + 1];
       const len = Math.hypot(x2 - x1, z2 - z1);
       const a = Math.atan2(x2 - x1, z2 - z1);
       for (let k = 0; k < 3; k++) {
@@ -471,10 +450,15 @@ export function buildPath(K, tier) {
   return g;
 }
 
-// ---------------------------------------------------------------- 灯串
+// ---------------------------------------------------------------- 灯串（4 色共享材质 + 静态合批）
 function stringLights(K, reg, from, to, n = 14) {
   const g = new THREE.Group();
   const cols = [0xfff3bf, 0xffc9de, 0xc5f6fa, 0xffe066];
+  const bulbMats = cols.map(c => {
+    const m = K.toon(c, { emissive: c, emissiveIntensity: 0, noBrush: true }).clone();
+    reg.night(m, 0.05, 2.4);
+    return m;
+  });
   const wire = K.toon(0x343a40);
   const a = new THREE.Vector3(...from);
   const b = new THREE.Vector3(...to);
@@ -482,9 +466,7 @@ function stringLights(K, reg, from, to, n = 14) {
     const u = i / n;
     const p = a.clone().lerp(b, u);
     p.y -= Math.sin(u * Math.PI) * 0.35;
-    const m = K.toon(cols[i % 4], { emissive: cols[i % 4], emissiveIntensity: 0, noBrush: true }).clone();
-    reg.night(m, 0.05, 2.4);
-    g.add(K.mesh(K.sph(0.045, 6, 4), m, p.x, p.y, p.z, { shadow: false }));
+    g.add(K.mesh(K.sph(0.045, 6, 4), bulbMats[i % 4], p.x, p.y, p.z, { shadow: false }));
     if (i < n) {
       const q = a.clone().lerp(b, (i + 0.5) / n);
       q.y -= Math.sin(((i + 0.5) / n) * Math.PI) * 0.35;
@@ -578,127 +560,149 @@ function bridgePond(K) {
 }
 
 // ---------------------------------------------------------------- 装配
-// 位置都在农场平地内，避开 16 块地（x∈[-2.4,2.4], z∈[-2.1,2.7]）和镜头前方
-export function buildEstate(K, reg, tier, decor = {}) {
+// 位置都在农场平地内，单套坐标；扩建大浮岛（5×5）时外围坐标按 (EXPAND_SX, EXPAND_SZ) 等比外扩
+export function buildEstate(K, reg, tier, decor = {}, { expanded = false, dim = 4 } = {}) {
+  const sx = expanded ? EXPAND_SX : 1;
+  const sz = expanded ? EXPAND_SZ : 1;
   const g = new THREE.Group();
+  const staticBatch = new THREE.Group();
+  g.add(staticBatch);
   const anim = [];
   const bill = [];
   const lamps = [];
-  const add = (o, x, z, ry = 0, s = 1) => {
+  const add = (o, x, z, ry = 0, s = 1, bake = false) => {
     o.position.set(x, o.position.y, z);
     o.rotation.y = ry;
     if (s !== 1) o.scale.multiplyScalar(s);
-    g.add(o);
+    (bake ? staticBatch : g).add(o);
     if (o.userData.anim) anim.push(o.userData.anim);
     if (o.userData.billboards) bill.push(...o.userData.billboards);
     return o;
   };
+  const addS = (o, x, z, ry = 0, s = 1) => add(o, x * sx, z * sz, ry, s, !o.userData.anim);
   const hs = HOUSE_SPECS[tier];
-  add(buildHouse(K, reg, hs), tier >= 4 ? -3.55 : -3.7, tier >= 3 ? -3.05 : -2.85, 0.5);
+  // 房子只有透明烟雾球参与动画，不透明墙瓦窗框安全合批
+  add(buildHouse(K, reg, hs), (tier >= 4 ? -3.55 : -3.7) * sx, (tier >= 3 ? -3.05 : -2.85) * sz, 0.5, 1, true);
   // 原木栅栏 / 石板小路：3D 里提前启用下一档围栏/小路样式；满档（Lv.31+）额外点缀花藤/金边
   const fenceTier = decor.fence_wood ? Math.min(4, tier + 1) : tier;
   const pathTier = decor.path_stone ? Math.min(4, tier + 1) : tier;
-  add(bakeStatic(buildFence(K, fenceTier)), 0, 0);
-  add(bakeStatic(buildPath(K, pathTier)), 0, 0);
+  add(buildFence(K, fenceTier, sx, sz), 0, 0, 0, 1, true);
+  add(buildPath(K, pathTier, sx, sz), 0, 0, 0, 1, true);
   if (decor.fence_wood && tier >= 4) {
     const vineM = K.toon(0x52a854);
     const flCols = [0xff8fa3, 0xffe066, 0xffffff, 0xc7a4ff];
     const garlands = new THREE.Group();
-    for (let i = 0; i < 16; i++) {
-      const x = -4.8 + (i / 15) * 9.6;
-      garlands.add(K.mesh(K.sph(0.085, 7, 5), vineM, x, 0.78 + Math.sin(i * 1.4) * 0.06, -4.28));
-      if (i % 2 === 0) garlands.add(K.mesh(K.sph(0.05, 6, 4), K.toon(flCols[(i / 2) % 4]), x, 0.84, -4.24, { shadow: false }));
+    const nG = expanded ? 20 : 16;
+    for (let i = 0; i < nG; i++) {
+      const x = (-4.8 + (i / (nG - 1)) * 9.6) * sx;
+      garlands.add(K.mesh(K.sph(0.085, 7, 5), vineM, x, 0.78 + Math.sin(i * 1.4) * 0.06, -4.28 * sz));
+      if (i % 2 === 0) garlands.add(K.mesh(K.sph(0.05, 6, 4), K.toon(flCols[(i / 2) % 4]), x, 0.84, -4.24 * sz, { shadow: false }));
     }
-    add(bakeStatic(garlands), 0, 0);
+    add(garlands, 0, 0, 0, 1, true);
   }
   if (decor.path_stone && tier >= 4) {
     const goldEdge = K.toon(0xffcf52, { roughness: 0.32 });
     const trim = new THREE.Group();
     for (let i = 0; i < PATH_PTS.length; i += 2) {
       const [px, pz] = PATH_PTS[i];
-      trim.add(K.mesh(K.sph(0.055, 6, 4), goldEdge, px + 0.36, 0.05, pz, { s: [1, 0.65, 1] }));
-      trim.add(K.mesh(K.sph(0.055, 6, 4), goldEdge, px - 0.36, 0.05, pz, { s: [1, 0.65, 1] }));
+      trim.add(K.mesh(K.sph(0.055, 6, 4), goldEdge, px * sx + 0.36, 0.05, pz * sz, { s: [1, 0.65, 1] }));
+      trim.add(K.mesh(K.sph(0.055, 6, 4), goldEdge, px * sx - 0.36, 0.05, pz * sz, { s: [1, 0.65, 1] }));
     }
-    add(bakeStatic(trim), 0, 0);
+    add(trim, 0, 0, 0, 1, true);
   }
-  const sign = add(buildSign(K), -2.55, 3.8, 0.62);
-  add(buildPetHouse(K), 3.85, -0.85, -0.64);
+  const sign = add(buildSign(K), -2.55 * sx, 3.8 * sz, 0.62, 1, false);
+  addS(buildPetHouse(K), 3.85, -0.85, -0.64);
   // 树木与花丛：低档更野，高档修剪整齐
-  add(buildTree(K, 1, 1, 0xff6b6b), 4.55, -3.35);
-  add(buildTree(K, 0.8, 2), -4.9, -3.9);
-  add(buildTree(K, 0.72, 3, 0xffa94d), 4.85, 3.0);
-  add(buildBush(K, 1, 0xff8fa3), 2.35, 4.45);
-  add(buildBush(K, 2, 0xffd43b), 3.75, 4.1, 0.4);
+  addS(buildTree(K, 1, 1, 0xff6b6b), 4.55, -3.35);
+  addS(buildTree(K, 0.8, 2), -4.9, -3.9);
+  addS(buildTree(K, 0.72, 3, 0xffa94d), 4.85, 3.0);
+  addS(buildBush(K, 1, 0xff8fa3), 2.35, 4.45);
+  addS(buildBush(K, 2, 0xffd43b), 3.75, 4.1, 0.4);
   if (tier === 0) {
-    add(buildHaystack(K), 2.1, -3.25, 0.3);
+    addS(buildHaystack(K), 2.1, -3.25, 0.3);
     const stump = new THREE.Group();
     stump.add(K.mesh(K.cyl(0.18, 0.22, 0.22, 7), K.toon(0x8a6a48), 0, 0.11, 0));
     stump.add(K.mesh(K.cyl(0.17, 0.17, 0.02, 7), K.toon(0xd9b98a), 0, 0.23, 0));
-    add(stump, -4.6, 1.6);
-    add(buildScarecrow(K), -3.7, 1.0, 0.6, 0.9);
+    addS(stump, -4.6, 1.6);
+    addS(buildScarecrow(K), -3.7, 1.0, 0.6, 0.9);
   }
-  if (tier >= 1 && tier < 4) add(buildPond(K), -4.15, 2.95);
+  if (tier >= 1 && tier < 4) addS(buildPond(K), -4.15, 2.95);
   if (tier >= 1) {
-    add(mailbox(K), -2.1, 4.25, 0.4);
+    addS(mailbox(K), -2.1, 4.25, 0.4);
     // 干草堆随档位智能挪位，避免与水井 / 凉亭 / 旋转木马重叠穿模
-    if (tier === 1) add(buildHaystack(K), 2.1, -3.25, 0.3);
-    else add(buildHaystack(K), 4.88, -2.72, -0.45, 0.78);
+    if (tier === 1) addS(buildHaystack(K), 2.1, -3.25, 0.3);
+    else addS(buildHaystack(K), 4.88, -2.72, -0.45, 0.78);
   }
   if (tier >= 2) {
-    add(arch(K), -2.97, -0.3, 0);   // 跨在通往房子的小路上，不挡菜地
+    addS(arch(K), -2.97, -0.3, 0);   // 跨在通往房子的小路上，不挡菜地
     // 水井在 Lv.31+ 避开凉亭与摩天轮位置，绝不重叠
-    add(well(K), tier >= 4 ? 0.48 : 2.15, tier >= 4 ? -3.08 : -3.3, 0.3);
+    addS(well(K), tier >= 4 ? 0.48 : 2.15, tier >= 4 ? -3.08 : -3.3, 0.3);
     // 院子长椅挪到池塘旁小路边，彻底避开花园水车 (-4.85, 0.55)
-    add(bench(K), -3.85, 1.62, Math.PI / 2 + 0.15);
+    addS(bench(K), -3.85, 1.62, Math.PI / 2 + 0.15);
   }
   if (tier >= 3) {
-    add(buildFountain(K, reg), -1.45, -3.3, 0, 0.85);
-    g.add(stringLights(K, reg, [-5.3, 1.05, -4.3], [5.3, 1.05, -4.3], 22));
-    add(buildBush(K, 4, 0xffffff), -0.4, 4.45, -0.2);
+    addS(buildFountain(K, reg), -1.45, -3.3, 0, 0.85);
+    staticBatch.add(stringLights(K, reg, [-5.3 * sx, 1.05, -4.3 * sz], [5.3 * sx, 1.05, -4.3 * sz], 22));
+    addS(buildBush(K, 4, 0xffffff), -0.4, 4.45, -0.2);
   }
   if (tier >= 4) {
-    add(bridgePond(K), -4.15, 2.95);
-    add(gazebo(K, reg), 2.35, -3.45, 0, 0.9);
-    add(statue(K), 0.7, 4.55, 0.6);
-    g.add(stringLights(K, reg, [-5.3, 1.1, -4.3], [-5.3, 1.1, 3.4], 18));
-    g.add(stringLights(K, reg, [5.3, 1.1, -4.3], [5.3, 1.1, 3.4], 18));
+    addS(bridgePond(K), -4.15, 2.95);
+    addS(gazebo(K, reg), 2.35, -3.45, 0, 0.9);
+    addS(statue(K), 0.7, 4.55, 0.6);
+    staticBatch.add(stringLights(K, reg, [-5.3 * sx, 1.1, -4.3 * sz], [-5.3 * sx, 1.1, 3.4 * sz], 18));
+    staticBatch.add(stringLights(K, reg, [5.3 * sx, 1.1, -4.3 * sz], [5.3 * sx, 1.1, 3.4 * sz], 18));
   }
   // 路灯：数量随等级增加；只有前 4 盏带真实点光源（照亮周围），其余只发光，控制性能
   const lampSpots = [[-3.55, -1.5], [-2.95, 3.35], [3.05, 3.2], [-2.9, 0.6], [3.2, -2.3], [-5.0, -1.8], [0.2, -3.6], [4.8, 1.2]];
   const nLamps = [0, 2, 4, 6, 8][tier];
   for (let i = 0; i < nLamps; i++) {
-    const L = add(buildLantern(K, reg, { light: i < 4 }), lampSpots[i][0], lampSpots[i][1]);
+    const L = addS(buildLantern(K, reg, { light: i < 4 }), lampSpots[i][0], lampSpots[i][1]);
     lamps.push(L);
   }
-  // 商店装饰 → 全部按件独立摆放（21 件全开互不重叠、全等级可见、零真光源）
+  // 商店装饰 → 全部按件独立摆放（26 件全开互不重叠、全等级可见、零真光源）
   if (decor.fountain) {
-    if (tier < 3) add(buildFountain(K, reg), -1.45, -3.3, 0, 0.8);
-    else add(buildFountain(K, reg), -3.82, 0.62, 0, 0.56);   // Lv.21+ 挪到左院草坪（水车与小路之间），彻底避开右后凉亭
+    if (tier < 3) addS(buildFountain(K, reg), -1.45, -3.3, 0, 0.8);
+    else addS(buildFountain(K, reg), -3.82, 0.62, 0, 0.56);   // Lv.21+ 挪到左院草坪（水车与小路之间），彻底避开右后凉亭
   }
-  if (decor.gold_mill) add(buildGoldMill(K, reg), 1.25, -3.72, 0.32, 0.78);
-  if (decor.star_house) add(buildStarHouse(K, reg), 4.52, 1.25, -0.5, 0.58);
-  if (decor.cottage) add(buildCottage(K, reg, { thatch: false }), 4.68, 0.05, -0.45, 0.48);
-  if (decor.waterwheel) add(buildWaterwheel(K), -4.85, 0.55, 0.66);
-  if (decor.scarecrow) add(buildScarecrow(K), 3.08, 1.05, -0.45, 0.78);
+  if (decor.gold_mill) addS(buildGoldMill(K, reg), 1.25, -3.72, 0.32, 0.78);
+  if (decor.star_house) addS(buildStarHouse(K, reg), 4.52, 1.25, -0.5, 0.58);
+  if (decor.cottage) addS(buildCottage(K, reg, { thatch: false }), 4.68, 0.05, -0.45, 0.48);
+  if (decor.waterwheel) addS(buildWaterwheel(K), -4.85, 0.55, 0.66);
+  if (decor.scarecrow) addS(buildScarecrow(K), 3.08, 1.05, -0.45, 0.78);
 
-  // 新增 13 件软陶可见装饰
-  if (decor.bunting) add(buildBunting(K, reg), 0, -2.42, 0, 1);
-  if (decor.firefly_jars) add(buildFireflyJars(K, reg), 0, 0, 0, 1);
-  if (decor.pinwheel_bed) add(buildPinwheelBed(K), -1.35, 3.82, 0.22, 0.9);
-  if (decor.mushroom_lamps) add(buildMushroomLamps(K, reg), 2.65, 3.12, -0.25, 0.92);
-  if (decor.lucky_cat) add(buildLuckyCat(K), -0.18, 3.62, 0.28, 0.9);
-  if (decor.sakura_tea) add(buildSakuraTea(K), 3.55, 2.22, -0.35, 0.84);
-  if (decor.onsen_pool) add(buildOnsenPool(K, reg), -4.72, -0.78, 0.3, 0.92);
-  if (decor.carousel) add(buildCarousel(K, reg), 3.95, -2.05, -0.2, 0.78);
-  if (decor.beehive) add(buildBeehive(K), -3.78, 3.88, 0.42, 0.95);
-  if (decor.camp_tent) add(buildCampTent(K, reg), 1.38, 3.55, -0.35, 0.82);
+  // 4.4.6 新增 13 件软陶可见装饰（紧贴田边的彩旗和萤火罐随 4×4 / 5×5 自适应宽度）
+  const fh = fieldHalf(dim);
+  if (decor.bunting) {
+    if (dim >= 5) add(buildBunting(K, reg, fh + 0.08), 0, 0.3 - fh - 0.36, 0, 1);
+    else add(buildBunting(K, reg), 0, -2.42, 0, 1);
+  }
+  if (decor.firefly_jars) {
+    if (dim >= 5) add(buildFireflyJars(K, reg, fh + 0.42, 0.3 - fh - 0.32, 0.3 + fh + 0.32), 0, 0, 0, 1);
+    else add(buildFireflyJars(K, reg), 0, 0, 0, 1);
+  }
+  if (decor.pinwheel_bed) addS(buildPinwheelBed(K), -1.35, 3.82, 0.22, 0.9);
+  if (decor.mushroom_lamps) addS(buildMushroomLamps(K, reg), 2.65, 3.12, -0.25, 0.92);
+  if (decor.lucky_cat) addS(buildLuckyCat(K), -0.18, 3.62, 0.28, 0.9);
+  if (decor.sakura_tea) addS(buildSakuraTea(K), 3.55, 2.22, -0.35, 0.84);
+  if (decor.onsen_pool) addS(buildOnsenPool(K, reg), -4.72, -0.78, 0.3, 0.92);
+  if (decor.carousel) addS(buildCarousel(K, reg), 3.95, -2.05, -0.2, 0.78);
+  if (decor.beehive) addS(buildBeehive(K), -3.78, 3.88, 0.42, 0.95);
+  if (decor.camp_tent) addS(buildCampTent(K, reg), 1.38, 3.55, -0.35, 0.82);
   if (decor.hot_balloon) {
     const hb = buildHotBalloon(K, reg);
     hb.position.y = 1.35;
-    add(hb, 3.55, -4.65, -0.35, 0.95);
+    addS(hb, 3.55, -4.65, -0.35, 0.95);
   }
-  if (decor.sky_lanterns) add(buildSkyLanterns(K, reg), 2.2, -5.0, 0, 1.0);
-  if (decor.ferris_wheel) add(buildFerrisWheel(K, reg), -0.45, -4.08, 0.18, 0.88);
+  if (decor.sky_lanterns) addS(buildSkyLanterns(K, reg), 2.2, -5.0, 0, 1.0);
+  if (decor.ferris_wheel) addS(buildFerrisWheel(K, reg), -0.45, -4.08, 0.18, 0.88);
+
+  // 4.5.0 新增 5 件高阶温馨特效装饰（彩虹云桥与流星在 52° 默认视角清晰可见，精灵树屋低悬右后云海边缘）
+  if (decor.sakura_tree) addS(buildSakuraTree(K, reg), 5.05, -1.55, -0.35, 0.9);
+  if (decor.rainbow_arch) add(buildRainbowArch(K, reg, expanded ? 2.38 : 1.92), 0, expanded ? -3.28 : -2.62, 0, 1);
+  if (decor.bubble_machine) addS(buildBubbleMachine(K, reg), 0.62, 3.72, -0.28, 0.9);
+  if (decor.observatory) addS(buildObservatory(K, reg), -5.82, -0.25, 0.12, 0.92);
+  if (decor.fairy_treehouse) addS(buildFairyTreehouse(K, reg), 5.05, -4.95, 2.25, 0.92);
+  bakeStatic(staticBatch, 4);
   g.userData.anim = (t) => anim.forEach(fn => fn(t));
   g.userData.billboards = bill;
   g.userData.sign = sign;

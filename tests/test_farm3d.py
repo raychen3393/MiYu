@@ -148,6 +148,7 @@ class BridgeMessageTests(unittest.TestCase):
     def test_accepts_whitelisted_messages(self):
         self.assertEqual(S3.parse_bridge_message(self.m({"t": "hover", "i": -1})), {"t": "hover", "i": -1})
         self.assertEqual(S3.parse_bridge_message(self.m({"t": "click", "i": 15})), {"t": "click", "i": 15})
+        self.assertEqual(S3.parse_bridge_message(self.m({"t": "click", "i": 24})), {"t": "click", "i": 24})
         self.assertEqual(S3.parse_bridge_message(self.m({"t": "quick", "act": "harvest"})), {"t": "quick", "act": "harvest"})
         self.assertEqual(S3.parse_bridge_message(self.m({"t": "wheel", "d": -3.5})), {"t": "wheel", "d": -1})
         self.assertEqual(S3.parse_bridge_message(self.m({"t": "ready", "webgl": 1})), {"t": "ready", "webgl": True})
@@ -157,7 +158,7 @@ class BridgeMessageTests(unittest.TestCase):
     def test_rejects_everything_else(self):
         bad = [
             None, 123, "", "hello", "MIYU3D:", "MIYU3D:{", "MIYU3D:[1,2]", "miyu3d:" + json.dumps({"t": "lost"}),
-            self.m({"t": "eval", "code": "x"}), self.m({"t": "click", "i": 16}), self.m({"t": "click", "i": -1}),
+            self.m({"t": "eval", "code": "x"}), self.m({"t": "click", "i": 25}), self.m({"t": "click", "i": -1}),
             self.m({"t": "click", "i": True}), self.m({"t": "click", "i": "3"}), self.m({"t": "hover", "i": 2.0}),
             self.m({"t": "quick", "act": "delete_all"}), self.m({"t": "quick"}), self.m({"t": "wheel", "d": "1"}),
             S3.BRIDGE_PREFIX + '{"t":"wheel","d":NaN}', self.m({"t": "error", "msg": "y" * 5000}),

@@ -1,6 +1,6 @@
 // 萌宠小农场 3D 卡通资产 · 地台、土地、装饰与环境
 import * as THREE from 'three';
-import { CAM_DIR, TAU, hex, lerpHex, rand } from './kit.js';
+import { CAM_DIR, TAU, hex, lerpHex, rand, bakeStatic } from './kit.js';
 
 // 与 farm_config.SOILS 一致：顶面 / 侧面 / 高光
 export const SOILS = {
@@ -18,13 +18,15 @@ export const DECORS = {
   prop: [['waterwheel', '花园水车'], ['scarecrow', '呆萌稻草人']],
 };
 
-export const FIELD = { pitch: 1.12, z0: 0.3 };
-// 行列 → 地块中心；dim = 3（前 9 块）或 4（扩到 16 块）
+export const FIELD = { pitch: 1.12, pitch5: 1.06, z0: 0.3 };
+export function pitchFor(dim = 4) { return dim >= 5 ? FIELD.pitch5 : FIELD.pitch; }
+// 行列 → 地块中心；dim = 3（前 9 块）、4（16 块）或 5（扩建 25 块）
 export function plotCenter(r, c, dim = 4) {
   const o = (dim - 1) / 2;
-  return new THREE.Vector3((c - o) * FIELD.pitch, 0, FIELD.z0 + (r - o) * FIELD.pitch);
+  const p = pitchFor(dim);
+  return new THREE.Vector3((c - o) * p, 0, FIELD.z0 + (r - o) * p);
 }
-export function fieldHalf(dim = 4) { return (dim * FIELD.pitch) / 2; }
+export function fieldHalf(dim = 4) { return (dim * pitchFor(dim)) / 2; }
 
 const GRASS = 0x8ccb5e;
 const GRASS_DARK = 0x6fb24a;
@@ -89,7 +91,7 @@ export function buildFieldBed(K, dim = 4) {
     g.add(K.mesh(K.box(0.2, 0.16, 0.2, 0.05), K.toon(WOOD_DARK), cx + x * (half + 0.13), 0.08, cz + z * (half + 0.13)));
     g.add(K.mesh(K.sph(0.02, 6, 5), nail, cx + x * (half + 0.13), 0.17, cz + z * (half + 0.13), { shadow: false }));
   }
-  return g;
+  return bakeStatic(g, 4);
 }
 
 // ---------------------------------------------------------------- 土包
@@ -144,7 +146,7 @@ export function buildMound(K, soilId, { locked = false, lockLv = 25, watered = f
     }
     g.userData.twinkle = true;
   }
-  return g;
+  return bakeStatic(g, 4);
 }
 
 // ---------------------------------------------------------------- 通用小件

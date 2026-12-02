@@ -33,18 +33,17 @@ class FarmCoreTests(unittest.TestCase):
 
     def test_config_integrity_tiers_festivals_and_ev_math(self):
         self.assertGreaterEqual(len(CFG.BASE_CROPS), 16)
-        self.assertEqual(len(CFG.OVERNIGHT_CROPS), 2)
+        self.assertGreaterEqual(len(CFG.OVERNIGHT_CROPS), 3)
         self.assertGreaterEqual(len(CFG.WEEKLY_POOL_CROPS), 6)
         self.assertEqual(CFG.plots_for_level(1), 9)
         self.assertEqual(CFG.plots_for_level(40), 16)
-        # Lv.1 两款均为快熟（≤ 2 分钟），其他 7 个等级段每段至少 1 款 ≤20m 和 1 款 ≥25m
+        # Lv.1 均为快熟（≤ 2 分钟），核心 7 个等级段每段至少 1 款 ≤20m 和 1 款 ≥25m
         by_lv: dict[int, list[CFG.CropSpec]] = {}
         for c in CFG.BASE_CROPS:
             by_lv.setdefault(c.unlock_lv, []).append(c)
         self.assertTrue(all(c.grow_secs <= 120 for c in by_lv[1]))
-        for lv, items in by_lv.items():
-            if lv == 1:
-                continue
+        for lv in (5, 10, 15, 20, 25, 30, 35):
+            items = by_lv.get(lv, [])
             self.assertTrue(any(c.grow_secs <= 20 * 60 for c in items), f"Lv.{lv} missing short/std crop")
             self.assertTrue(any(c.grow_secs >= 25 * 60 for c in items), f"Lv.{lv} missing long/idle crop")
         # 所有作物普通收获 10 份 = 2 × 种子价

@@ -6,5 +6,5 @@ if not exist ".venv\Scripts\python.exe" (
     pause
     exit /b 1
 )
-".venv\Scripts\python.exe" -m unittest tests.test_core tests.test_gui_logic tests.test_gomoku tests.test_duck tests.test_spy tests.test_stream tests.test_v30 tests.test_farm tests.test_farm3d tests.test_farm44 tests.test_v441 tests.test_v444 tests.test_v446 tests.test_td30 tests.test_pvz30 tests.test_merge30 tests.test_cloud30 -v
+".venv\Scripts\python.exe" -m unittest tests.test_core tests.test_gui_logic tests.test_gomoku tests.test_duck tests.test_spy tests.test_stream tests.test_v30 tests.test_farm tests.test_farm3d tests.test_farm44 tests.test_v441 tests.test_v444 tests.test_v446 tests.test_v450 tests.test_td30 tests.test_pvz30 tests.test_merge30 tests.test_cloud30 -v
 pause

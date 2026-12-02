@@ -1,6 +1,37 @@
 // 萌宠小农场 3D 资产 · 共用建模工具（升级版：支持 Stylized Low Poly 雕刻冷暖面着色 + 真实 3D 弯月）
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// 静态物件合批：同材质、同阴影标记的静态不透明网格合并成一个，大幅降低 DrawCall
+export function bakeStatic(group, minCount = 4) {
+  group.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const buckets = new Map();
+  const drop = [];
+  const tmpM = new THREE.Matrix4();
+  group.traverse(o => {
+    if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.material.transparent) return;
+    if (o.userData.twinkle != null || o.userData.noBake || o.userData.billboard) return;
+    const g = o.geometry.clone().applyMatrix4(tmpM.multiplyMatrices(inv, o.matrixWorld));
+    const key = o.material.uuid + '|' + Object.keys(g.attributes).sort().join(',') + (g.index ? '|i' : '|n') + (o.castShadow ? '|c1' : '|c0');
+    if (!buckets.has(key)) buckets.set(key, { mat: o.material, list: [], cast: o.castShadow });
+    buckets.get(key).list.push(g);
+    drop.push(o);
+  });
+  if (drop.length < minCount) return group;
+  for (const o of drop) o.parent.remove(o);
+  for (const { mat, list, cast } of buckets.values()) {
+    const merged = mergeGeometries(list, false);
+    list.forEach(x => x.dispose());
+    if (!merged) continue;
+    const m = new THREE.Mesh(merged, mat);
+    m.castShadow = cast;
+    m.receiveShadow = true;
+    group.add(m);
+  }
+  return group;
+}
 
 export const CAM_AZIMUTH = 38 * Math.PI / 180;
 export const CAM_DIR = new THREE.Vector3(Math.sin(CAM_AZIMUTH), 0, Math.cos(CAM_AZIMUTH));

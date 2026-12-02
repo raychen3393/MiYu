@@ -34,11 +34,14 @@ def fmt_secs(sec: float) -> str:
 
 
 def plot_rc(idx: int) -> tuple[int, int]:
-    """地块序号 → 行列：前 9 块是 3×3，第 10~16 块沿右侧与底部扩成 4×4。"""
+    """地块序号 → 行列：前 9 块是 3×3，第 10~16 块扩成 4×4，第 17~25 块扩成 5×5。"""
     if idx < 9:
         return idx // 3, idx % 3
-    ring = ((0, 3), (1, 3), (2, 3), (3, 0), (3, 1), (3, 2), (3, 3))
-    return ring[idx - 9]
+    if idx < 16:
+        ring4 = ((0, 3), (1, 3), (2, 3), (3, 0), (3, 1), (3, 2), (3, 3))
+        return ring4[idx - 9]
+    ring5 = ((0, 4), (1, 4), (2, 4), (3, 4), (4, 0), (4, 1), (4, 2), (4, 3), (4, 4))
+    return ring5[idx - 16]
 
 
 def active_unlocked(model, visit_snap: dict | None) -> int:
@@ -52,6 +55,8 @@ def active_unlocked(model, visit_snap: dict | None) -> int:
 
 
 def shown_plots(unlocked: int) -> int:
+    if unlocked > 16:
+        return min(CFG.MAX_PLOTS, 25)
     return min(CFG.MAX_PLOTS, 16 if unlocked > 9 else 9)
 
 
@@ -256,6 +261,8 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
         item: dict = {"i": idx, "r": r, "c": c}
         if idx >= unlocked:
             item.update({"locked": True, "lockLv": int(CFG.PLOT_UNLOCK_LEVELS[idx]), "soil": "normal"})
+            if idx in CFG.PLOT_RECLAIM_SPECS:
+                item["reclaimCost"] = int(CFG.PLOT_RECLAIM_SPECS[idx][1])
             plots.append(item)
             continue
         if visit_snap is not None:
@@ -308,7 +315,8 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
     weather = str(fc.get("weather_id") or "sunny")
     q = quick_action(model, visit_snap, now, rem_daily_steal)
     return {
-        "grid": 4 if unlocked > 9 else 3,
+        "grid": 5 if unlocked > 16 else (4 if unlocked > 9 else 3),
+        "expanded": unlocked > 16,
         "visit": visit_snap is not None,
         "plots": plots,
         "decor": {

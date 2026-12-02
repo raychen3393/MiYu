@@ -8,11 +8,10 @@ const WOOD_DARK = 0x8a5a3b;
 const CREAM = 0xfff1d6;
 
 // 1) 🚩 庆典三角彩旗（菜地正后方两根木杆拉起垂弧彩旗，默认近景一眼可见）
-export function buildBunting(K, reg) {
+export function buildBunting(K, reg, half = 2.32) {
   const g = new THREE.Group();
   const poleM = K.toon(WOOD_DARK);
   const knobM = K.toon(0xffcf52, { roughness: 0.35 });
-  const half = 2.32;
   for (const sx of [-1, 1]) {
     g.add(K.mesh(K.cyl(0.036, 0.045, 1.18, 8), poleM, sx * half, 0.59, 0));
     g.add(K.mesh(K.sph(0.058, 10, 8), knobM, sx * half, 1.2, 0));
@@ -52,7 +51,7 @@ export function buildBunting(K, reg) {
 }
 
 // 2) ✨ 萤火玻璃罐灯（菜地四角外框 4 只圆润玻璃罐，夜里萤火自发光闪烁）
-export function buildFireflyJars(K, reg) {
+export function buildFireflyJars(K, reg, spanX = 2.68, zBack = -2.28, zFront = 2.86) {
   const g = new THREE.Group();
   const postM = K.toon(WOOD_DARK);
   const corkM = K.toon(0xd4a373);
@@ -63,7 +62,7 @@ export function buildFireflyJars(K, reg) {
   const fireM = K.toon(0xfff59d, { emissive: 0xd9ff66, emissiveIntensity: 0.15, noBrush: true }).clone();
   reg.night(fireM, 0.15, 2.2);
 
-  const corners = [[-2.68, -2.28], [2.68, -2.28], [-2.68, 2.86], [2.68, 2.86]];
+  const corners = [[-spanX, zBack], [spanX, zBack], [-spanX, zFront], [spanX, zFront]];
   const bugs = [];
   const bills = [];
   corners.forEach(([x, z], ci) => {
@@ -604,6 +603,457 @@ export function buildFerrisWheel(K, reg) {
     const ang = t * 0.28;
     wheel.rotation.z = ang;
     for (const c of cabins) c.rotation.z = -ang;
+  };
+  return g;
+}
+
+// =========================================================================
+// 4.5.0 新增 5 件高阶温馨特效装饰（全部零真光源、实例化粒子低 DrawCall）
+// =========================================================================
+
+// 14) 🌸 千年樱花许愿树（粉白蓬松软陶树冠 + 许愿绘马灯笼 + 实例化漫天飘落樱花雨）
+export function buildSakuraTree(K, reg) {
+  const g = new THREE.Group();
+  const barkM = K.toon(0x7c533c);
+  const stoneM = K.toon(0xd6cfc2);
+  const mossM = K.toon(0x6db85a);
+
+  // 石砌树池底座
+  g.add(K.mesh(K.cyl(0.68, 0.74, 0.16, 12), stoneM, 0, 0.08, 0));
+  g.add(K.mesh(K.cyl(0.56, 0.6, 0.06, 12), mossM, 0, 0.17, 0));
+
+  // 粗壮微弯古树干 + 三岔枝干
+  g.add(K.mesh(K.cyl(0.18, 0.28, 1.35, 10), barkM, 0, 0.82, 0, { r: [0.04, 0, -0.06] }));
+  g.add(K.mesh(K.cyl(0.09, 0.15, 0.85, 8), barkM, -0.36, 1.56, 0.1, { r: [0.18, 0, 0.62] }));
+  g.add(K.mesh(K.cyl(0.09, 0.14, 0.82, 8), barkM, 0.34, 1.54, -0.08, { r: [-0.14, 0, -0.58] }));
+  g.add(K.mesh(K.cyl(0.08, 0.13, 0.75, 8), barkM, 0.04, 1.62, 0.28, { r: [0.55, 0, 0.08] }));
+
+  // 树冠（整体随风轻晃）
+  const crown = new THREE.Group();
+  crown.position.set(0, 1.95, 0);
+  g.add(crown);
+  const pinkA = K.toon(0xffb7cc);
+  const pinkB = K.toon(0xffd6e4);
+  const pinkC = K.toon(0xff9bb8);
+  const puffs = [
+    [0, 0.42, 0, 0.76, pinkA],
+    [-0.68, 0.14, 0.18, 0.6, pinkB],
+    [0.64, 0.16, -0.14, 0.58, pinkA],
+    [-0.22, 0.1, 0.62, 0.54, pinkB],
+    [0.24, 0.14, -0.58, 0.54, pinkC],
+    [-0.48, 0.52, -0.35, 0.5, pinkB],
+    [0.45, 0.54, 0.32, 0.48, pinkC],
+    [0.05, 0.78, 0.08, 0.44, pinkB],
+  ];
+  puffs.forEach(([x, y, z, r, m]) => {
+    crown.add(K.mesh(K.sph(r, 12, 9), m, x, y, z, { s: [1.14, 0.82, 1.1] }));
+  });
+
+  // 垂挂许愿木牌 + 4 盏暖金自发光小纸灯
+  const emaM = K.toon(0xf4d39e);
+  const cordM = K.toon(0xe85d75, { noBrush: true });
+  const lampM = K.toon(0xfff1c1, { emissive: 0xffc864, emissiveIntensity: 0.12, noBrush: true }).clone();
+  reg.night(lampM, 0.12, 2.3);
+  const lanterns = [];
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + 0.5;
+    const lx = Math.cos(a) * 0.72;
+    const lz = Math.sin(a) * 0.72;
+    const piv = new THREE.Group();
+    piv.position.set(lx, -0.15, lz);
+    piv.add(K.mesh(K.cyl(0.008, 0.008, 0.24, 4), cordM, 0, -0.12, 0, { shadow: false }));
+    piv.add(K.mesh(K.sph(0.075, 8, 6), lampM, 0, -0.26, 0, { s: [0.9, 1.15, 0.9], shadow: false }));
+    piv.add(K.mesh(K.box(0.08, 0.11, 0.02, 0.005), emaM, 0.11, -0.22, 0, { r: [0, 0, 0.08], shadow: false }));
+    crown.add(piv);
+    lanterns.push(piv);
+  }
+
+  // 实例化飘落樱花瓣（1 个 DrawCall 撑起 36 片柔粉花雨）
+  const NP = 36;
+  const petalGeo = new THREE.PlaneGeometry(0.085, 0.06);
+  const petalMat = new THREE.MeshBasicMaterial({
+    color: 0xffd1e0, side: THREE.DoubleSide, transparent: true, opacity: 0.92,
+  });
+  petalMat.userData.outlineParameters = { visible: false };
+  const petals = new THREE.InstancedMesh(petalGeo, petalMat, NP);
+  petals.frustumCulled = false;
+  const pCols = [0xffc4d6, 0xffe0eb, 0xffa6c4, 0xffffff];
+  const tmpC = new THREE.Color();
+  for (let i = 0; i < NP; i++) {
+    tmpC.setHex(pCols[i % pCols.length]);
+    petals.setColorAt(i, tmpC);
+  }
+  if (petals.instanceColor) petals.instanceColor.needsUpdate = true;
+  g.add(petals);
+
+  const hl = K.halo(0xffc9de, 2.2, 0.0);
+  hl.position.set(0, 1.8, 0.2);
+  reg.haloNight(hl, 0.03, 0.34);
+  g.add(hl);
+  g.userData.billboards = [hl];
+  g.add(K.contactShadow(1.15, 0.28));
+
+  const dummy = new THREE.Object3D();
+  g.userData.anim = (t) => {
+    crown.rotation.z = Math.sin(t * 0.85) * 0.025;
+    crown.rotation.x = Math.cos(t * 0.65) * 0.018;
+    lanterns.forEach((p, i) => { p.rotation.z = Math.sin(t * 1.6 + i * 1.5) * 0.14; });
+    for (let i = 0; i < NP; i++) {
+      const u = (t * (0.12 + rand(i * 3.1) * 0.08) + rand(i * 7.3)) % 1;
+      const a = rand(i * 5.7) * TAU;
+      const r0 = 0.25 + rand(i * 2.3) * 1.05;
+      // 略微往内院飘散，营造满院花雨
+      const driftX = -u * 1.35 + Math.sin(t * 1.5 + i * 1.9) * 0.28;
+      const driftZ = u * 0.45 + Math.cos(t * 1.2 + i * 2.1) * 0.24;
+      dummy.position.set(
+        Math.cos(a) * r0 + driftX,
+        2.35 - u * 2.25,
+        Math.sin(a) * r0 + driftZ,
+      );
+      dummy.rotation.set(t * 1.8 + i, t * 1.2 + i * 0.7, t * 2.1 + i * 1.3);
+      const fade = Math.sin(u * Math.PI);
+      dummy.scale.setScalar(0.55 + fade * 0.65);
+      dummy.updateMatrix();
+      petals.setMatrixAt(i, dummy.matrix);
+    }
+    petals.instanceMatrix.needsUpdate = true;
+  };
+  return g;
+}
+
+// 15) 🌈 彩虹云桥光拱（低矮柔彩六色彩虹拱门 + 蓬松棉花云墩 + 环绕闪烁星点，52° 默认视角清晰可见）
+export function buildRainbowArch(K, reg, span = 1.92) {
+  const g = new THREE.Group();
+  const cloudM = K.toon(0xfff9f4, { emissive: 0xffe8f2, emissiveIntensity: 0.06 }).clone();
+  reg.night(cloudM, 0.06, 0.35);
+
+  // 左右两侧蓬松棉花云墩（中间完全镂空不挡后景）
+  const cloudPuffs = [
+    [0, 0.24, 0, 0.36], [-0.26, 0.18, 0.06, 0.25], [0.26, 0.2, -0.04, 0.26],
+    [0.06, 0.44, 0.02, 0.24], [-0.14, 0.36, -0.1, 0.2],
+  ];
+  for (const sx of [-1, 1]) {
+    const cg = new THREE.Group();
+    cg.position.set(sx * span, 0, 0);
+    cloudPuffs.forEach(([x, y, z, r]) => {
+      cg.add(K.mesh(K.sph(r, 10, 8), cloudM, x, y, z, { s: [1.18, 0.85, 1.05] }));
+    });
+    cg.add(K.contactShadow(0.55, 0.22));
+    g.add(cg);
+  }
+
+  // 6 道柔彩软陶彩虹弧（白昼饱满明快，夜晚自发光柔和泛光）
+  const bandCols = [0xff7b9c, 0xffb36b, 0xffe46b, 0x7ce69b, 0x7ac7ff, 0xc9a3ff];
+  const archGroup = new THREE.Group();
+  archGroup.position.set(0, 0.26, 0);
+  // 压低拱高，让整条彩虹自然横跨在 52° 默认视角上方视野中
+  archGroup.scale.set(1, 0.82, 1);
+  g.add(archGroup);
+  bandCols.forEach((col, bi) => {
+    const r = span - bi * 0.068;
+    const bm = K.toon(col, { emissive: col, emissiveIntensity: 0.18, noBrush: true }).clone();
+    reg.night(bm, 0.18, 1.35);
+    const arc = K.mesh(K.tor(r, 0.038, 36, Math.PI), bm, 0, 0, 0, { shadow: false });
+    archGroup.add(arc);
+  });
+
+  // 18 颗沿彩虹闪烁的实例化星芒（1 个 DrawCall）
+  const NS = 18;
+  const starM = K.toon(0xfff5b8, { emissive: 0xffe27a, emissiveIntensity: 0.45, noBrush: true }).clone();
+  reg.night(starM, 0.45, 2.2);
+  const stars = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.065, 0), starM, NS);
+  stars.frustumCulled = false;
+  g.add(stars);
+
+  const hl = K.halo(0xffe4b8, 2.6, 0.0);
+  hl.position.set(0, 1.25, 0.1);
+  reg.haloNight(hl, 0.04, 0.34);
+  g.add(hl);
+  g.userData.billboards = [hl];
+
+  const dummy = new THREE.Object3D();
+  g.userData.anim = (t) => {
+    for (let i = 0; i < NS; i++) {
+      const u = ((i / NS) + t * 0.035) % 1;
+      const a = 0.12 + u * (Math.PI - 0.24);
+      const rad = span - 0.16 + Math.sin(i * 2.7 + t * 1.4) * 0.2;
+      const tw = 0.45 + 0.75 * (0.5 + 0.5 * Math.sin(t * 3.4 + i * 1.9));
+      dummy.position.set(
+        Math.cos(a) * rad,
+        0.26 + Math.sin(a) * rad * 0.82,
+        Math.sin(i * 3.1 + t) * 0.16,
+      );
+      dummy.rotation.set(t * 1.1 + i, t * 1.6 + i, 0);
+      dummy.scale.setScalar(tw);
+      dummy.updateMatrix();
+      stars.setMatrixAt(i, dummy.matrix);
+    }
+    stars.instanceMatrix.needsUpdate = true;
+  };
+  return g;
+}
+
+// 16) 🫧 复古泡泡花园机（黄铜奶油软陶推车 + 旋转风叶发条 + 实例化彩虹半透明肥皂泡）
+export function buildBubbleMachine(K, reg) {
+  const g = new THREE.Group();
+  const mintM = K.toon(0x9ce3cf);
+  const creamM = K.toon(CREAM);
+  const brassM = K.toon(0xf5c451, { metalness: 0.65, roughness: 0.28 });
+  const copperM = K.toon(0xd98a5b, { metalness: 0.45, roughness: 0.32 });
+  const wheelM = K.toon(0x8a5a3b);
+
+  // 复古小推车底座与双木轮
+  g.add(K.mesh(K.box(0.68, 0.24, 0.46, 0.06), mintM, 0, 0.24, 0));
+  g.add(K.mesh(K.box(0.72, 0.05, 0.5, 0.02), creamM, 0, 0.37, 0));
+  for (const sx of [-0.28, 0.28]) {
+    for (const sz of [-0.24, 0.24]) {
+      g.add(K.mesh(K.cyl(0.11, 0.11, 0.05, 12), wheelM, sx, 0.11, sz, { r: [Math.PI / 2, 0, 0] }));
+      g.add(K.mesh(K.cyl(0.04, 0.04, 0.06, 8), brassM, sx, 0.11, sz, { r: [Math.PI / 2, 0, 0] }));
+    }
+  }
+  // 肥皂液玻璃瓶 + 复古喇叭泡泡喷口
+  const bottleM = new THREE.MeshPhysicalMaterial({
+    color: 0xffd6ee, roughness: 0.12, metalness: 0.05, transparent: true, opacity: 0.58,
+  });
+  bottleM.userData.outlineParameters = { visible: false };
+  const bottle = new THREE.Mesh(K.cyl(0.11, 0.12, 0.26, 12), bottleM);
+  bottle.position.set(-0.14, 0.52, 0);
+  g.add(bottle);
+  g.add(K.mesh(K.cyl(0.08, 0.1, 0.06, 10), brassM, -0.14, 0.67, 0));
+
+  g.add(K.mesh(K.cyl(0.09, 0.12, 0.28, 12), brassM, 0.12, 0.52, 0));
+  g.add(K.mesh(K.cone(0.18, 0.26, 14), copperM, 0.18, 0.72, -0.02, { r: [0.35, 0, -0.45] }));
+  const rimLamp = K.toon(0xfff0c4, { emissive: 0xffd880, emissiveIntensity: 0.1, noBrush: true }).clone();
+  reg.night(rimLamp, 0.1, 1.8);
+  g.add(K.mesh(K.tor(0.14, 0.022, 16), rimLamp, 0.24, 0.8, -0.04, { r: [0.35, 0, -0.45], shadow: false }));
+
+  // 侧面旋转发条风叶
+  const crank = new THREE.Group();
+  crank.position.set(0, 0.25, 0.26);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU;
+    crank.add(K.mesh(K.box(0.045, 0.18, 0.015, 0.008), brassM, Math.cos(a) * 0.08, Math.sin(a) * 0.08, 0, { r: [0, 0, a + Math.PI / 2] }));
+  }
+  crank.add(K.mesh(K.sph(0.045, 8, 6), copperM, 0, 0, 0.01));
+  g.add(crank);
+
+  // 24 颗实例化半透明彩虹肥皂泡（1 个 DrawCall）
+  const NB = 24;
+  const bubMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, roughness: 0.06, metalness: 0.05, clearcoat: 1.0, clearcoatRoughness: 0.05,
+    transparent: true, opacity: 0.46, depthWrite: false,
+    emissive: new THREE.Color(0xcceeff), emissiveIntensity: 0.12,
+  });
+  bubMat.userData.outlineParameters = { visible: false };
+  reg.night(bubMat, 0.12, 0.55);
+  const bubbles = new THREE.InstancedMesh(K.sph(0.1, 12, 10), bubMat, NB);
+  bubbles.frustumCulled = false;
+  const bCols = [0xffc4e1, 0xb8f2ff, 0xfff0a6, 0xd4c4ff, 0xa8f5d8];
+  const tmpC = new THREE.Color();
+  for (let i = 0; i < NB; i++) {
+    tmpC.setHex(bCols[i % bCols.length]);
+    bubbles.setColorAt(i, tmpC);
+  }
+  if (bubbles.instanceColor) bubbles.instanceColor.needsUpdate = true;
+  g.add(bubbles);
+
+  g.add(K.contactShadow(0.58, 0.25));
+  const dummy = new THREE.Object3D();
+  g.userData.anim = (t) => {
+    crank.rotation.z = -t * 2.4;
+    for (let i = 0; i < NB; i++) {
+      const u = (t * (0.16 + rand(i * 2.7) * 0.08) + i / NB) % 1;
+      const swayX = Math.sin(t * 2.1 + i * 1.7) * (0.14 + u * 0.36);
+      const swayZ = Math.cos(t * 1.7 + i * 2.3) * (0.12 + u * 0.3);
+      dummy.position.set(
+        0.24 + u * 0.45 + swayX,
+        0.84 + u * 1.95,
+        -0.04 - u * 0.35 + swayZ,
+      );
+      const sc = (0.45 + Math.sin(u * Math.PI) * 0.85) * (0.75 + rand(i * 4.1) * 0.55);
+      const wob = 1 + Math.sin(t * 5.0 + i) * 0.07;
+      dummy.scale.set(sc * wob, sc / wob, sc * wob);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      bubbles.setMatrixAt(i, dummy.matrix);
+    }
+    bubbles.instanceMatrix.needsUpdate = true;
+  };
+  return g;
+}
+
+// 17) 🔭 星愿流星观测台（星空蓝圆顶天文台 + 慢速扫天黄铜望远镜 + 52° 默认视角可见的暖金流星雨）
+export function buildObservatory(K, reg) {
+  const g = new THREE.Group();
+  const wallM = K.toon(0xf5efe4);
+  const stoneM = K.toon(0xcfc8ba);
+  const domeM = K.toon(0x3f548c);
+  const goldM = K.toon(0xffcf52, { metalness: 0.72, roughness: 0.25 });
+
+  // 圆形石阶台基 + 白墙筒身
+  g.add(K.mesh(K.cyl(0.68, 0.74, 0.16, 14), stoneM, 0, 0.08, 0));
+  g.add(K.mesh(K.cyl(0.56, 0.6, 0.82, 14), wallM, 0, 0.56, 0));
+  g.add(K.mesh(K.tor(0.59, 0.04, 18), goldM, 0, 0.97, 0, { r: [Math.PI / 2, 0, 0] }));
+  // 暖光圆窗
+  const winM = K.toon(0xfff0b8, { emissive: 0xffc864, emissiveIntensity: 0.1, noBrush: true }).clone();
+  reg.night(winM, 0.1, 2.2);
+  g.add(K.mesh(K.cyl(0.12, 0.12, 0.06, 12), goldM, 0.55, 0.6, 0.12, { r: [0, 0, Math.PI / 2] }));
+  g.add(K.mesh(K.cyl(0.09, 0.09, 0.07, 12), winM, 0.56, 0.6, 0.12, { r: [0, 0, Math.PI / 2], shadow: false }));
+
+  // 旋转星空圆顶 + 黄铜望远镜
+  const turret = new THREE.Group();
+  turret.position.set(0, 0.98, 0);
+  g.add(turret);
+  const domeGeo = new THREE.SphereGeometry(0.57, 16, 12, 0, TAU, 0, Math.PI * 0.54);
+  const domeMesh = new THREE.Mesh(domeGeo, domeM);
+  domeMesh.castShadow = true;
+  domeMesh.receiveShadow = true;
+  turret.add(domeMesh);
+  // 圆顶星纹贴点
+  const dotM = K.toon(0xffe885, { emissive: 0xffe066, emissiveIntensity: 0.2, noBrush: true }).clone();
+  reg.night(dotM, 0.2, 2.0);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU;
+    turret.add(K.mesh(K.sph(0.032, 6, 4), dotM, Math.cos(a) * 0.48, 0.28 + (i % 2) * 0.1, Math.sin(a) * 0.48, { shadow: false }));
+  }
+  // 望远镜筒（朝向田地夜空轻缓俯仰扫掠）
+  const scope = new THREE.Group();
+  scope.position.set(0.32, 0.34, 0);
+  scope.add(K.mesh(K.cyl(0.085, 0.065, 0.72, 10), goldM, 0.22, 0.16, 0, { r: [0, 0, -0.92] }));
+  scope.add(K.mesh(K.cyl(0.1, 0.09, 0.1, 10), K.toon(0xffe699, { emissive: 0xffe066, emissiveIntensity: 0.15 }), 0.5, 0.36, 0, { r: [0, 0, -0.92], shadow: false }));
+  turret.add(scope);
+
+  // 3 颗周期划过农场上空的暖金流星（1 个 InstancedMesh 共 18 颗渐变尾迹珠，52° 默认视角清晰可见！）
+  const N_MET = 3;
+  const TRAIL = 6;
+  const metMat = K.toon(0xfff6c4, { emissive: 0xffdc73, emissiveIntensity: 0.65, noBrush: true }).clone();
+  reg.night(metMat, 0.65, 3.0);
+  const meteors = new THREE.InstancedMesh(K.sph(0.075, 8, 6), metMat, N_MET * TRAIL);
+  meteors.frustumCulled = false;
+  g.add(meteors);
+
+  const hl = K.halo(0x9fc8ff, 1.5, 0.0);
+  hl.position.set(0, 1.35, 0);
+  reg.haloNight(hl, 0.03, 0.42);
+  g.add(hl);
+  g.userData.billboards = [hl];
+  g.add(K.contactShadow(0.76, 0.28));
+
+  const dummy = new THREE.Object3D();
+  g.userData.anim = (t) => {
+    turret.rotation.y = -0.35 + Math.sin(t * 0.25) * 0.42;
+    scope.rotation.z = Math.sin(t * 0.42) * 0.08;
+    // 流星在本地空间偏右上前方（对应世界坐标农田上方后沿 x∈[-1.5,+3.0], z∈[-3.2,-1.6], y∈[1.7,2.8]）
+    // 注意：buildObservatory 放在左院 (-5.82, -0.25)，所以 local +x 指向农场中心！
+    let idx = 0;
+    for (let m = 0; m < N_MET; m++) {
+      // 每 3.6 秒划过一颗，3 颗交错使任意时刻（含静态截图）总有一颗流星清晰划过天际！
+      const cyc = (t * 0.32 + m / N_MET) % 1;
+      const active = cyc < 0.72;
+      const u = Math.min(1, cyc / 0.72);
+      const sx0 = 2.8 + m * 1.45;
+      const sz0 = -2.65 + (m - 1) * 0.48;
+      const sy0 = 2.75 - m * 0.18;
+      for (let k = 0; k < TRAIL; k++) {
+        const uk = Math.max(0, u - k * 0.048);
+        const fade = active ? Math.sin(uk * Math.PI) : 0;
+        const sc = fade * (1.15 - k * 0.16);
+        dummy.position.set(
+          sx0 + uk * 3.85,
+          sy0 - uk * 0.88,
+          sz0 + uk * 0.95,
+        );
+        dummy.scale.setScalar(Math.max(0.001, sc));
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        meteors.setMatrixAt(idx++, dummy.matrix);
+      }
+    }
+    meteors.instanceMatrix.needsUpdate = true;
+  };
+  return g;
+}
+
+// 18) 🧚 浮空精灵树屋岛（右侧边低悬微缩浮岛 + 拱形木绳吊桥 + 发光蘑菇屋顶精灵树屋 + 飘动星尘）
+export function buildFairyTreehouse(K, reg) {
+  const g = new THREE.Group();
+  const woodM = K.toon(WOOD);
+  const ropeM = K.toon(0xd9c39a);
+
+  // 连接主岛草坪的弧形绳索木板小桥（从本地 x = -1.35 连到浮岛边缘 x = -0.42）
+  const bridge = new THREE.Group();
+  for (let i = 0; i < 7; i++) {
+    const u = i / 6;
+    const bx = -1.38 + u * 0.96;
+    const by = 0.08 + Math.sin(u * Math.PI) * 0.16;
+    bridge.add(K.mesh(K.box(0.11, 0.03, 0.34, 0.008), woodM, bx, by, 0));
+  }
+  for (const sz of [-0.17, 0.17]) {
+    bridge.add(K.mesh(K.cyl(0.012, 0.012, 1.0, 5), ropeM, -0.9, 0.3, sz, { r: [0, 0, Math.PI / 2], shadow: false }));
+    bridge.add(K.mesh(K.cyl(0.025, 0.03, 0.36, 6), K.toon(WOOD_DARK), -1.38, 0.18, sz));
+    bridge.add(K.mesh(K.cyl(0.025, 0.03, 0.36, 6), K.toon(WOOD_DARK), -0.44, 0.24, sz));
+  }
+  g.add(bridge);
+
+  // 微微上下漂浮的精灵小浮岛本体（低悬在主岛边缘，绝不抢戏也不漏深色底）
+  const isle = new THREE.Group();
+  isle.position.set(0.15, 0.16, 0);
+  g.add(isle);
+  isle.add(K.mesh(K.cone(0.76, 1.15, 8), K.toon(0x888ea0), 0, -0.68, 0, { r: [Math.PI, 0.3, 0], shadow: false }));
+  isle.add(K.mesh(K.cyl(0.8, 0.74, 0.22, 10), K.toon(0x8f6140), 0, -0.06, 0));
+  isle.add(K.mesh(K.cyl(0.84, 0.8, 0.12, 10), K.toon(0x83c763), 0, 0.09, 0));
+
+  // 精灵古树 + 发光树洞小屋 + 红粉波点蘑菇屋顶
+  isle.add(K.mesh(K.cyl(0.32, 0.42, 0.92, 10), K.toon(0x7d553a), 0.06, 0.58, 0));
+  isle.add(K.mesh(K.cyl(0.28, 0.34, 0.42, 10), K.toon(0xfff4df), 0.06, 0.92, 0));
+  // 暖金精灵圆窗与拱门
+  const glowM = K.toon(0xfff3b8, { emissive: 0xffd166, emissiveIntensity: 0.22, noBrush: true }).clone();
+  reg.night(glowM, 0.22, 2.5);
+  isle.add(K.mesh(K.sph(0.11, 8, 6), glowM, -0.22, 0.52, 0.18, { s: [0.6, 1.2, 0.6], shadow: false }));
+  isle.add(K.mesh(K.sph(0.08, 8, 6), glowM, -0.2, 0.94, 0.14, { shadow: false }));
+  isle.add(K.mesh(K.sph(0.08, 8, 6), glowM, 0.08, 0.94, 0.29, { shadow: false }));
+
+  // 蓬松绿叶 + 珊瑚粉蘑菇屋顶
+  const capM = K.toon(0xff7d9b);
+  const spotM = K.toon(0xfff7e8);
+  isle.add(K.mesh(K.sph(0.56, 14, 10), capM, 0.06, 1.22, 0, { s: [1.15, 0.68, 1.15] }));
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU;
+    isle.add(K.mesh(K.sph(0.085, 8, 6), spotM, 0.06 + Math.cos(a) * 0.42, 1.32 + (i % 2) * 0.08, Math.sin(a) * 0.42, { s: [1, 0.65, 1] }));
+  }
+  // 树顶嫩绿簇叶
+  isle.add(K.mesh(K.sph(0.32, 10, 8), K.toon(0x65c166), 0.36, 1.56, -0.15));
+  isle.add(K.mesh(K.sph(0.26, 10, 8), K.toon(0x7fd472), -0.18, 1.62, 0.12));
+
+  // 18 颗围绕精灵岛飘浮旋转的暖金星尘（1 个 DrawCall）
+  const NM = 18;
+  const moteM = K.toon(0xfff6b8, { emissive: 0xffe066, emissiveIntensity: 0.35, noBrush: true }).clone();
+  reg.night(moteM, 0.35, 2.4);
+  const motes = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.048, 0), moteM, NM);
+  motes.frustumCulled = false;
+  isle.add(motes);
+
+  const hl = K.halo(0xffe099, 1.9, 0.0);
+  hl.position.set(0.06, 1.0, 0.2);
+  reg.haloNight(hl, 0.05, 0.48);
+  isle.add(hl);
+  g.userData.billboards = [hl];
+
+  const dummy = new THREE.Object3D();
+  g.userData.anim = (t) => {
+    isle.position.y = 0.16 + Math.sin(t * 1.1) * 0.08;
+    isle.rotation.y = Math.sin(t * 0.35) * 0.05;
+    for (let i = 0; i < NM; i++) {
+      const a = t * (0.45 + (i % 3) * 0.15) + (i / NM) * TAU;
+      const u = (t * 0.18 + i / NM) % 1;
+      const rad = 0.72 + Math.sin(t * 1.2 + i) * 0.18;
+      dummy.position.set(Math.cos(a) * rad, 0.25 + u * 1.7, Math.sin(a) * rad);
+      dummy.rotation.set(t + i, t * 1.5, 0);
+      dummy.scale.setScalar(0.45 + Math.sin(u * Math.PI) * 0.85);
+      dummy.updateMatrix();
+      motes.setMatrixAt(i, dummy.matrix);
+    }
+    motes.instanceMatrix.needsUpdate = true;
   };
   return g;
 }

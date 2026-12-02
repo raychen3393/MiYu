@@ -247,6 +247,7 @@ class FarmModel(SocialMixin, SeasonMixin):
         self.total_gold_earned: int = 0
         self.total_gold_spent: int = 0
         self.plots: list[FarmPlot] = [FarmPlot(i) for i in range(CFG.MAX_PLOTS)]
+        self.reclaimed_plots: set[int] = set()     # 4.5.0：第 17~25 块（索引 16~24）需等级 + 金币逐块开垦
 
         self.normal_inv: dict[str, int] = {}
         self.special_inv: list[dict] = []
@@ -352,6 +353,19 @@ class FarmModel(SocialMixin, SeasonMixin):
         if isinstance(raw_plots, list):
             by_idx = {int(p.get("i", idx)): p for idx, p in enumerate(raw_plots) if isinstance(p, dict)}
             self.plots = [FarmPlot.from_dict(i, by_idx.get(i)) for i in range(CFG.MAX_PLOTS)]
+
+        raw_rec = d.get("reclaimed")
+        if isinstance(raw_rec, list):
+            valid_rec = sorted({int(x) for x in raw_rec if isinstance(x, int) and not isinstance(x, bool) and x in CFG.PLOT_RECLAIM_SPECS})
+            # 保持连续前缀（16, 17, ...），避免存档被手改出现空洞
+            self.reclaimed_plots = set()
+            expected = CFG.LEGACY_MAX_PLOTS
+            for i in valid_rec:
+                if i == expected:
+                    self.reclaimed_plots.add(i)
+                    expected += 1
+        else:
+            self.reclaimed_plots = set()
 
         raw_ni = d.get("normal_inv")
         if isinstance(raw_ni, dict):
@@ -510,6 +524,7 @@ class FarmModel(SocialMixin, SeasonMixin):
             "earned": self.total_gold_earned,
             "spent": self.total_gold_spent,
             "plots": [p.to_dict() for p in self.plots],
+            "reclaimed": sorted(self.reclaimed_plots),
             "normal_inv": dict(self.normal_inv),
             "special_inv": list(self.special_inv),
             "gallery": list(self.gallery),
@@ -582,9 +597,52 @@ class FarmModel(SocialMixin, SeasonMixin):
             return True
         return False
 
-    # ---------------------------------------------------------------- 查询与播种前时长计算
+    # ---------------------------------------------------------------- 查询、扩建开垦与播种前时长计算
     def unlocked_plots(self) -> int:
-        return CFG.plots_for_level(self.level)
+        base = CFG.plots_for_level(self.level)
+        if self.reclaimed_plots:
+            return min(CFG.MAX_PLOTS, max(base, CFG.LEGACY_MAX_PLOTS + len(self.reclaimed_plots)))
+        return base
+
+    def is_island_expanded(self) -> bool:
+        """开垦第 17 块地（索引 16）后触发 5×5 大浮岛扩建。"""
+        return CFG.LEGACY_MAX_PLOTS in self.reclaimed_plots
+
+    def next_reclaim_plot(self) -> tuple[int, int, int] | None:
+        """返回下一块可开垦地块 (idx, req_lv, cost)；全部 25 块开满后返回 None。"""
+        nxt = CFG.LEGACY_MAX_PLOTS + len(self.reclaimed_plots)
+        spec = CFG.PLOT_RECLAIM_SPECS.get(nxt)
+        if spec is None:
+            return None
+        return nxt, spec[0], spec[1]
+
+    def reclaim_plot(self, plot_idx: int | None = None, *, now: float | None = None) -> tuple[bool, str, dict]:
+        """等级达标 + 花费金币逐块开垦第 17~25 块农田；开垦第 17 块即触发大浮岛扩建。"""
+        t_now = time.time() if now is None else float(now)
+        nxt = self.next_reclaim_plot()
+        if nxt is None:
+            return False, "全部 25 块农田均已开垦完毕！", {}
+        exp_idx, req_lv, cost = nxt
+        target = exp_idx if plot_idx is None else int(plot_idx)
+        if target in self.reclaimed_plots or target < CFG.LEGACY_MAX_PLOTS:
+            return False, "该地块已解锁，无需开垦", {}
+        if target != exp_idx:
+            return False, f"请先按顺序开垦第 {exp_idx + 1} 块地", {}
+        if self.level < req_lv:
+            return False, f"开垦第 {exp_idx + 1} 块地需农场达到 Lv.{req_lv}", {}
+        if self.gold < cost:
+            return False, f"金币不足（开垦第 {exp_idx + 1} 块地需 {cost:,} 💰）", {}
+        with self._op_lock:
+            self.gold -= cost
+            self.total_gold_spent += cost
+            self.reclaimed_plots.add(exp_idx)
+        expanded_now = exp_idx == CFG.LEGACY_MAX_PLOTS
+        msg = (
+            f"🏝️ 浮空岛扩建成功！已开垦第 {exp_idx + 1} 块农田，正式步入 5×5 大庄园！（-{cost:,} 💰）"
+            if expanded_now else f"🌱 成功开垦第 {exp_idx + 1} 块农田！（-{cost:,} 💰）"
+        )
+        self.add_log("reclaim", msg, now=t_now)
+        return True, msg, {"plot": exp_idx, "cost": cost, "expanded": expanded_now}
 
     def mastery_level(self, crop_id: str) -> int:
         return mastery_level_of(self.mastery_counts.get(crop_id, 0))

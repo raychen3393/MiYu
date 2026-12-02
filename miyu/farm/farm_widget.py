@@ -69,6 +69,17 @@ class FarmDialog(Dialog):
         # 4.4.4 偷菜反馈：正在等主人回应的地块 {(主人, 地块): 发出时间}，以及最近 10 秒发出的偷菜请求时间
         self._steal_wait: dict[tuple[str, int], float] = {}
         self._steal_sent: list[float] = []
+        # 4.5.0 排队匀速一键偷菜 / 一键帮浇（默认每 10 秒 12 次，尊重主人快照里的限流上限）
+        self._batch_kind: str = ""
+        self._batch_pid: str = ""
+        self._batch_queue: list[int] = []
+        self._batch_total: int = 0
+        self._batch_sent: int = 0
+        self._batch_rate: int = 12
+        self._batch_win_s: float = CFG.RATE_LIMIT_WINDOW_S
+        self._batch_timer = QTimer(self)
+        self._batch_timer.setSingleShot(True)
+        self._batch_timer.timeout.connect(self._pump_batch_queue)
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -210,7 +221,9 @@ class FarmDialog(Dialog):
         self.btn_fert_n = button("🧪 普通化肥", "", lambda: self._fertilize_selected("normal"))
         self.btn_fert_s = button("✨ 高级化肥", "", lambda: self._fertilize_selected("super"))
         self.btn_uproot = button("🧹 铲除", "", self._uproot_selected)
-        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_all_s, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
+        self.btn_reclaim = button("🏝️ 开垦扩建", "primary", self._reclaim_next_plot)
+        self.btn_reclaim.setVisible(False)
+        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_all_s, self.btn_fert_n, self.btn_fert_s, self.btn_uproot, self.btn_reclaim):
             act1.addWidget(b)
         act1.addStretch(1)
         lay.addLayout(act1)
@@ -370,10 +383,12 @@ class FarmDialog(Dialog):
     # ---------------------------------------------------------------- 功耗与老板键接口
     def boss_pause(self) -> None:
         """老板键隐藏时停止所有定时器（CPU≈0%），作物按真实时间戳继续成长。"""
+        self._stop_batch_queue()
         self.canvas.stop_timers()
         self._flush_save()
 
     def hideEvent(self, e) -> None:
+        self._stop_batch_queue()
         self.canvas.stop_timers()
         super().hideEvent(e)
 
@@ -588,6 +603,7 @@ class FarmDialog(Dialog):
             self.p2p.request_snapshot(self.visiting_pid)
 
     def _leave_visit(self) -> None:
+        self._stop_batch_queue()
         self.visiting_pid = None
         self.canvas.visit_snap = None
         self.visit_bar.setVisible(False)
@@ -634,6 +650,87 @@ class FarmDialog(Dialog):
         elif act == "water_all_friend":
             self._water_all_friend()
 
+    def _host_batch_rate(self, kind: str, snap: dict) -> tuple[int, float]:
+        """从好友快照读取限流上限；旧版快照没带 rl 时默认每 10 秒 12 次。"""
+        rl = snap.get("rl") if isinstance(snap, dict) else None
+        win_s = CFG.RATE_LIMIT_WINDOW_S
+        rate = 12
+        if isinstance(rl, dict):
+            try:
+                raw_win = float(rl.get("win", win_s) or win_s)
+                if 2.0 <= raw_win <= 60.0:
+                    win_s = raw_win
+                raw_lim = int(rl.get(kind, 0) or 0)
+                if raw_lim > 0:
+                    # 留 2 次余量避免临界抖动触发主人限流
+                    rate = max(1, min(30, raw_lim - 2 if raw_lim > 4 else raw_lim))
+            except (TypeError, ValueError):
+                pass
+        return rate, win_s
+
+    def _stop_batch_queue(self) -> None:
+        self._batch_timer.stop()
+        self._batch_kind = ""
+        self._batch_pid = ""
+        self._batch_queue.clear()
+        self._batch_total = 0
+        self._batch_sent = 0
+
+    def _start_paced_batch(self, kind: str, plots: list[int], snap: dict) -> None:
+        self._stop_batch_queue()
+        if not plots or self.visiting_pid is None:
+            return
+        rate, win_s = self._host_batch_rate(kind, snap)
+        self._batch_kind = kind
+        self._batch_pid = self.visiting_pid
+        self._batch_queue = list(plots)
+        self._batch_total = len(plots)
+        self._batch_sent = 0
+        self._batch_rate = rate
+        self._batch_win_s = win_s
+        self._pump_batch_queue()
+
+    def _pump_batch_queue(self) -> None:
+        if not self._batch_queue or self.p2p is None or self.visiting_pid != self._batch_pid:
+            self._stop_batch_queue()
+            return
+        if not self.p2p.adapter.is_peer_online(self._batch_pid):
+            self._stop_batch_queue()
+            self.status_lab.setText("🌙 好友已离线，队列已停止~")
+            return
+        idx = self._batch_queue.pop(0)
+        kind = self._batch_kind
+        if kind == "steal":
+            r = self._send_steal(idx, quiet=True)
+            if r == "sent":
+                self._batch_sent += 1
+            elif r == "throttled":
+                # 稍微等一下再发这块，绝不直接丢弃
+                self._batch_queue.insert(0, idx)
+                self._batch_timer.start(1000)
+                self.status_lab.setText(
+                    f"🖐 一键偷菜排队中（{self._batch_sent}/{self._batch_total}，每 {int(self._batch_win_s)} 秒 {self._batch_rate} 次）…"
+                )
+                return
+        elif kind == "water":
+            if self.p2p.request_water(self._batch_pid, idx):
+                self._batch_sent += 1
+
+        verb = "🖐 一键偷菜" if kind == "steal" else "💧 一键帮浇"
+        if self._batch_queue:
+            interval_ms = max(250, int((self._batch_win_s * 1000.0) / max(1, self._batch_rate)) + 30)
+            self.status_lab.setText(
+                f"{verb}排队中（{self._batch_sent}/{self._batch_total}，每 {int(self._batch_win_s)} 秒 {self._batch_rate} 次）…"
+            )
+            self._batch_timer.start(interval_ms)
+        else:
+            done, total = self._batch_sent, self._batch_total
+            self._stop_batch_queue()
+            if done > 0:
+                self.status_lab.setText(f"{verb}完成（已发出 {done}/{total} 块），等待主人回执…")
+            else:
+                self.status_lab.setText(f"{verb}：所选地块已在等待回应或暂不可操作~")
+
     def _steal_all_visible(self) -> None:
         if self.visiting_pid is None or self.p2p is None:
             return
@@ -648,26 +745,16 @@ class FarmDialog(Dialog):
             return
         snap = self.canvas.visit_snap or {}
         rem = self.model.remaining_daily_steal_total()
-        sent = waiting = throttled = 0
+        targets: list[int] = []
         for pl in (snap.get("plots") or []):
-            if sent >= rem:
+            if len(targets) >= rem:
                 break
             if isinstance(pl, dict) and pl.get("st") == "mature" and pl.get("can"):
-                r = self._send_steal(int(pl["i"]), quiet=True)
-                sent += r == "sent"
-                waiting += r == "waiting"
-                throttled += r == "throttled"
-        if sent > 0:
-            tail = "" if CFG.MAX_STEAL_DAILY_TOTAL <= 0 else f"（今日剩余 {max(0, rem - sent)} 次）"
-            more = f"，另有 {throttled} 块要等几秒再偷" if throttled else ""
-            self.status_lab.setText(f"🖐 已向 {sent} 块成熟菜地伸出援手{tail}{more}，等主人回应…")
-        elif waiting:
-            self.status_lab.setText(f"⏳ 还在等主人回应 {waiting} 块地，别急~")
-        elif throttled:
-            self.status_lab.setText(f"✋ 手太快啦，每 {int(CFG.RATE_LIMIT_WINDOW_S)} 秒最多偷 {CFG.RATE_LIMIT_MAX_STEAL - 2} 次，歇几秒再来~")
-            play_game_sfx(self.win, "hurt", 0.35)
-        else:
+                targets.append(int(pl["i"]))
+        if not targets:
             self.status_lab.setText("当前没有可直接偷取的成熟作物（可能在保护期内或已被偷光）~")
+            return
+        self._start_paced_batch("steal", targets, snap)
 
     def _water_all_friend(self) -> None:
         if self.visiting_pid is None or self.p2p is None:
@@ -676,15 +763,45 @@ class FarmDialog(Dialog):
             self.status_lab.setText("🌙 好友已离线，不能帮浇了~")
             return
         snap = self.canvas.visit_snap or {}
-        sent = 0
-        for pl in (snap.get("plots") or []):
-            if isinstance(pl, dict) and pl.get("can_w"):
-                if self.p2p.request_water(self.visiting_pid, int(pl["i"])):
-                    sent += 1
-        if sent > 0:
-            self.status_lab.setText(f"💧 正在帮好友给 {sent} 块农田浇水加速…")
-        else:
+        targets = [int(pl["i"]) for pl in (snap.get("plots") or []) if isinstance(pl, dict) and pl.get("can_w")]
+        if not targets:
             self.status_lab.setText("好友当前没有可帮浇的地块啦~")
+            return
+        self._start_paced_batch("water", targets, snap)
+
+    def _reclaim_next_plot(self, plot_idx: int | None = None) -> None:
+        if self.visiting_pid is not None:
+            return
+        nxt = self.model.next_reclaim_plot()
+        if nxt is None:
+            self.status_lab.setText("🎉 全部 25 块 5×5 大农田都已开垦完毕！")
+            return
+        idx, req_lv, cost = nxt
+        if plot_idx is not None and int(plot_idx) != idx:
+            self.status_lab.setText(f"请先按顺序开垦第 {idx + 1} 块地（需 Lv.{req_lv} · {cost:,} 💰）")
+            play_game_sfx(self.win, "hurt", 0.4)
+            return
+        if self.model.level < req_lv:
+            self.status_lab.setText(f"🔒 开垦第 {idx + 1} 块地需农场达到 Lv.{req_lv}！")
+            play_game_sfx(self.win, "hurt", 0.45)
+            return
+        if self.model.gold < cost:
+            self.status_lab.setText(f"⚠️ 金币不足（开垦第 {idx + 1} 块地需 {cost:,} 💰，当前 {self.model.gold:,} 💰）")
+            play_game_sfx(self.win, "hurt", 0.45)
+            return
+        extra = "，并立即将浮空岛扩建为 5×5 大庄园" if idx == CFG.LEGACY_MAX_PLOTS else ""
+        if not ask(self, "开垦新农田", f"花费 {cost:,} 💰 开垦第 {idx + 1} 块农田{extra}？", "确认开垦"):
+            return
+        ok, msg, info = self.model.reclaim_plot(idx)
+        if ok:
+            self.status_lab.setText(msg)
+            play_game_sfx(self.win, "win" if info.get("expanded") else "build", 0.85)
+            self._mark_dirty(immediate=True)
+            self._sync_hud()
+            self.canvas.update()
+        else:
+            self.status_lab.setText(f"⚠️ {msg}")
+            play_game_sfx(self.win, "hurt", 0.5)
 
     # ---------------------------------------------------------------- 界面刷新
     def _pick_soil(self, sid: str | None) -> None:
@@ -796,7 +913,22 @@ class FarmDialog(Dialog):
             self.btn_fert_s.setText("✨ 高级化肥" if m.level >= CFG.FERT_SUPER_UNLOCK_LV else f"🔒高级肥(Lv.{CFG.FERT_SUPER_UNLOCK_LV})")
             self.btn_fert_all_s.setEnabled(m.level >= CFG.FERT_SUPER_UNLOCK_LV)
             self.btn_fert_all_s.setText("✨ 一键高级肥" if m.level >= CFG.FERT_SUPER_UNLOCK_LV else f"🔒一键高级肥(Lv.{CFG.FERT_SUPER_UNLOCK_LV})")
+            nxt = m.next_reclaim_plot()
+            if nxt is not None and m.level >= 32:
+                ridx, rlv, rcost = nxt
+                self.btn_reclaim.setVisible(True)
+                if ridx == CFG.LEGACY_MAX_PLOTS:
+                    self.btn_reclaim.setText(f"🏝️ 扩建大岛({rcost // 10000}.{rcost % 10000 // 1000}万)" if rcost % 10000 else f"🏝️ 扩建大岛({rcost // 10000}万)")
+                else:
+                    self.btn_reclaim.setText(f"🌱 开垦#{ridx + 1}({rcost // 10000}.{rcost % 10000 // 1000}万)" if rcost % 10000 else f"🌱 开垦#{ridx + 1}({rcost // 10000}万)")
+                can_r = m.level >= rlv and m.gold >= rcost
+                self.btn_reclaim.setEnabled(can_r)
+                self.btn_reclaim.setToolTip(f"Lv.{rlv} + {rcost:,} 💰 开垦第 {ridx + 1} 块农田" + ("（触发 5×5 大浮岛扩建）" if ridx == CFG.LEGACY_MAX_PLOTS else ""))
+            else:
+                self.btn_reclaim.setVisible(False)
             self._sync_canvas_controls()
+        else:
+            self.btn_reclaim.setVisible(False)
 
     # ---------------------------------------------------------------- 交互动作（自家种收/浇水/施肥 / 好友偷菜/帮浇）
     # ---------------------------------------------------------------- 4.4.4 偷菜点击反馈
@@ -871,6 +1003,9 @@ class FarmDialog(Dialog):
 
         now = time.time()
         if idx >= self.model.unlocked_plots():
+            if idx in CFG.PLOT_RECLAIM_SPECS:
+                self._reclaim_next_plot(idx)
+                return
             req = CFG.PLOT_UNLOCK_LEVELS[idx]
             self.status_lab.setText(f"🔒 第 {idx + 1} 块地需农场达到 Lv.{req} 自动解锁！")
             play_game_sfx(self.win, "hurt", 0.45)

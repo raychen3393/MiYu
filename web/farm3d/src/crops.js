@@ -22,8 +22,18 @@ export const CROPS = [
   ['dragonfruit', '霞光火龙果', '🐉', '#F06595', '#69DB7C', 'round', 'black'],
   ['peach', '琉璃仙桃', '🍑', '#FFA8A8', '#51CF66', 'round', 'gold'],
   ['starfruit', '星辉杨桃', '⭐', '#FFE066', '#74C0FC', 'star', 'gold'],
+  ['potato', '奶香土豆', '🥔', '#E6B87D', '#51CF66', 'root', 'normal'],
+  ['pea', '翠绿豌豆', '🫛', '#69DB7C', '#2F9E44', 'cluster', 'normal'],
+  ['pineapple', '蜜糖菠萝', '🍍', '#FCC419', '#37B24D', 'ear', 'normal'],
+  ['avocado', '奶油牛油果', '🥑', '#82C91E', '#2B8A3E', 'berry', 'fertile'],
+  ['mango', '黄金芒果', '🥭', '#FFB020', '#40C057', 'berry', 'black'],
+  ['clover_gold', '黄金四叶草', '🍀', '#FFE066', '#51CF66', 'flower', 'starlight'],
+  ['crystal_cherry', '水晶蓝樱', '💎', '#74C0FC', '#38D9A9', 'cluster', 'gold'],
+  ['celestial_peony', '琉璃牡丹', '🌸', '#FF9EC7', '#FFE066', 'flower', 'starlight'],
+  ['galaxy_fruit', '银河星辰果', '🪐', '#9775FA', '#66D9E8', 'star', 'starlight'],
   ['moonbean', '月光魔豆', '🫘', '#74C0FC', '#38D9A9', 'cluster', 'fertile'],
   ['starbloom', '梦境星兰', '🌌', '#B197FC', '#FFE066', 'flower', 'fertile'],
+  ['moon_lotus', '永夜月光莲', '🌙', '#A5D8FF', '#B197FC', 'flower', 'starlight'],
   ['mint', '冰爽薄荷', '🌿', '#38D9A9', '#0CA678', 'leafy', 'normal'],
   ['sunflower', '蜜语向日葵', '🌻', '#FCC419', '#5C3D2E', 'flower', 'fertile'],
   ['lavender', '薰衣草束', '🪻', '#B197FC', '#40C057', 'flower', 'fertile'],
@@ -1099,4 +1109,137 @@ const SPECIAL = {
     ctx.fruit.add(fl);
   },
   starbloom(ctx) { SHAPES.flower(ctx); },
+  // ---- 4.5.0 新增 10 种软陶作物专属建模
+  potato(ctx) {
+    const { K } = ctx;
+    tuft(ctx, 5, 0.24, 0.1, 0.55, 0.12);
+    const spotM = K.toon(lerpHex(ctx.body, 0x7a5230, 0.35), { outline: false });
+    [[-0.1, 0.08, 0.06, 0.11, 1.25], [0.1, 0.07, 0.04, 0.095, 1.15], [0, 0.09, -0.07, 0.1, 1.2]].forEach(([x, y, z, r, sx], i) => {
+      ctx.fruit.add(K.mesh(K.sph(r, 14, 10), ctx.bodyM, x, y, z, { s: [sx, 0.85, 0.95], r: [0.1 * i, i * 0.8, 0.15] }));
+      ctx.fruit.add(K.mesh(K.sph(0.016, 6, 4), spotM, x + 0.04, y + 0.04, z + r * 0.78, { shadow: false }));
+    });
+    ctx.face = { x: -0.1, y: 0.08, z: 0.06, r: 0.11 };
+  },
+  pea(ctx) {
+    const { K } = ctx;
+    tuft(ctx, 6, 0.28, 0.1, 0.45, 0.06);
+    const beanM = K.toon(lerpHex(ctx.body, 0xd8f5a2, 0.35));
+    for (let p = 0; p < 2; p++) {
+      const pod = new THREE.Group();
+      pod.position.set(p === 0 ? -0.07 : 0.09, 0.18 + p * 0.05, p === 0 ? 0.07 : -0.02);
+      pod.rotation.set(0.25, p * 0.9 - 0.3, p === 0 ? 0.35 : -0.35);
+      pod.add(K.mesh(K.caps(0.05, 0.2, 10), ctx.leafDarkM, 0, 0, -0.01, { s: [1, 1, 0.6] }));
+      for (let k = -1; k <= 1; k++) pod.add(K.mesh(K.sph(0.042, 10, 8), beanM, 0, k * 0.075, 0.025));
+      ctx.fruit.add(pod);
+    }
+    ctx.face = { x: -0.07, y: 0.18, z: 0.09, r: 0.08 };
+  },
+  pineapple(ctx) {
+    const { K } = ctx;
+    lyingLeaves(ctx, 5, 0.28, 0.16);
+    ctx.fruit.add(K.mesh(K.sph(0.145, 16, 12), ctx.bodyM, 0, 0.18, 0, { s: [0.92, 1.25, 0.92] }));
+    const ringM = K.toon(lerpHex(ctx.body, 0xd9480f, 0.32), { noBrush: true });
+    for (const y of [0.11, 0.18, 0.25]) ctx.fruit.add(K.mesh(K.tor(0.125, 0.012, 14), ringM, 0, y, 0, { r: [Math.PI / 2, 0, 0], shadow: false }));
+    for (let i = 0; i < 6; i++) K.leaf(ctx.foliage, i % 2 ? ctx.leafM : ctx.leafDarkM, 0.24, 0.08, (i / 6) * TAU, 0.42, 0.34);
+    ctx.face = { x: 0, y: 0.18, z: 0, r: 0.14 };
+  },
+  avocado(ctx) {
+    const { K } = ctx;
+    tuft(ctx, 5, 0.24, 0.13, 0.85, 0.04);
+    const flesh = K.toon(0xd8f5a2);
+    const pit = K.toon(0x8a5a3b);
+    const g = new THREE.Group();
+    g.position.set(0, 0.17, 0.03);
+    g.rotation.set(-0.22, Math.atan2(CAM_DIR.x, CAM_DIR.z), 0);
+    g.add(K.mesh(K.sph(0.135, 16, 12), ctx.bodyM, 0, 0, -0.02, { s: [0.92, 1.24, 0.65] }));
+    g.add(K.mesh(K.sph(0.112, 14, 10), flesh, 0, 0, 0.035, { s: [0.88, 1.18, 0.35], shadow: false }));
+    g.add(K.mesh(K.sph(0.056, 12, 10), pit, 0, -0.03, 0.065));
+    ctx.fruit.add(g);
+    ctx.face = { x: 0, y: 0.19, z: 0.06, r: 0.11 };
+  },
+  mango(ctx) {
+    const { K } = ctx;
+    trunk(ctx, 0, -0.04, 0.24, 0.026);
+    canopy(ctx, 0, 0.26, -0.04, 0.16, 4);
+    const blush = K.toon(0xff6b6b, { outline: false });
+    for (let i = 0; i < 2; i++) {
+      const p = frontPoint(0.15, 1.5, i, 2, 0.15 + i * 0.04);
+      ctx.fruit.add(K.mesh(K.sph(0.095, 14, 12), ctx.bodyM, p.x, p.y, p.z, { s: [0.85, 1.26, 0.85], r: [0.1, i, -0.25] }));
+      ctx.fruit.add(K.mesh(K.sph(0.05, 10, 8), blush, p.x + 0.03, p.y + 0.04, p.z + 0.04, { shadow: false }));
+    }
+    ctx.face = { x: 0.06, y: 0.17, z: 0.12, r: 0.095 };
+  },
+  clover_gold(ctx) {
+    const { K } = ctx;
+    const stemM = ctx.leafDarkM;
+    const goldL = K.toon(ctx.body, { metalness: 0.42, roughness: 0.28, emissive: 0xffcf52, emissiveIntensity: 0.25 });
+    for (let s = 0; s < 3; s++) {
+      const a0 = (s / 3) * TAU + 0.3;
+      const sx = s === 0 ? 0 : Math.cos(a0) * 0.13;
+      const sz = s === 0 ? 0 : Math.sin(a0) * 0.13;
+      const h = s === 0 ? 0.32 : 0.23;
+      ctx.foliage.add(K.mesh(K.cyl(0.01, 0.014, h, 6), stemM, sx, h / 2, sz));
+      const head = new THREE.Group();
+      head.position.set(sx, h, sz);
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * TAU + 0.4;
+        head.add(K.mesh(K.sph(0.068, 12, 10), goldL, Math.cos(a) * 0.065, 0.01, Math.sin(a) * 0.065, { s: [1.05, 0.36, 1.05] }));
+      }
+      head.add(K.mesh(K.sph(0.03, 8, 6), K.toon(0xfff3bf, { emissive: 0xffe066, emissiveIntensity: 0.5 }), 0, 0.03, 0, { shadow: false }));
+      ctx.fruit.add(head);
+    }
+  },
+  crystal_cherry(ctx) {
+    const { K } = ctx;
+    trunk(ctx, 0, -0.05, 0.26, 0.025);
+    canopy(ctx, 0, 0.28, -0.05, 0.15, 4);
+    const crysM = K.toon(ctx.body, { roughness: 0.14, metalness: 0.18, emissive: 0x4dabf7, emissiveIntensity: 0.32 });
+    const stemM = ctx.leafDarkM;
+    for (let i = 0; i < 3; i++) {
+      const p = frontPoint(0.15, 1.9, i, 3, 0.12 + (i === 1 ? 0.05 : 0));
+      ctx.foliage.add(K.mesh(K.cyl(0.006, 0.006, 0.16, 5), stemM, p.x * 0.7, p.y + 0.09, p.z * 0.7, { r: [0.15, 0, -p.x * 1.1] }));
+      ctx.fruit.add(K.mesh(K.sph(0.072, 14, 12), crysM, p.x, p.y, p.z));
+      ctx.fruit.add(K.mesh(K.octa(0.026), K.flat(0xe7f5ff), p.x + 0.03, p.y + 0.05, p.z + 0.04, { shadow: false }));
+    }
+    ctx.face = { x: 0, y: 0.17, z: 0.15, r: 0.072 };
+  },
+  celestial_peony(ctx) {
+    const { K } = ctx;
+    tuft(ctx, 7, 0.28, 0.13, 0.9, 0.03);
+    const fl = new THREE.Group();
+    fl.position.set(0, 0.18, 0.02);
+    const outerM = ctx.bodyM;
+    const midM = K.toon(lerpHex(ctx.body, 0xffffff, 0.32));
+    const coreM = K.toon(0xffe066, { emissive: 0xffd43b, emissiveIntensity: 0.75, noBrush: true });
+    for (let k = 0; k < 8; k++) K.leaf(fl, outerM, 0.18, 0.11, (k / 8) * TAU, 1.05, 0);
+    for (let k = 0; k < 6; k++) K.leaf(fl, midM, 0.14, 0.09, (k / 6) * TAU + 0.35, 0.58, 0.03);
+    fl.add(K.mesh(K.sph(0.058, 12, 10), coreM, 0, 0.06, 0, { shadow: false }));
+    ctx.fruit.add(fl);
+  },
+  galaxy_fruit(ctx) {
+    const { K } = ctx;
+    lyingLeaves(ctx, 5, 0.25, 0.12);
+    const orbM = K.toon(ctx.body, { roughness: 0.18, metalness: 0.25, emissive: 0x7048e8, emissiveIntensity: 0.45 });
+    const ringM = K.toon(0x66d9e8, { emissive: 0x3bc9db, emissiveIntensity: 0.7, noBrush: true });
+    ctx.fruit.add(K.mesh(K.sph(0.145, 18, 14), orbM, 0, 0.22, 0));
+    ctx.fruit.add(K.mesh(K.tor(0.24, 0.018, 24), ringM, 0, 0.22, 0, { r: [Math.PI / 2.6, 0.35, 0.25], shadow: false }));
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU;
+      ctx.fruit.add(K.mesh(K.octa(0.028), K.flat(0xfff3bf), Math.cos(a) * 0.22, 0.22 + (i % 2 ? 0.08 : -0.06), Math.sin(a) * 0.22, { shadow: false }));
+    }
+    ctx.face = { x: 0, y: 0.22, z: 0, r: 0.145 };
+  },
+  moon_lotus(ctx) {
+    const { K } = ctx;
+    const poolM = K.toon(0x3b399e, { emissive: 0x5e5ce6, emissiveIntensity: 0.35, outline: false });
+    ctx.foliage.add(K.mesh(K.cyl(0.35, 0.35, 0.03, 26), poolM, 0, 0.015, 0, { shadow: false }));
+    const fl = new THREE.Group();
+    fl.position.set(0, 0.05, 0.02);
+    const petalM = K.toon(ctx.body, { emissive: 0x74c0fc, emissiveIntensity: 0.42 });
+    for (let k = 0; k < 8; k++) K.leaf(fl, petalM, 0.16, 0.08, (k / 8) * TAU, 0.85, 0);
+    // 悬浮小弯月
+    const moonM = K.toon(0xfff3bf, { emissive: 0xffe066, emissiveIntensity: 0.9, noBrush: true });
+    fl.add(K.mesh(K.tor(0.065, 0.022, 16, Math.PI * 1.25), moonM, 0, 0.16, 0, { r: [0, 0.3, 0.7], shadow: false }));
+    ctx.fruit.add(fl);
+  },
 };
