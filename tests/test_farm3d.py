@@ -324,6 +324,12 @@ class Stage3DFallbackAndBridgeTests(unittest.TestCase):
         self.assertFalse(stage.is_3d)
         self.assertIn("WebGL", stage.fallback_reason)
 
+    def test_boot_timeout_falls_back_without_locking_2d(self):
+        stage, _fm, win = self._fake_stage()
+        stage._fall_back("3D 画面启动超时（下次打开会自动重试）", remember=False)
+        self.assertFalse(stage.is_3d)
+        self.assertNotIn("farm_3d_failed", win.fun)
+
     def test_farm_dialog_uses_2d_without_bundle_and_has_toggle(self):
         from miyu import fun, storage
         from miyu.farm.farm_widget import FarmDialog, _FarmCanvas

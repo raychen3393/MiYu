@@ -286,14 +286,17 @@ class FarmDialog(Dialog):
         wants = not (isinstance(fun, dict) and (fun.get("farm_3d") is False or fun.get("farm_3d_failed")))
         showing = bool(getattr(self.canvas, "is_3d", False))
         self.btn_3d.setEnabled(capable)
-        self.btn_3d.setText("🎨3D" if wants and capable else "🎨2D")
         if not capable:
+            self.btn_3d.setText("🎨2D")
             self.btn_3d.setToolTip(f"3D 卡通画面不可用：{why}（当前使用 2D 绘本画面）")
-        elif showing:
+        elif showing and wants:
+            self.btn_3d.setText("🎨切2D")
             self.btn_3d.setToolTip("当前：3D 卡通画面 · 点击改用 2D 绘本画面（重新打开农场后生效）")
         elif wants:
-            self.btn_3d.setToolTip("已选择 3D 卡通画面 · 重新打开农场后生效")
+            self.btn_3d.setText("🎨已选3D")
+            self.btn_3d.setToolTip("已选择 3D 卡通画面 · 关掉农场重新打开即可生效")
         else:
+            self.btn_3d.setText("🎨切3D")
             self.btn_3d.setToolTip("当前：2D 绘本画面 · 点击改用 3D 卡通画面（重新打开农场后生效）")
 
     def _toggle_3d(self) -> None:
@@ -308,6 +311,11 @@ class FarmDialog(Dialog):
             fun["farm_3d"] = True
             fun.pop("farm_3d_failed", None)
             self.status_lab.setText("🎨 已改用 3D 卡通画面，关掉农场再打开即可生效~")
+        if hasattr(self.win, "save_account"):
+            try:
+                self.win.save_account()
+            except Exception:                           # noqa: BLE001
+                pass
         self._sync_3d_btn()
 
     def _on_3d_fell_back(self, reason: str) -> None:

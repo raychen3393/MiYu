@@ -24,7 +24,8 @@ from .farm_scene3d import (
     BRIDGE_PREFIX, active_unlocked, dumps_state, parse_bridge_message, quick_action, scene_state, shown_plots,
 )
 
-BOOT_TIMEOUT_MS = 10_000
+BOOT_TIMEOUT_MS = 25_000
+READY_GRACE_MS = 10_000
 
 
 def farm3d_dir() -> str:
@@ -177,7 +178,7 @@ class FarmStage3D(QWidget):
         self._boot_timer = QTimer(self)
         self._boot_timer.setSingleShot(True)
         self._boot_timer.setInterval(BOOT_TIMEOUT_MS)
-        self._boot_timer.timeout.connect(lambda: self._fall_back("3D 画面 10 秒内未就绪"))
+        self._boot_timer.timeout.connect(lambda: self._fall_back("3D 画面启动超时（下次打开会自动重试）", remember=False))
 
         try:
             we = _webengine()
@@ -303,8 +304,10 @@ class FarmStage3D(QWidget):
 
     def _on_loaded(self, ok: bool) -> None:
         if not ok:
-            self._fall_back("3D 画面页面加载失败")
+            self._fall_back("3D 画面页面加载失败", remember=False)
             return
+        if not self._ready and self._boot_timer.isActive():
+            self._boot_timer.start(READY_GRACE_MS)      # 页面已加载完，再给 WebGL 初始化与环境光烘焙充足宽限
         self._push_state(force=True)
 
     def _on_idle_tick(self) -> None:
@@ -373,7 +376,7 @@ class FarmStage3D(QWidget):
                 tools["apply_scale"](nxt, resize_win=True)
 
     # ------------------------------------------------------------ 原位切回 2D
-    def _fall_back(self, reason: str) -> None:
+    def _fall_back(self, reason: str, *, remember: bool = True) -> None:
         if self._fallback is not None:
             return
         self.fallback_reason = str(reason)
@@ -381,8 +384,8 @@ class FarmStage3D(QWidget):
         self._idle_timer.stop()
         self._push_timer.stop()
         fun = getattr(self.win, "fun", None)
-        if isinstance(fun, dict):
-            fun["farm_3d_failed"] = True               # 记住本机不支持，下次直接 2D（设置里可重新开启）
+        if remember and isinstance(fun, dict):
+            fun["farm_3d_failed"] = True               # 仅硬件/初始化不可恢复失败才记住，避免冷启动慢一次就锁死 2D
         c = self._fallback_factory(self.model, self)
         c.setMinimumSize(0, 0)
         c.setMaximumSize(16777215, 16777215)
