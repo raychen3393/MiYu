@@ -263,7 +263,7 @@ gallery.setExhibits([
 const camera = new THREE.PerspectiveCamera(30, 1, 0.3, 450);
 const fcam = createFixedCam(camera, canvas);
 const VIEWS = {
-  farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 4.1, near: 0.42, pan: 2.8 },
+  farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 2.6, far: 1.4, farTarget: new THREE.Vector3(0, 0.35, -0.95) },
   showcase: { target: new THREE.Vector3(-0.2, 0.85, 0.05), elev: 23, az: 0.08, r: 3.35 },
   compare: { target: new THREE.Vector3(0, 0.7, 0.3), elev: 36, az: CAM_AZIMUTH * 0.55, r: 4.2 },
   gallery: { target: new THREE.Vector3(0, 1.05, 0.1), elev: 24, az: 0.22, r: 6.8 },
@@ -278,7 +278,7 @@ function resetView() {
   const v = VIEWS[P.view];
   fit = fitFor(P.view);
   // 4.4.4：固定视角，不能旋转；滚轮朝鼠标处放大，放大后可拖动平移，双击空白处复位
-  fcam.setView({ target: v.target, elev: v.elev, az: v.az, fitDist: fit, near: v.near ?? 0.45, panRadius: v.pan ?? 3 });
+  fcam.setView({ target: v.target, elev: v.elev, az: v.az, fitDist: fit, near: v.near ?? 0.45, far: v.far ?? 1, farTarget: v.farTarget, panRadius: v.pan ?? 3 });
 }
 canvas.addEventListener('dblclick', () => fcam.reset());
 let sizedOnce = false;

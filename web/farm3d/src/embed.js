@@ -41,10 +41,11 @@ const labelLayer = $('labels');
 
 // ---------------------------------------------------------------- 镜头：固定视角（4.4.4）
 // 不能旋转；角度固定成种菜最顺手的 52° 斜俯视（作物互相遮挡少、地块看得清，房子风车仍有立体感）。
-// 滚轮朝鼠标所指处放大（最近约 2.2 倍），放大后按住拖动平移（拖不出浮岛），双击空白处或 ⟲ 复位。
+// 滚轮朝鼠标所指处放大（最近约 2.2 倍）或拉远（最远 1.4 倍，看到整栋房子），放大后按住拖动平移（拖不出浮岛），双击空白处或 ⟲ 复位。
 const FOV = 30;
 const VIEWS = {
-  farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 2.6 },
+  farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 2.6,
+    far: 1.4, farTarget: new THREE.Vector3(0, 0.35, -0.95) },   // 往外最多再拉 1.4 倍，同时往后挪，房子风车整个进画面
   gallery: { target: new THREE.Vector3(0, 1.0, 0.1), elev: 24, az: 0.22, r: 6.6, near: 0.5, pan: 3.0 },
 };
 let view = 'farm';
@@ -77,7 +78,7 @@ function computeFit(aspect) {
 function resetView() {
   const v = VIEWS[view];
   TARGET = v.target.clone();
-  fcam.setView({ target: TARGET, elev: v.elev, az: v.az, fitDist, near: v.near, panRadius: v.pan });
+  fcam.setView({ target: TARGET, elev: v.elev, az: v.az, fitDist, near: v.near, far: v.far, farTarget: v.farTarget, panRadius: v.pan });
   poke();
 }
 function setView(v) {

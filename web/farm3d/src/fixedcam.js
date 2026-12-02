@@ -1,16 +1,18 @@
 // 萌宠小农场 3D · 固定视角镜头（4.4.4）
 // 不能旋转：角度固定成种菜最顺手的斜俯视；滚轮朝鼠标所指处缩放；放大后按住拖动平移（拖不出浮岛）；
-// 拉回全景时自动归位；双击空白处 / ⟲ 按钮复位；手机上双指捏合缩放、单指拖动平移。
+// 默认视角（全景距离 × 1）再往外还能拉远一点；拉到比默认还远时自动居中；双击空白处 / ⟲ 按钮复位；手机上双指捏合缩放、单指拖动平移。
 import * as THREE from 'three';
 
 export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
   const dir = new THREE.Vector3(0, 1, 1).normalize();   // 从观察点指向镜头的单位向量（固定）
-  const base = new THREE.Vector3();                     // 全景时的观察点
+  const base = new THREE.Vector3();                     // 默认视角的观察点（田地居中）
+  const farBase = new THREE.Vector3();                  // 拉到最远时的观察点（往后挪，房子等也进画面）
+  const eff = new THREE.Vector3();
   const goal = { target: new THREE.Vector3(), dist: 10 };
   const cur = { target: new THREE.Vector3(), dist: 10 };
   let fit = 10;
   let minK = 0.45;      // 最近 = 全景距离 × minK
-  let maxK = 1.0;       // 最远 = 全景距离（不再往外拉）
+  let maxK = 1.0;       // 最远 = 全景距离 × maxK（4.4.4：可以比默认再拉远一点，看到房子和周围）
   let bound = 3;        // 放到最大时观察点最多离开 base 多远（水平方向）
   let enabled = true;
 
@@ -28,20 +30,27 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
   // 当前缩放下允许偏离 base 的水平半径：全景时 0，放到最大时 bound
   function allowed(dist) {
     const k = dist / fit;
-    const span = Math.max(1e-3, maxK - minK);
-    return bound * Math.min(1, Math.max(0, (maxK - k) / span));
+    const span = Math.max(1e-3, 1 - minK);
+    return bound * Math.min(1, Math.max(0, (1 - k) / span));
+  }
+  // 当前缩放下的「中心」：默认及更近时是 base，往外拉时逐渐挪到 farBase
+  function centerAt(dist) {
+    const k = dist / fit;
+    const u = maxK > 1 ? Math.min(1, Math.max(0, (k - 1) / (maxK - 1))) : 0;
+    return eff.copy(base).lerp(farBase, u);
   }
   function clampTarget(t, dist) {
     const r = allowed(dist);
-    const dx = t.x - base.x;
-    const dz = t.z - base.z;
+    const c = centerAt(dist);
+    const dx = t.x - c.x;
+    const dz = t.z - c.z;
     const d = Math.hypot(dx, dz);
     if (d > r) {
       const s = d > 1e-6 ? r / d : 0;
-      t.x = base.x + dx * s;
-      t.z = base.z + dz * s;
+      t.x = c.x + dx * s;
+      t.z = c.z + dz * s;
     }
-    t.y = base.y;
+    t.y = c.y;
   }
 
   // 屏幕坐标 → 观察点所在水平面上的点（用镜头当前真实位置算）
@@ -136,12 +145,13 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
 
   return {
     /** 切换视角预设：elev / az 为角度（度 / 弧度），fitDist 为全景距离 */
-    setView({ target, elev, az, fitDist, near = 0.45, panRadius = 3 }, { keepZoom = false } = {}) {
+    setView({ target, elev, az, fitDist, near = 0.45, far = 1.0, farTarget = null, panRadius = 3 }, { keepZoom = false } = {}) {
       const e = elev * Math.PI / 180;
       dir.set(Math.sin(az) * Math.cos(e), Math.sin(e), Math.cos(az) * Math.cos(e)).normalize();
       base.copy(target);
+      farBase.copy(farTarget || target);
       minK = near;
-      maxK = 1.0;
+      maxK = Math.max(1, far);
       bound = panRadius;
       const k = keepZoom ? goal.dist / fit : 1;
       fit = fitDist;
@@ -186,7 +196,7 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
     },
     /** 这次按下后拖了多远（像素），用来区分「点地块」和「拖动」 */
     get dragged() { return moved; },
-    get zoomed() { return goal.dist < fit * maxK - 1e-3; },
+    get zoomed() { return Math.abs(goal.dist - fit) > 1e-3; },
     get canPan() { return allowed(goal.dist) > 0.01; },
     get target() { return cur.target; },
     set enabled(v) { enabled = !!v; },
