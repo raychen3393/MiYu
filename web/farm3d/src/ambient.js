@@ -20,7 +20,7 @@ function instanced(geo, mat, n) {
 }
 
 let blocked = avoid;
-export function createAmbient(K, { high = true, inside = null } = {}) {
+export function createAmbient(K, { high = true, inside = null, grass: withGrass = false } = {}) {
   const out = inside ? (x, z) => !inside(x, z) : () => false;
   blocked = (x, z) => avoid(x, z) || out(x, z);
   const root = new THREE.Group();
@@ -84,7 +84,7 @@ export function createAmbient(K, { high = true, inside = null } = {}) {
     gi++;
   }
   grass.count = gi;
-  root.add(grass);
+  if (withGrass) root.add(grass);   // 4.4.4 默认不要高草丛：太乱、抢菜地视线，还是锯齿的重灾区
 
   // 地面柔和色块：一张手绘感的贴花（浅黄绿的阳光斑、深一点的苜蓿丛、小路旁的泥土），边缘渐隐
   {
@@ -258,6 +258,7 @@ export function createAmbient(K, { high = true, inside = null } = {}) {
   function update(t, S) {
     const wind = Math.sin(t * 0.6) * 0.5 + 0.5;
     // 草：按簇整体轻轻摆动（每 2 帧更新一半，节省 CPU）
+    if (!withGrass) tufts.length = 0;
     const half = Math.abs(Math.floor(t * 30)) % 2;
     for (let i = half; i < tufts.length; i += 2) {
       const g = tufts[i];

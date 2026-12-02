@@ -2,9 +2,9 @@
 // 通信：Python → 网页调用 window.MIYU3D.*；网页 → Python 只通过 console 白名单消息（MIYU3D: + JSON），
 // Python 端逐条校验，网页不能打开任何新通道。
 // 功耗：有交互或动画时 30 FPS；8 秒无操作且萌宠回到休息位后降到 1 FPS；隐藏 / 老板键时完全停止。
-// 4.4.2 画风：Low Poly 3D + Painterly 手绘笔触 + 动态大气光影（IBL）+ 浮空生态岛屿 + 游戏内昼夜（1 游戏日 = 现实 24 分钟，局域网天色一致）。
+// 4.4.4 画风：软陶微缩手办（圆润、哑光、移轴微距、多重采样抗锯齿）+ 柔和环境反射 + 浮空生态岛屿 + 游戏内昼夜（1 游戏日 = 现实 24 分钟，局域网天色一致）。
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createFixedCam } from './fixedcam.js';
 import { createPainterlyLook } from './look-painterly.js';
 import { makeKit, CAM_AZIMUTH } from './kit.js';
 import { createWorld } from './world.js';
@@ -33,23 +33,25 @@ try {
 }
 canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); send({ t: 'lost' }); });
 
-const look = createPainterlyLook(renderer, { quality: 'high', style: 'stylized', maxDpr: 1.5 });
+const look = createPainterlyLook(renderer, { quality: 'high', style: 'clay', maxDpr: 1.5 });
 const K = makeKit(look);
 const world = createWorld(K, look, { high: true });
 const galBtn = $('galBtn');
 const labelLayer = $('labels');
 
-// ---------------------------------------------------------------- 镜头：近景俯视（田地占画面大半，方便种菜）
+// ---------------------------------------------------------------- 镜头：固定视角（4.4.4）
+// 不能旋转；角度固定成种菜最顺手的 52° 斜俯视（作物互相遮挡少、地块看得清，房子风车仍有立体感）。
+// 滚轮朝鼠标所指处放大（最近约 2.2 倍），放大后按住拖动平移（拖不出浮岛），双击空白处或 ⟲ 复位。
 const FOV = 30;
 const VIEWS = {
-  farm: { target: new THREE.Vector3(0, 0.35, 0.35), elev: 44, az: CAM_AZIMUTH * 0.8, r: 3.7 },
-  gallery: { target: new THREE.Vector3(0, 1.0, 0.1), elev: 24, az: 0.22, r: 6.6 },
+  farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 2.6 },
+  gallery: { target: new THREE.Vector3(0, 1.0, 0.1), elev: 24, az: 0.22, r: 6.6, near: 0.5, pan: 3.0 },
 };
 let view = 'farm';
 let TARGET = VIEWS.farm.target.clone();
 const camera = new THREE.PerspectiveCamera(FOV, 680 / 436, 0.3, 400);
 
-// Ctrl+滚轮交给软件做「同比例缩放窗口」，并屏蔽浏览器自身的页面缩放；必须先于 OrbitControls 注册
+// Ctrl+滚轮交给软件做「同比例缩放窗口」，并屏蔽浏览器自身的页面缩放；必须先于镜头的滚轮监听注册
 canvas.addEventListener('wheel', (ev) => {
   if (ev.ctrlKey) {
     ev.preventDefault();
@@ -65,42 +67,17 @@ window.addEventListener('keydown', (ev) => {
 window.addEventListener('contextmenu', (ev) => ev.preventDefault());
 window.addEventListener('dragstart', (ev) => ev.preventDefault());
 
-const controls = new OrbitControls(camera, canvas);
-controls.enablePan = false;
-controls.enableDamping = true;
-controls.dampingFactor = 0.12;
-controls.rotateSpeed = 0.55;
-controls.target.copy(TARGET);
-controls.addEventListener('change', () => poke());
+const fcam = createFixedCam(camera, canvas, { onChange: () => poke() });
 
 let fitDist = 12;
 function computeFit(aspect) {
   const tanV = Math.tan((FOV * Math.PI / 180) / 2);
   return (VIEWS[view].r / Math.min(tanV, tanV * aspect)) * 0.9;
 }
-function applyLimits() {
-  const farm = view === 'farm';
-  controls.minDistance = fitDist * 0.5;
-  controls.maxDistance = fitDist * (farm ? 1.3 : 1.5);           // 不能拉得太远
-  controls.minPolarAngle = 0.35;
-  controls.maxPolarAngle = farm ? 1.1 : Math.PI / 2 - 0.08;      // 农场不许压到地平线
-  const az = VIEWS[view].az;
-  controls.minAzimuthAngle = farm ? az - 1.1 : -0.9;
-  controls.maxAzimuthAngle = farm ? az + 1.0 : 0.9;
-}
 function resetView() {
   const v = VIEWS[view];
   TARGET = v.target.clone();
-  const d = fitDist;
-  const e = v.elev * Math.PI / 180;
-  camera.position.set(
-    TARGET.x + Math.sin(v.az) * Math.cos(e) * d,
-    TARGET.y + Math.sin(e) * d,
-    TARGET.z + Math.cos(v.az) * Math.cos(e) * d,
-  );
-  controls.target.copy(TARGET);
-  applyLimits();
-  controls.update();
+  fcam.setView({ target: TARGET, elev: v.elev, az: v.az, fitDist, near: v.near, panRadius: v.pan });
   poke();
 }
 function setView(v) {
@@ -128,11 +105,8 @@ function resize() {
   const prev = fitDist;
   fitDist = computeFit(camera.aspect);
   look.setSize(w, h);
-  applyLimits();
   if (!sized) { resetView(); sized = true; } else if (Math.abs(prev - fitDist) > 0.01) {
-    const dir = camera.position.clone().sub(controls.target);
-    dir.setLength(dir.length() * (fitDist / prev));
-    camera.position.copy(controls.target).add(dir);
+    fcam.setFit(fitDist);
   }
   poke();
 }
@@ -178,7 +152,7 @@ function setHover(i) {
 }
 canvas.addEventListener('pointermove', (ev) => {
   setHover(pick(ev));
-  canvas.style.cursor = hover >= 0 ? 'pointer' : 'grab';
+  canvas.style.cursor = hover >= 0 ? 'pointer' : (fcam.canPan ? 'grab' : 'default');
   poke();
 });
 canvas.addEventListener('pointerleave', () => setHover(-1));
@@ -187,10 +161,11 @@ canvas.addEventListener('pointerup', (ev) => {
   if (!downAt) return;
   const moved = Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y);
   downAt = null;
-  if (moved > 6 || ev.button !== 0) return;
+  if (moved > 6 || fcam.dragged > 6 || ev.button !== 0) return;
   const i = pick(ev);
   if (i >= 0) send({ t: 'click', i });
 });
+canvas.addEventListener('dblclick', (ev) => { if (pick(ev) < 0) { fcam.reset(); poke(); } });
 quick.addEventListener('click', () => {
   const act = quick.dataset.act || '';
   if (act && !quick.disabled) send({ t: 'quick', act });
@@ -288,7 +263,7 @@ function renderOnce(now) {
   lastNow = now;
   t += dt;
   const active = isActive(now);
-  controls.update();
+  if (fcam.update(dt)) poke();
   world.update(t, dt, camera, active);
   if (view === 'gallery') {
     const g = world.gallery();

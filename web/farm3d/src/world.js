@@ -5,7 +5,7 @@ import { CAM_DIR, TAU, rand } from './kit.js';
 import { CROP_BY_ID, buildCrop, animateCrop, normalizeVariant } from './crops.js';
 import { SOILS, plotCenter, fieldHalf, FIELD, MOUND_TOP, buildFieldBed, buildMound } from './props.js';
 import { buildPet, animatePet, SPECIES } from './pets.js';
-import { createSky, gameHour } from './sky.js';
+import { createSky, gameHour, dewRainLevel } from './sky.js';
 import { buildEstate, tierOf } from './estate.js';
 import { buildIsland } from './island.js';
 import { createAmbient } from './ambient.js';
@@ -350,9 +350,18 @@ export function createWorld(K, look, opts = {}) {
       }
     }
     if (cur.weather === 'dew') {
-      for (let k = 0; k < 110 && n < NP; k++) {
+      const rain = dewRainLevel(cur.S ? cur.S.h : gameHour(Date.now()));
+      const nRain = Math.round(110 * rain);
+      for (let k = 0; k < nRain && n < NP; k++) {
         const u = (t * (0.32 + rand(k) * 0.15) + rand(k * 5.1)) % 1;
-        writeParticle(n++, (rand(k * 1.7) * 2 - 1) * 5.2, 4.2 - u * 4.1, (rand(k * 2.3) * 2 - 1) * 4.3, 0.38, 1.7, isNight() ? 0x9fd6ff : 0xc5f6fa);
+        writeParticle(n++, (rand(k * 1.7) * 2 - 1) * 5.2, 4.2 - u * 4.1, (rand(k * 2.3) * 2 - 1) * 4.3, 0.3, 1.4, isNight() ? 0x9fd6ff : 0xd8f3fb);
+      }
+      // 不下雨时：田里作物上一闪一闪的露珠
+      const nDew = Math.round(34 * (1 - rain));
+      const half = fieldHalf(cur.dim || 4);
+      for (let k = 0; k < nDew && n < NP; k++) {
+        const g = Math.max(0, Math.sin(t * 1.6 + k * 2.3));
+        writeParticle(n++, (rand(k * 4.1) * 2 - 1) * half, 0.32 + rand(k * 6.7) * 0.4, (rand(k * 3.7) * 2 - 1) * half + 0.3, 0.16 * g, 0.16 * g, 0xf2fdff);
       }
     } else if (cur.weather === 'drought') {
       for (let k = 0; k < 40 && n < NP; k++) {

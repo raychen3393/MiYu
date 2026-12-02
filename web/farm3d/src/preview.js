@@ -2,10 +2,10 @@
 // 支持：完整农场 / 重点特写对比台 / 16格全变异对比台 / 个人展览馆
 // 支持画风对比：升级风格化低多边形（stylized） / 原 4.4 低多边形（lowpoly） / 原 4.4 软陶（clay）
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createFixedCam } from './fixedcam.js';
 import { createPainterlyLook, STYLES } from './look-painterly.js';
 import { makeKit, CAM_AZIMUTH, TAU } from './kit.js';
-import { createSky, gameHour, phaseName } from './sky.js';
+import { createSky, gameHour, phaseName, dewRainLevel } from './sky.js';
 import { buildTerrain, buildEstate, tierOf, TIERS } from './estate.js';
 import { buildFieldBed, buildMound, plotCenter, MOUND_TOP, SOILS } from './props.js';
 import { CROPS, CROP_BY_ID, buildCrop, animateCrop, variantName } from './crops.js';
@@ -21,7 +21,7 @@ const canvas = $('#scene');
 
 const HP = new URLSearchParams(location.hash.replace(/^#/, '').replace(/^(low|high)$/, 'q=$1'));
 const quality = HP.get('q') === 'low' ? 'low' : 'high';
-const style = STYLES.includes(HP.get('style')) ? HP.get('style') : 'stylized';
+const style = STYLES.includes(HP.get('style')) ? HP.get('style') : 'clay';
 const land = HP.get('land') === 'flat' ? 'flat' : 'island';
 const initView = ['farm', 'showcase', 'compare', 'gallery'].includes(HP.get('view')) ? HP.get('view') : 'farm';
 const initHourParam = HP.get('hour');
@@ -44,7 +44,8 @@ try {
   $('#status').textContent = '这台设备的浏览器无法启用 WebGL，3D 预览无法显示。';
   throw e;
 }
-const look = createPainterlyLook(renderer, { quality, style });
+// 排查用：网址 # 后面加 &aa=off / smaa / msaa 可以强制指定抗锯齿方式
+const look = createPainterlyLook(renderer, { quality, style, aa: HP.get('aa') || 'auto' });
 const K = makeKit(look);
 
 // ---------------------------------------------------------------- 主场景（农场 + 16 格对比台）
@@ -55,6 +56,45 @@ scene.add(island ? island.group : buildTerrain(K));
 scene.add(buildFieldBed(K, 4));
 const ambient = createAmbient(K, { high: look.high, inside: island ? island.inside : null });
 scene.add(ambient.root);
+
+// 甘露日的雨（和软件里同一套时间表）：清晨一场小雨 + 白天一两阵短雨，其余时间作物上闪露珠
+let weather = 'sunny';
+const rainGeo = new THREE.BoxGeometry(0.012, 0.32, 0.012);
+const rainMat = new THREE.MeshBasicMaterial({ color: 0xd8f3fb, transparent: true, opacity: 0.55, depthWrite: false });
+const NR = 140;
+const rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, NR);
+rainMesh.frustumCulled = false;
+scene.add(rainMesh);
+const dewMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.03, 8, 6), new THREE.MeshBasicMaterial({ color: 0xf2fdff, transparent: true, opacity: 0.9 }), 40);
+dewMesh.frustumCulled = false;
+scene.add(dewMesh);
+const rd = new THREE.Object3D();
+const rr = (i) => { const x = Math.sin(i * 127.1) * 43758.5453; return x - Math.floor(x); };
+function updateRain(t, h) {
+  const rain = weather === 'dew' ? dewRainLevel(h) : 0;
+  const nr = Math.round(NR * rain);
+  for (let k = 0; k < nr; k++) {
+    const u = (t * (0.9 + rr(k) * 0.4) + rr(k + 7)) % 1;
+    rd.position.set((rr(k * 3) * 2 - 1) * 6, 5.5 - u * 5.4, (rr(k * 5) * 2 - 1) * 5);
+    rd.scale.setScalar(1); rd.updateMatrix(); rainMesh.setMatrixAt(k, rd.matrix);
+  }
+  rainMesh.count = nr; rainMesh.instanceMatrix.needsUpdate = true;
+  const nd = weather === 'dew' ? Math.round(40 * (1 - rain)) : 0;
+  for (let k = 0; k < nd; k++) {
+    const g = Math.max(0, Math.sin(t * 1.6 + k * 2.3));
+    rd.position.set((rr(k * 11) * 2 - 1) * 2.2, 0.32 + rr(k * 13) * 0.4, (rr(k * 17) * 2 - 1) * 2.2 + 0.3);
+    rd.scale.setScalar(0.4 + g); rd.updateMatrix(); dewMesh.setMatrixAt(k, rd.matrix);
+  }
+  dewMesh.count = nd; dewMesh.instanceMatrix.needsUpdate = true;
+  const st = document.getElementById('rainState');
+  if (st) st.textContent = weather !== 'dew' ? '' : rain > 0.02 ? `正在下雨（雨量 ${Math.round(rain * 100)}%）` : '没在下雨：作物上闪露珠';
+}
+document.querySelectorAll('[data-weather]').forEach(b => {
+  b.addEventListener('click', () => {
+    weather = b.dataset.weather;
+    document.querySelectorAll('[data-weather]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  });
+});
 
 const reg = { nights: [], lights: [], halos: [] };
 reg.night = (m, d, n) => reg.nights.push({ m, d, n });
@@ -221,10 +261,9 @@ gallery.setExhibits([
 
 // ---------------------------------------------------------------- 镜头
 const camera = new THREE.PerspectiveCamera(30, 1, 0.3, 450);
-const controls = new OrbitControls(camera, canvas);
-Object.assign(controls, { enablePan: false, enableDamping: true, dampingFactor: 0.08, rotateSpeed: 0.55 });
+const fcam = createFixedCam(camera, canvas);
 const VIEWS = {
-  farm: { target: new THREE.Vector3(0, 0.35, 0.35), elev: 41, az: CAM_AZIMUTH * 0.82, r: 4.1 },
+  farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 4.1, near: 0.42, pan: 2.8 },
   showcase: { target: new THREE.Vector3(-0.2, 0.85, 0.05), elev: 23, az: 0.08, r: 3.35 },
   compare: { target: new THREE.Vector3(0, 0.7, 0.3), elev: 36, az: CAM_AZIMUTH * 0.55, r: 4.2 },
   gallery: { target: new THREE.Vector3(0, 1.05, 0.1), elev: 24, az: 0.22, r: 6.8 },
@@ -238,29 +277,18 @@ function fitFor(view) {
 function resetView() {
   const v = VIEWS[P.view];
   fit = fitFor(P.view);
-  const e = v.elev * Math.PI / 180;
-  camera.position.set(
-    v.target.x + Math.sin(v.az) * Math.cos(e) * fit,
-    v.target.y + Math.sin(e) * fit,
-    v.target.z + Math.cos(v.az) * Math.cos(e) * fit,
-  );
-  controls.target.copy(v.target);
-  const farmish = P.view === 'farm' || P.view === 'compare';
-  controls.minDistance = fit * 0.42;
-  controls.maxDistance = fit * (P.view === 'farm' ? 1.85 : 1.55); // 允许略微拉远欣赏浮岛电影全景
-  controls.minPolarAngle = 0.25;
-  controls.maxPolarAngle = farmish ? 1.28 : Math.PI / 2 - 0.08;
-  controls.minAzimuthAngle = P.view === 'gallery' ? -0.95 : -Infinity;
-  controls.maxAzimuthAngle = P.view === 'gallery' ? 0.95 : Infinity;
-  controls.update();
+  // 4.4.4：固定视角，不能旋转；滚轮朝鼠标处放大，放大后可拖动平移，双击空白处复位
+  fcam.setView({ target: v.target, elev: v.elev, az: v.az, fitDist: fit, near: v.near ?? 0.45, panRadius: v.pan ?? 3 });
 }
+canvas.addEventListener('dblclick', () => fcam.reset());
+let sizedOnce = false;
 new ResizeObserver(() => {
   const w = Math.max(1, stage.clientWidth);
   const h = Math.max(1, stage.clientHeight);
   look.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  resetView();
+  if (!sizedOnce) { resetView(); sizedOnce = true; } else { fit = fitFor(P.view); fcam.setFit(fit); }
 }).observe(stage);
 
 // ---------------------------------------------------------------- 交互控制面板
@@ -421,7 +449,7 @@ window.addEventListener('error', (ev) => showErr('script', ev.error || ev.messag
 window.addEventListener('unhandledrejection', (ev) => showErr('promise', ev.reason));
 const safe = (where, fn) => { try { return fn(); } catch (e) { showErr(where, e); return undefined; } };
 
-const STYLE_TITLE = { stylized: '风格化升级版', lowpoly: '原 4.4 低多边形', clay: '原 4.4 软陶' };
+const STYLE_TITLE = { stylized: '4.4.3 风格化低多边形', lowpoly: '低多边形', clay: '软陶（4.4.4 默认）' };
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -429,11 +457,11 @@ function frame(now) {
   last = now;
   t += dt;
   if (!document.hidden) {
-    controls.update();
+    fcam.update(dt);
     const h = currentHour();
     const hh = Math.floor(h);
     const mm = Math.floor((h - hh) * 60);
-    $('#clock').textContent = `游戏时间 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phaseName(h)} · ${STYLE_TITLE[style]}`;
+    $('#clock').textContent = `游戏时间 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${phaseName(h)} · ${STYLE_TITLE[style]} · 抗锯齿 ${look.aaMode || "…"}`;
     if (document.activeElement !== timeInput) timeInput.value = h.toFixed(2);
 
     if (P.view === 'gallery') {
@@ -454,6 +482,7 @@ function frame(now) {
       const S = safe('sky', () => sky.update(h, t, look));
       if (island) safe('island', () => island.update(t, S));
       safe('ambient', () => ambient.update(t, S));
+      safe('rain', () => updateRain(t, h));
       safe('estate', () => {
         if (estate.userData.anim) estate.userData.anim(t);
         for (const b of estate.userData.billboards || []) b.quaternion.copy(camera.quaternion);

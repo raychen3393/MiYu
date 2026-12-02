@@ -5,6 +5,20 @@ import * as THREE from 'three';
 import { TAU, rand } from './kit.js';
 
 export const GAME_SPEED = 60;
+// 甘露日的雨：清晨一场小雨 + 白天一两阵短雨，其余时间不下雨、只在作物上闪露珠。
+// 按游戏时刻算，局域网里大家同一时间下雨。返回 0~1 的雨量。
+const DEW_SHOWERS = [[5.4, 7.6, 0.75], [11.2, 11.9, 0.45], [15.3, 15.9, 0.5]];
+export function dewRainLevel(h) {
+  let v = 0;
+  for (const [a, b, peak] of DEW_SHOWERS) {
+    if (h <= a || h >= b) continue;
+    const ramp = Math.min(0.35, (b - a) / 3);
+    const k = Math.min(1, (h - a) / ramp, (b - h) / ramp);
+    v = Math.max(v, peak * k * k * (3 - 2 * k));
+  }
+  return v;
+}
+
 export function gameHour(unixMs = Date.now()) {
   return (((unixMs / 1000) * GAME_SPEED) / 3600) % 24;
 }
@@ -114,7 +128,8 @@ const SKY_FS = `
     // 夜晚柔和银河雾带
     if (uStar > 0.02 && y > 0.0) {
       vec3 mwAxis = normalize(vec3(0.45, 0.32, 0.83));
-      float band = exp(-pow(dot(dir, mwAxis) * 4.2, 2.0));
+      float bd = dot(dir, mwAxis) * 4.2;
+      float band = exp(-bd * bd);   // 4.4.4：不用 pow(负数, 2.0)（GLSL 未定义，部分显卡出 NaN）
       vec2 uv = vec2(atan(dir.z, dir.x) * 2.4, dir.y * 5.2);
       float neb = fbm(uv + vec2(uTime * 0.002, 0.0));
       float dust = fbm(uv * 2.1 + 3.4);

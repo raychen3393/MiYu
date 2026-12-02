@@ -66,6 +66,9 @@ class FarmDialog(Dialog):
         self.visiting_pid: str | None = None
         self._dirty = False
         self._drawer_open = False
+        # 4.4.4 偷菜反馈：正在等主人回应的地块 {(主人, 地块): 发出时间}，以及最近 10 秒发出的偷菜请求时间
+        self._steal_wait: dict[tuple[str, int], float] = {}
+        self._steal_sent: list[float] = []
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -202,12 +205,14 @@ class FarmDialog(Dialog):
         act1.setSpacing(5)
         self.btn_harvest_all = button("🧺 一键收获", "primary", self._harvest_all)
         self.btn_water_all = button("💧 一键浇水", "", self._water_all)
-        self.btn_fert_all = button("🧪 一键施肥", "", self._fertilize_all)
+        self.btn_fert_all = button("🧪 一键施肥", "", lambda: self._fertilize_all("normal"))
+        self.btn_fert_all_s = button("✨ 一键高级肥", "", lambda: self._fertilize_all("super"))
+        self.btn_fert_all_s.setToolTip(f"给所有成长中、这一茬还没施过肥的作物施用高级化肥（剩余时间各 -50%，Lv.{CFG.FERT_SUPER_UNLOCK_LV} 解锁），先显示总价再确认")
         self.btn_fert_all.setToolTip("给所有成长中、这一茬还没施过肥的作物施用普通化肥（剩余时间各 -25%），先显示总价再确认")
         self.btn_fert_n = button("🧪 普通化肥", "", lambda: self._fertilize_selected("normal"))
         self.btn_fert_s = button("✨ 高级化肥", "", lambda: self._fertilize_selected("super"))
         self.btn_uproot = button("🧹 铲除", "", self._uproot_selected)
-        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
+        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_all_s, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
             act1.addWidget(b)
         act1.addStretch(1)
         lay.addLayout(act1)
@@ -390,7 +395,15 @@ class FarmDialog(Dialog):
                 self.canvas.update()
             self._rebuild_friends()
         elif event_kind == "steal_result":
+            try:
+                self._steal_wait.pop((str(payload.get("host_id") or self.visiting_pid or ""), int(payload.get("plot", -1))), None)
+            except (TypeError, ValueError):
+                pass
             msg = str(payload.get("msg") or "")
+            if not msg and payload.get("ok"):
+                msg = "🕵️ 偷到啦，已放进仓库！"
+            elif not msg:
+                msg = "🚫 这次没偷到"
             self.status_lab.setText(msg)
             if payload.get("caught"):
                 self.canvas.trigger_chase_fx(
@@ -407,6 +420,12 @@ class FarmDialog(Dialog):
                 self.canvas.trigger_plot_fx(idx, pop_t, col, burst=True)
                 play_game_sfx(self.win, "coin", 0.8)
             else:
+                try:
+                    idx = int(payload.get("plot", -1))
+                except (TypeError, ValueError):
+                    idx = -1
+                if 0 <= idx < CFG.MAX_PLOTS and payload.get("host_id", self.visiting_pid) == self.visiting_pid:
+                    self.canvas.trigger_plot_fx(idx, "✋ 没偷到", "#FA5252")
                 play_game_sfx(self.win, "hurt", 0.45)
             self._sync_milestones_to_pet()
             self._sync_visit_banner()
@@ -518,7 +537,7 @@ class FarmDialog(Dialog):
         self.canvas.visit_snap = cached
         self.visit_bar.setVisible(True)
         self.own_controls.setVisible(False)
-        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
+        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_all_s, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
             b.setEnabled(False)
         self._sync_visit_banner()
         self.p2p.request_snapshot(peer_id)
@@ -534,7 +553,7 @@ class FarmDialog(Dialog):
         self.canvas.visit_snap = None
         self.visit_bar.setVisible(False)
         self.own_controls.setVisible(True)
-        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
+        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_all_s, self.btn_fert_n, self.btn_fert_s, self.btn_uproot):
             b.setEnabled(True)
         self._sync_hud()
         self.status_lab.setText("🏠 已回到自己的农场！")
@@ -590,18 +609,26 @@ class FarmDialog(Dialog):
             return
         snap = self.canvas.visit_snap or {}
         rem = self.model.remaining_daily_steal_total()
-        sent = 0
+        sent = waiting = throttled = 0
         for pl in (snap.get("plots") or []):
             if sent >= rem:
                 break
             if isinstance(pl, dict) and pl.get("st") == "mature" and pl.get("can"):
-                if self.p2p.request_steal(self.visiting_pid, int(pl["i"])):
-                    sent += 1
+                r = self._send_steal(int(pl["i"]), quiet=True)
+                sent += r == "sent"
+                waiting += r == "waiting"
+                throttled += r == "throttled"
         if sent > 0:
             tail = "" if CFG.MAX_STEAL_DAILY_TOTAL <= 0 else f"（今日剩余 {max(0, rem - sent)} 次）"
-            self.status_lab.setText(f"🖐 已向 {sent} 块成熟菜地伸出援手{tail}…")
+            more = f"，另有 {throttled} 块要等几秒再偷" if throttled else ""
+            self.status_lab.setText(f"🖐 已向 {sent} 块成熟菜地伸出援手{tail}{more}，等主人回应…")
+        elif waiting:
+            self.status_lab.setText(f"⏳ 还在等主人回应 {waiting} 块地，别急~")
+        elif throttled:
+            self.status_lab.setText(f"✋ 手太快啦，每 {int(CFG.RATE_LIMIT_WINDOW_S)} 秒最多偷 {CFG.RATE_LIMIT_MAX_STEAL - 2} 次，歇几秒再来~")
+            play_game_sfx(self.win, "hurt", 0.35)
         else:
-            self.status_lab.setText("当前没有可直接偷取的成熟作物（可能在保护期内或已顺满）~")
+            self.status_lab.setText("当前没有可直接偷取的成熟作物（可能在保护期内或已被偷光）~")
 
     def _water_all_friend(self) -> None:
         if self.visiting_pid is None or self.p2p is None:
@@ -726,8 +753,51 @@ class FarmDialog(Dialog):
         if self.visiting_pid is None:
             self.btn_fert_s.setEnabled(m.level >= CFG.FERT_SUPER_UNLOCK_LV)
             self.btn_fert_s.setText("✨ 高级化肥" if m.level >= CFG.FERT_SUPER_UNLOCK_LV else f"🔒高级肥(Lv.{CFG.FERT_SUPER_UNLOCK_LV})")
+            self.btn_fert_all_s.setEnabled(m.level >= CFG.FERT_SUPER_UNLOCK_LV)
+            self.btn_fert_all_s.setText("✨ 一键高级肥" if m.level >= CFG.FERT_SUPER_UNLOCK_LV else f"🔒一键高级肥(Lv.{CFG.FERT_SUPER_UNLOCK_LV})")
 
     # ---------------------------------------------------------------- 交互动作（自家种收/浇水/施肥 / 好友偷菜/帮浇）
+    # ---------------------------------------------------------------- 4.4.4 偷菜点击反馈
+    STEAL_WAIT_S = 8.0          # 等主人回应最多 8 秒，超时就明确告诉访客「这次没偷到」
+
+    def _steal_budget(self, now: float) -> int:
+        """本地先限一下速（比主人那边每 10 秒 14 次少 2 次留余量），狂点时直接提示而不是石沉大海。"""
+        self._steal_sent = [t for t in self._steal_sent if now - t < CFG.RATE_LIMIT_WINDOW_S]
+        return max(0, CFG.RATE_LIMIT_MAX_STEAL - 2 - len(self._steal_sent))
+
+    def _send_steal(self, idx: int, *, quiet: bool = False) -> str:
+        """发出一次偷菜请求。返回 sent / waiting / throttled / failed。"""
+        pid = self.visiting_pid or ""
+        now = time.time()
+        key = (pid, int(idx))
+        t0 = self._steal_wait.get(key)
+        if t0 is not None and now - t0 < self.STEAL_WAIT_S:
+            if not quiet:
+                self.status_lab.setText(f"⏳ 正在等主人回应 #{idx + 1} 地块，别急~")
+            return "waiting"
+        if self._steal_budget(now) <= 0:
+            if not quiet:
+                self.status_lab.setText(f"✋ 手太快啦，每 {int(CFG.RATE_LIMIT_WINDOW_S)} 秒最多偷 {CFG.RATE_LIMIT_MAX_STEAL - 2} 次，歇几秒再来~")
+                play_game_sfx(self.win, "hurt", 0.35)
+            return "throttled"
+        if not self.p2p.request_steal(pid, int(idx)):
+            # 没发出去：request_steal 已经通过 steal_result 把原因显示出来了，这里不要盖掉
+            if not quiet and not self.p2p.adapter.is_peer_online(pid):
+                self.status_lab.setText("🌙 好友刚刚下线，农场已打烊，不能偷菜了~")
+            return "failed"
+        self._steal_sent.append(now)
+        self._steal_wait[key] = now
+        self.canvas.trigger_plot_fx(int(idx), "🕵️…", "#ADB5BD")
+        QTimer.singleShot(int(self.STEAL_WAIT_S * 1000) + 200, lambda k=key, t=now: self._steal_timeout(k, t))
+        return "sent"
+
+    def _steal_timeout(self, key: tuple[str, int], t0: float) -> None:
+        if self._steal_wait.get(key) != t0:
+            return                                   # 已经收到结果了
+        self._steal_wait.pop(key, None)
+        if self.visiting_pid == key[0]:
+            self.status_lab.setText(f"😶 #{key[1] + 1} 地块没等到主人回应（网络慢或主人刚下线），这次没偷到，可以再点一次")
+
     def _on_plot_click(self, idx: int) -> None:
         if self.visiting_pid is not None:
             if self.p2p is None:
@@ -747,8 +817,14 @@ class FarmDialog(Dialog):
                     self.status_lab.setText(f"🚫 {cap_msg}")
                     play_game_sfx(self.win, "hurt", 0.45)
                     return
-                self.p2p.request_steal(self.visiting_pid, idx)
-                self.status_lab.setText(f"🕵️ 悄悄伸手摸向 #{idx + 1} 地块…")
+                if pub is not None and pub.get("st") == "mature" and not pub.get("can"):
+                    sq, mx = int(pub.get("sq", 0) or 0), int(pub.get("max_sq", CFG.MAX_STOLEN_PER_PLOT) or CFG.MAX_STOLEN_PER_PLOT)
+                    why = "已经被偷光了（主人保底 50%）" if sq >= mx else "还在成熟保护期，过一会儿再来"
+                    self.status_lab.setText(f"🚫 #{idx + 1} 地块{why}")
+                    play_game_sfx(self.win, "hurt", 0.35)
+                    return
+                if self._send_steal(idx) == "sent":
+                    self.status_lab.setText(f"🕵️ 悄悄伸手摸向 #{idx + 1} 地块…等主人回应")
             return
 
         now = time.time()
@@ -823,38 +899,55 @@ class FarmDialog(Dialog):
         self._mark_dirty()
         self._sync_hud()
 
-    def _fertilize_all(self) -> None:
-        """一键施普通化肥：先算总价并弹窗确认，金币不够时按剩余时间从长到短挑买得起的地块。"""
-        plan = self.model.fertilize_all_plan("normal")
+    def _fertilize_all(self, kind: str = "normal") -> None:
+        """一键施肥（普通 / 高级）：先算总价并弹窗确认，金币不够时按剩余时间从长到短挑买得起的地块。"""
+        sup = kind == "super"
+        fname, pct, ico = ("高级化肥", 50, "✨") if sup else ("普通化肥", 25, "🧪")
+        title = "✨ 一键高级肥" if sup else "🧪 一键施肥"
+        if sup and self.model.level < CFG.FERT_SUPER_UNLOCK_LV:
+            self.status_lab.setText(f"🔒 高级化肥需要农场 Lv.{CFG.FERT_SUPER_UNLOCK_LV} 解锁~")
+            return
+        plan = self.model.fertilize_all_plan(kind)
+        n_done = self._count_fertilized_growing()
         if not plan["all"]:
-            self.status_lab.setText("没有需要施肥的作物（成长中、且这一茬还没施过肥的地块才能施肥）~")
+            tip = f"（有 {n_done} 块这一茬已经施过肥，每茬限 1 次）" if n_done else ""
+            self.status_lab.setText(f"没有需要施肥的作物{tip}：成长中、且这一茬还没施过肥的地块才能施肥~")
             return
         if not plan["afford"]:
             cheapest = min(x["cost"] for x in plan["all"])
-            self.status_lab.setText(f"⚠️ 金币不足：最便宜的一块也要 {cheapest:,} 💰")
+            self.status_lab.setText(f"⚠️ 金币不足：{fname}最便宜的一块也要 {cheapest:,} 💰")
             play_game_sfx(self.win, "hurt", 0.45)
             return
         n_all, n = len(plan["all"]), len(plan["afford"])
         cost = plan["afford_total"]
-        text = f"给 {n} 块成长中的作物施用普通化肥（剩余时间各缩短 25%），共花费 {cost:,} 💰。"
+        text = f"给 {n} 块成长中的作物施用{fname}（剩余时间各缩短 {pct}%），共花费 {cost:,} 💰。"
         if n < n_all:
             text += (f"\n\n金币不够全部施肥（{n_all} 块共需 {plan['total']:,} 💰），"
                      f"已按剩余时间从长到短挑出买得起的 {n} 块。")
+        if n_done:
+            text += f"\n\n另有 {n_done} 块这一茬已经施过肥（每茬限 1 次），会自动跳过。"
         text += f"\n\n当前金币：{self.model.gold:,} 💰"
-        if not ask(self, "🧪 一键施肥", text, yes=f"施肥（-{cost:,}💰）"):
+        if not ask(self, title, text, yes=f"施肥（-{cost:,}💰）"):
             return
-        res = self.model.fertilize_all("normal", plots=[x["plot"] for x in plan["afford"]])
+        res = self.model.fertilize_all(kind, plots=[x["plot"] for x in plan["afford"]])
         if not res:
             self.status_lab.setText("⚠️ 施肥没有成功，请刷新后重试（可能作物刚好成熟或金币有变动）")
             play_game_sfx(self.win, "hurt", 0.45)
             return
         for info in res:
-            self.canvas.trigger_plot_fx(info["plot"], "🧪 -25%!", "#FFD43B", burst=True)
+            self.canvas.trigger_plot_fx(info["plot"], f"{ico} -{pct}%!", "#FFD43B", burst=True)
         spent = sum(int(x["cost"]) for x in res)
         play_game_sfx(self.win, "build", 0.75)
-        self.status_lab.setText(f"🧪 一键为 {len(res)} 块农田施用普通化肥，花费 {spent:,} 💰，剩余时间全部缩短 25%！")
+        self.status_lab.setText(f"{ico} 一键为 {len(res)} 块农田施用{fname}，花费 {spent:,} 💰，剩余时间全部缩短 {pct}%！")
         self._mark_dirty()
         self._sync_hud()
+
+    def _count_fertilized_growing(self) -> int:
+        """成长中、这一茬已经施过肥的地块数（一键施肥时提示「已跳过」用）。"""
+        now = time.time()
+        m = self.model
+        return sum(1 for i in range(m.unlocked_plots())
+                   if not m.plots[i].empty and m.plots[i].crop_id and m.plots[i].fertilized and not m.plots[i].is_mature(now))
 
     def _fertilize_selected(self, kind: str) -> None:
         idx = self.canvas.selected_plot

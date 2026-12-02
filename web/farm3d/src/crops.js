@@ -214,8 +214,9 @@ const GIANT_BEAM_FS = `
     // 软边缘羽化 + 微微偏边缘发光，中间保持通透让花瓣/果实清晰
     float edgeSoft = smoothstep(0.0, 0.45, ndv);
     float hollow = mix(1.0, 0.52, smoothstep(0.35, 0.95, ndv));
-    float vert = smoothstep(0.0, 0.14, vUv.y) * pow(1.0 - vUv.y, 1.75);
-    float a = edgeSoft * hollow * vert * uOpacity;
+    // 4.4.4：顶边插值会让 1.0 - vUv.y 略小于 0，pow(负数) 在 GLSL 里是 NaN，经泛光扩散会让整屏发黑 → 先夹到 0
+    float vert = smoothstep(0.0, 0.14, vUv.y) * pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.75);
+    float a = clamp(edgeSoft * hollow * vert * uOpacity, 0.0, 1.0);
     gl_FragColor = vec4(uColor, a);
   }`;
 

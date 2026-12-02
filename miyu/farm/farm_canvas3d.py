@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QStackedLayout, QWidget
 
 from ..theme import is_dark
 from ..ui import resource_path
+from ..version import VERSION
 from .farm_scene3d import (
     BRIDGE_PREFIX, active_unlocked, dumps_state, parse_bridge_message, quick_action, scene_state, shown_plots,
 )
@@ -40,6 +41,10 @@ def farm3d_available(win=None) -> tuple[bool, str]:
     if isinstance(fun, dict):
         if fun.get("farm_3d") is False:
             return False, "已在设置中关闭"
+        # 换了新版本就给 3D 重新试一次的机会：旧版（如 4.4.3 冷启动超时）记下的「本机不支持」不再永久锁死 2D
+        if fun.get("farm_3d_failed") and fun.get("farm_3d_failed_ver") != VERSION:
+            fun.pop("farm_3d_failed", None)
+            fun["farm_3d_failed_ver"] = VERSION
         if fun.get("farm_3d_failed"):
             return False, "本机上次 3D 启动失败"
     base = farm3d_dir()
@@ -385,6 +390,7 @@ class FarmStage3D(QWidget):
         self._push_timer.stop()
         fun = getattr(self.win, "fun", None)
         if remember and isinstance(fun, dict):
+            fun["farm_3d_failed_ver"] = VERSION
             fun["farm_3d_failed"] = True               # 仅硬件/初始化不可恢复失败才记住，避免冷启动慢一次就锁死 2D
         c = self._fallback_factory(self.model, self)
         c.setMinimumSize(0, 0)

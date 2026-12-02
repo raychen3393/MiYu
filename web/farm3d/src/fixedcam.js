@@ -1,0 +1,195 @@
+// 萌宠小农场 3D · 固定视角镜头（4.4.4）
+// 不能旋转：角度固定成种菜最顺手的斜俯视；滚轮朝鼠标所指处缩放；放大后按住拖动平移（拖不出浮岛）；
+// 拉回全景时自动归位；双击空白处 / ⟲ 按钮复位；手机上双指捏合缩放、单指拖动平移。
+import * as THREE from 'three';
+
+export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
+  const dir = new THREE.Vector3(0, 1, 1).normalize();   // 从观察点指向镜头的单位向量（固定）
+  const base = new THREE.Vector3();                     // 全景时的观察点
+  const goal = { target: new THREE.Vector3(), dist: 10 };
+  const cur = { target: new THREE.Vector3(), dist: 10 };
+  let fit = 10;
+  let minK = 0.45;      // 最近 = 全景距离 × minK
+  let maxK = 1.0;       // 最远 = 全景距离（不再往外拉）
+  let bound = 3;        // 放到最大时观察点最多离开 base 多远（水平方向）
+  let enabled = true;
+
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const hit = new THREE.Vector3();
+
+  function place(state) {
+    camera.position.copy(state.target).addScaledVector(dir, state.dist);
+    camera.lookAt(state.target);
+    camera.updateMatrixWorld();
+  }
+
+  // 当前缩放下允许偏离 base 的水平半径：全景时 0，放到最大时 bound
+  function allowed(dist) {
+    const k = dist / fit;
+    const span = Math.max(1e-3, maxK - minK);
+    return bound * Math.min(1, Math.max(0, (maxK - k) / span));
+  }
+  function clampTarget(t, dist) {
+    const r = allowed(dist);
+    const dx = t.x - base.x;
+    const dz = t.z - base.z;
+    const d = Math.hypot(dx, dz);
+    if (d > r) {
+      const s = d > 1e-6 ? r / d : 0;
+      t.x = base.x + dx * s;
+      t.z = base.z + dz * s;
+    }
+    t.y = base.y;
+  }
+
+  // 屏幕坐标 → 观察点所在水平面上的点（用镜头当前真实位置算）
+  function groundAt(clientX, clientY, state = cur) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    place(state);
+    ray.setFromCamera(ndc, camera);
+    plane.constant = -state.target.y;
+    const p = ray.ray.intersectPlane(plane, hit);
+    place(cur);
+    return p ? p.clone() : null;
+  }
+
+  function zoomAt(clientX, clientY, factor) {
+    const nd = Math.min(fit * maxK, Math.max(fit * minK, goal.dist * factor));
+    if (Math.abs(nd - goal.dist) < 1e-6) return;
+    const p = clientX == null ? null : groundAt(clientX, clientY, goal);
+    if (p) {
+      // 方向固定时，观察点朝鼠标落点按同比例收缩，鼠标下的那块地保持不动
+      goal.target.sub(p).multiplyScalar(nd / goal.dist).add(p);
+    }
+    goal.dist = nd;
+    clampTarget(goal.target, goal.dist);
+    onChange();
+  }
+
+  // ---------------- 输入
+  const pts = new Map();          // pointerId → {x, y}
+  let pinch0 = 0;
+  let lastPan = null;
+  let moved = 0;
+
+  canvas.addEventListener('wheel', (ev) => {
+    if (!enabled || ev.ctrlKey) return;            // Ctrl+滚轮留给软件做窗口缩放
+    ev.preventDefault();
+    const step = Math.max(-3, Math.min(3, ev.deltaY / 100));
+    zoomAt(ev.clientX, ev.clientY, Math.pow(1.12, step));
+  }, { passive: false });
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    if (!enabled) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    moved = 0;
+    if (pts.size === 1) lastPan = { x: ev.clientX, y: ev.clientY };
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch0 = Math.hypot(a.x - b.x, a.y - b.y);
+      lastPan = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    }
+  });
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!enabled || !pts.has(ev.pointerId)) return;
+    const prev = pts.get(ev.pointerId);
+    moved += Math.hypot(ev.clientX - prev.x, ev.clientY - prev.y);
+    pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    let cx = ev.clientX;
+    let cy = ev.clientY;
+    if (pts.size >= 2) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      cx = (a.x + b.x) / 2;
+      cy = (a.y + b.y) / 2;
+      if (pinch0 > 0 && d > 0) zoomAt(cx, cy, pinch0 / d);
+      pinch0 = d;
+    }
+    if (lastPan && allowed(goal.dist) > 0.01) {
+      const p0 = groundAt(lastPan.x, lastPan.y, goal);
+      const p1 = groundAt(cx, cy, goal);
+      if (p0 && p1) {
+        goal.target.add(p0.sub(p1));
+        clampTarget(goal.target, goal.dist);
+        cur.target.copy(goal.target);              // 拖动要跟手，不做缓动
+        onChange();
+      }
+      if (pts.size === 1 && canvas.setPointerCapture) {
+        try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* 忽略 */ }
+      }
+    }
+    lastPan = { x: cx, y: cy };
+  });
+  const up = (ev) => {
+    pts.delete(ev.pointerId);
+    if (pts.size < 2) pinch0 = 0;
+    const rest = [...pts.values()][0];
+    lastPan = rest ? { x: rest.x, y: rest.y } : null;
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.style.touchAction = 'none';
+
+  return {
+    /** 切换视角预设：elev / az 为角度（度 / 弧度），fitDist 为全景距离 */
+    setView({ target, elev, az, fitDist, near = 0.45, panRadius = 3 }, { keepZoom = false } = {}) {
+      const e = elev * Math.PI / 180;
+      dir.set(Math.sin(az) * Math.cos(e), Math.sin(e), Math.cos(az) * Math.cos(e)).normalize();
+      base.copy(target);
+      minK = near;
+      maxK = 1.0;
+      bound = panRadius;
+      const k = keepZoom ? goal.dist / fit : 1;
+      fit = fitDist;
+      goal.dist = fit * Math.min(maxK, Math.max(minK, k));
+      if (!keepZoom) goal.target.copy(base);
+      clampTarget(goal.target, goal.dist);
+      cur.target.copy(goal.target);
+      cur.dist = goal.dist;
+      place(cur);
+      onChange();
+    },
+    /** 窗口尺寸变了：全景距离跟着变，当前缩放比例保持 */
+    setFit(fitDist) {
+      const k = goal.dist / fit;
+      fit = fitDist;
+      goal.dist = cur.dist = fit * k;
+      clampTarget(goal.target, goal.dist);
+      cur.target.copy(goal.target);
+      place(cur);
+    },
+    reset() {
+      goal.target.copy(base);
+      goal.dist = fit;
+      onChange();
+    },
+    zoomBy(factor) { zoomAt(null, null, factor); },
+    /** 每帧调用：缓动到目标，返回镜头是否还在动 */
+    update(dt = 1 / 60) {
+      const a = 1 - Math.exp(-Math.max(0, dt) * 14);
+      const dd = goal.dist - cur.dist;
+      const dtg = cur.target.distanceTo(goal.target);
+      if (Math.abs(dd) < 1e-4 && dtg < 1e-4) {
+        cur.dist = goal.dist;
+        cur.target.copy(goal.target);
+        place(cur);
+        return false;
+      }
+      cur.dist += dd * a;
+      cur.target.lerp(goal.target, a);
+      place(cur);
+      return true;
+    },
+    /** 这次按下后拖了多远（像素），用来区分「点地块」和「拖动」 */
+    get dragged() { return moved; },
+    get zoomed() { return goal.dist < fit * maxK - 1e-3; },
+    get canPan() { return allowed(goal.dist) > 0.01; },
+    get target() { return cur.target; },
+    set enabled(v) { enabled = !!v; },
+    get enabled() { return enabled; },
+  };
+}

@@ -254,6 +254,18 @@ class FarmP2PService:
         # 对高敏/请求型消息做严格滑动窗口限频
         if msg_type in (EV_SNAP_REQ, EV_STEAL_REQ, EV_WATER_REQ, EV_PRES, EV_NEWS, EV_COOP_PUSH):
             if not self._rl.allow(peer_id, msg_type, self._rate_limit_for(msg_type), now=mono):
+                # 4.4.4：偷菜请求被限频时回一条「点太快」（每个窗口每人最多回 1 条），访客端不再「狂点没反应」
+                if msg_type == EV_STEAL_REQ and self._rl.allow(peer_id, "steal_throttle_note", 1, now=mono):
+                    try:
+                        plot = int(data.get("plot", -1))
+                    except (TypeError, ValueError):
+                        plot = -1
+                    if 0 <= plot < CFG.MAX_PLOTS:
+                        self.adapter.send_to_peer(peer_id, EV_STEAL_RESP, {
+                            "pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "rate_limited", "plot": plot,
+                            "msg": f"✋ 点太快啦，主人家的菜地需要喘口气（每 {int(CFG.RATE_LIMIT_WINDOW_S)} 秒最多 "
+                                   f"{CFG.RATE_LIMIT_MAX_STEAL} 次），稍等几秒再来~",
+                        })
                 return {"dropped": "rate_limit"}
 
         t_now = time.time() if now is None else float(now)

@@ -10,6 +10,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 
 export const STYLES = ['stylized', 'lowpoly', 'clay'];
 
@@ -493,9 +494,9 @@ const STYLE_GRADE = {
   clay: { warm: [1.04, 1.0, 0.95], cool: [0.98, 0.98, 1.03], sat: 0.94, lift: 0.05, contrast: 0.99, canvas: 0, chroma: 0, tilt: 0.6 },
 };
 
-export function createPainterlyLook(renderer, { quality = 'high', style = 'stylized', maxDpr = 0 } = {}) {
+export function createPainterlyLook(renderer, { quality = 'high', style = 'clay', maxDpr = 0, aa = 'auto' } = {}) {
   const high = quality !== 'low';
-  if (!STYLE_GRADE[style]) style = 'stylized';
+  if (!STYLE_GRADE[style]) style = 'clay';
   const SG = STYLE_GRADE[style];
   const stylized = style === 'stylized';
   const clay = style === 'clay';
@@ -590,6 +591,8 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'styli
   }
 
   let composer = null;
+  let aaMode = '';
+  let smaa = null;
   let renderPass = null;
   let bloom = null;
   let grade = null;
@@ -605,7 +608,15 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'styli
 
   function ensureComposer(scene, camera) {
     if (composer) return;
-    composer = new EffectComposer(renderer);
+    // 4.4.4 抗锯齿：后期链路默认不带多重采样，边缘一圈锯齿。
+    // 显卡支持浮点多重采样时给渲染目标开 MSAA；不支持（否则会整屏发黑）就退回普通渲染目标，最后加一道 SMAA。
+    const gl = renderer.getContext();
+    const canMsaa = renderer.capabilities.isWebGL2 && !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    aaMode = aa === 'off' ? 'off' : aa === 'smaa' ? 'smaa' : aa === 'msaa' ? 'msaa' : (canMsaa ? 'msaa' : 'smaa');
+    composer = aaMode === 'msaa'
+      ? new EffectComposer(renderer, new THREE.WebGLRenderTarget(Math.max(1, size.w), Math.max(1, size.h),
+        { type: THREE.HalfFloatType, samples: high ? 4 : 2 }))
+      : new EffectComposer(renderer);
     renderPass = new RenderPass(scene, camera);
     composer.addPass(renderPass);
     if (high) {
@@ -629,6 +640,10 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'styli
       composer.addPass(tiltV);
     }
     composer.addPass(new OutputPass());
+    if (aaMode === 'smaa') {
+      smaa = new SMAAPass(size.w * renderer.getPixelRatio(), size.h * renderer.getPixelRatio());
+      composer.addPass(smaa);
+    }
     composer.setSize(size.w, size.h);
     syncSizes();
   }
@@ -648,6 +663,7 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'styli
 
   return {
     renderer,
+    get aaMode() { return aaMode; },
     style,
     stylized,
     lowPoly: !clay,

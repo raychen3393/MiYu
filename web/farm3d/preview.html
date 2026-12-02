@@ -67,12 +67,13 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
     <div id="status">正在加载 3D 引擎…</div>
   </main>
   <aside>
-    <h1>萌宠小农场 4.4.2 · 风格化升级预览</h1>
-    <p class="sub">Low Poly 3D × Painterly Textures × Atmospheric Lighting × Stylized Realism。全部代码建模，零外部模型和图片；切换画风会刷新页面重建场景。</p>
+    <h1>萌宠小农场 4.4.4 · 软陶预览</h1>
+    <p class="sub">软陶微缩手办 × 浮空岛 × 游戏内昼夜，带抗锯齿。全部代码建模，零外部模型和图片；切换画风会刷新页面重建场景。</p>
 
     <div class="grp">
       <div class="lab">看什么</div>
       <div class="seg" id="views"><button type="button" data-view="farm" aria-pressed="true">农场</button><button type="button" data-view="showcase" aria-pressed="false">重点特写台</button><button type="button" data-view="compare" aria-pressed="false">16格全变异</button><button type="button" data-view="gallery" aria-pressed="false">个人展览馆</button></div>
+      <p class="note"><b>镜头（4.4.4 固定视角）</b>：不能旋转；滚轮朝鼠标处放大缩小，放大后按住拖动平移，双击空白处复位。手机上双指捏合缩放。</p>
     </div>
     <div class="grp" id="cropRow" hidden>
       <div class="lab"><label for="crop">对比用的作物</label></div>
@@ -81,8 +82,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
     </div>
     <div class="grp">
       <div class="lab">画风</div>
-      <div class="seg gold"><button type="button" data-style="stylized">升级·风格化低多边形</button><button type="button" data-style="lowpoly">原 4.4 低多边形</button><button type="button" data-style="clay">原 4.4 软陶</button></div>
-      <p class="note"><b>风格化低多边形</b>（4.4.2 正式画风）：手绘厚涂笔触与凹凸肌理、动态昼夜 IBL 环境反射、瑞利大气天空与银河、柔边体积光束。也可切回原低多边形或软陶对比。</p>
+      <div class="seg gold"><button type="button" data-style="clay">软陶（4.4.4 默认）</button><button type="button" data-style="stylized">4.4.3 风格化低多边形</button></div>
+      <p class="note"><b>软陶</b>（4.4.4 软件里用的）：圆鼓鼓的倒角、哑光磨砂、移轴微距、柔和抗锯齿。<b>4.4.3 风格化低多边形</b>：Gemini 版的厚涂笔触画风，留着对比。</p>
     </div>
     <div class="grp">
       <div class="lab">地形</div>
@@ -98,6 +99,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
       <div class="lab"><label for="time">游戏时间（1 天 = 现实 24 分钟）</label></div>
       <input id="time" type="range" min="0" max="23.99" step="0.01" value="12">
       <div class="seg"><button type="button" data-hour="6.3">清晨</button><button type="button" data-hour="12">正午</button><button type="button" data-hour="18.1">黄昏</button><button type="button" data-hour="19.4">蓝调时刻</button><button type="button" data-hour="23">深夜</button></div>
+      <div class="lab" style="margin-top:10px">天气（软件里每天按日期抽一种）</div>
+      <div class="seg"><button type="button" data-weather="sunny" aria-pressed="true">晴天</button><button type="button" data-weather="dew" aria-pressed="false">💧 甘露日</button></div>
+      <p class="note">甘露日：清晨 5:24–7:36 一场小雨，白天 11:12–11:54、15:18–15:54 各一阵短雨；其余时间不下雨，作物上闪露珠。可以点「快进 10 倍」看完整一天。<span id="rainState"></span></p>
       <div class="seg" style="margin-top:6px"><button type="button" data-speed="60" aria-pressed="true">实时同步</button><button type="button" data-speed="600" aria-pressed="false">快进 10 倍</button><button type="button" data-speed="0" aria-pressed="false">暂停</button></div>
       <p class="note">「实时同步」就是软件里的样子：按当前时刻换算游戏时间，局域网里每台电脑看到同样的天色。</p>
     </div>

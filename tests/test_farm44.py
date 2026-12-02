@@ -234,7 +234,7 @@ class WebAssetTests(unittest.TestCase):
         for f in ("look-painterly.js", "sky.js", "estate.js", "island.js", "ambient.js", "gallery.js", "world.js", "embed.js"):
             self.assertNotRegex(_read("web", "farm3d", "src", f), r"https?://", f)
         embed = _read("web", "farm3d", "src", "embed.js")
-        self.assertIn("style: 'stylized'", embed)
+        self.assertIn("style: 'clay'", embed)
         self.assertIn("maxDpr: 1.5", embed)
         world = _read("web", "farm3d", "src", "world.js")
         for needle in ("buildIsland(", "buildEstate(", "createSky(", "createAmbient(", "gameHour(Date.now())"):
