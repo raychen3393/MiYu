@@ -48,6 +48,7 @@ class FarmDecor446Tests(unittest.TestCase):
 
     def test_per_item_toggle_never_replaces_other_decors(self):
         m = FarmModel(now=T0)
+        m.level = 10
         m.gold = 30_000_000
         # 原本同属 house 槽位的 4 件 + 原 prop 2 件 + 全部新装饰，全部买下同时摆出
         total = len(CFG.FARM_DECORS)

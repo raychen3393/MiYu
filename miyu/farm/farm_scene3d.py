@@ -138,17 +138,25 @@ def quick_action(model, visit_snap: dict | None, now: float, rem_daily_steal: in
         if n_water > 0:
             return {"act": "water_all_friend", "ico": "💧", "label": f"一键帮浇({n_water})", "kind": "water", "disabled": False}
         return None
-    unlocked = model.unlocked_plots()
-    n_mat = sum(1 for i in range(unlocked) if not model.plots[i].empty and model.plots[i].is_mature(now))
+    unlocked = model.unlocked_plot_indices()
+    n_mat = sum(1 for i in unlocked if not model.plots[i].empty and model.plots[i].is_mature(now))
     if n_mat > 0:
         return {"act": "harvest", "ico": "⭐", "label": f"一键收获({n_mat})", "kind": "harvest", "disabled": False}
     return None
 
 
+def _is_unlocked_in_view(model, visit_snap: dict | None, idx: int) -> bool:
+    if visit_snap is not None:
+        ul_ids = visit_snap.get("unlocked_ids")
+        if isinstance(ul_ids, list):
+            return idx in ul_ids
+        return 0 <= idx < active_unlocked(model, visit_snap)
+    return model.is_plot_unlocked(idx)
+
+
 # ---------------------------------------------------------------- 悬停提示条
 def hover_tip(model, visit_snap: dict | None, idx: int, now: float, rem_daily_steal: int, fc: dict) -> str:
-    unlocked = active_unlocked(model, visit_snap)
-    if not (0 <= idx < unlocked):
+    if not _is_unlocked_in_view(model, visit_snap, idx):
         return ""
     if visit_snap is not None:
         pub = next((x for x in (visit_snap.get("plots") or []) if isinstance(x, dict) and x.get("i") == idx), None)
@@ -156,22 +164,23 @@ def hover_tip(model, visit_snap: dict | None, idx: int, now: float, rem_daily_st
             return f"#{idx + 1} 好友空地"
         cr = CFG.CROP_BY_ID.get(pub.get("c", ""))
         cname = f"{cr.ico}{cr.name}" if cr else "作物"
+        ms_tag = "🎁神秘 " if pub.get("ms") else ""
         if pub.get("st") == "mature":
             sq = int(pub.get("sq", max(0, CFG.MAX_STOLEN_PER_PLOT - int(pub.get("left", 0) or 0))) or 0)
             max_sq = int(pub.get("max_sq", CFG.MAX_STOLEN_PER_PLOT) or CFG.MAX_STOLEN_PER_PLOT)
             my_sq = int(pub.get("my_sq", 0) or 0)
             if pub.get("can"):
                 if rem_daily_steal <= 0:
-                    return f"#{idx + 1} {cname} · 🚫 今日已偷满 {CFG.MAX_STEAL_DAILY_TOTAL} 次（已被偷 {sq}/{max_sq} 份）"
+                    return f"#{idx + 1} {ms_tag}{cname} · 🚫 今日已偷满 {CFG.MAX_STEAL_DAILY_TOTAL} 次（已被偷 {sq}/{max_sq} 份）"
                 if CFG.MAX_STEAL_DAILY_TOTAL <= 0:
-                    return f"#{idx + 1} {cname} · 点击顺走 1 份（已被偷 {sq}/{max_sq} 份，主人保底 50%）"
-                return (f"#{idx + 1} {cname} · 点击顺走 1 份（已被偷 {sq}/{max_sq} 份 · "
+                    return f"#{idx + 1} {ms_tag}{cname} · 点击顺走 1 份（已被偷 {sq}/{max_sq} 份，主人保底 50%）"
+                return (f"#{idx + 1} {ms_tag}{cname} · 点击顺走 1 份（已被偷 {sq}/{max_sq} 份 · "
                         f"你已顺 {my_sq}/{CFG.MAX_STEAL_PER_PLOT_PER_THIEF} · 今日剩 {rem_daily_steal} 次）")
             if float(pub.get("prot", 0) or 0) > 0:
-                return f"#{idx + 1} {cname} · 🛡️ 保护期中（剩余 {fmt_secs(float(pub.get('prot', 0) or 0))}）"
-            return f"#{idx + 1} {cname} · 已被偷 {sq}/{max_sq} 份（被偷光了，主人保底 50%）"
+                return f"#{idx + 1} {ms_tag}{cname} · 🛡️ 保护期中（剩余 {fmt_secs(float(pub.get('prot', 0) or 0))}）"
+            return f"#{idx + 1} {ms_tag}{cname} · 已被偷 {sq}/{max_sq} 份（被偷光了，主人保底 50%）"
         w_hint = " · 点击可💧帮浇(-5%)" if pub.get("can_w") else ""
-        return f"#{idx + 1} {cname} 成长中 · 剩余 {fmt_secs(float(pub.get('rem', 0) or 0))}{w_hint}"
+        return f"#{idx + 1} {ms_tag}{cname} 成长中 · 剩余 {fmt_secs(float(pub.get('rem', 0) or 0))}{w_hint}"
 
     pl = model.plots[idx]
     soil_id = pl.soil if not pl.empty else pl.last_soil
@@ -185,7 +194,8 @@ def hover_tip(model, visit_snap: dict | None, idx: int, now: float, rem_daily_st
     rem = fmt_secs(pl.remaining_secs(now))
     ft_s = {"normal": "普通肥", "super": "高级肥"}.get(pl.fertilized, "未施肥")
     st_s = f" · 已被偷 {pl.stolen_qty}/{CFG.MAX_STOLEN_PER_PLOT} 份" if pl.stolen_qty > 0 else ""
-    return (f"#{pl.idx + 1} {cr.ico}{cr.name}({rem}) · {soil.name} · 💧{len(pl.watered_stages)}/3 友{len(pl.watered_by)}/2 "
+    ms_s = f"🎁神秘(折算 {pl.mystery_unit_price}💰/份) · " if pl.is_mystery else ""
+    return (f"#{pl.idx + 1} {ms_s}{cr.ico}{cr.name}({rem}) · {soil.name} · 💧{len(pl.watered_stages)}/3 友{len(pl.watered_by)}/2 "
             f"· {ft_s} · 熟练Lv.{mlv}{st_s}")
 
 
@@ -253,13 +263,14 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
     if rem_daily_steal is None:
         rem_daily_steal = model.remaining_daily_steal_total(now=now)
     unlocked = active_unlocked(model, visit_snap)
-    n_show = shown_plots(unlocked)
+    is_expanded = (bool(visit_snap.get("expanded")) or unlocked > 16) if visit_snap is not None else model.is_island_expanded()
+    n_show = 25 if is_expanded else shown_plots(unlocked)
     pubs = _pub_by_idx(visit_snap) if visit_snap is not None else {}
     plots: list[dict] = []
     for idx in range(n_show):
         r, c = plot_rc(idx)
         item: dict = {"i": idx, "r": r, "c": c}
-        if idx >= unlocked:
+        if not _is_unlocked_in_view(model, visit_snap, idx):
             item.update({"locked": True, "lockLv": int(CFG.PLOT_UNLOCK_LEVELS[idx]), "soil": "normal"})
             if idx in CFG.PLOT_RECLAIM_SPECS:
                 item["reclaimCost"] = int(CFG.PLOT_RECLAIM_SPECS[idx][1])
@@ -315,8 +326,8 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
     weather = str(fc.get("weather_id") or "sunny")
     q = quick_action(model, visit_snap, now, rem_daily_steal)
     return {
-        "grid": 5 if unlocked > 16 else (4 if unlocked > 9 else 3),
-        "expanded": unlocked > 16,
+        "grid": 5 if is_expanded else (4 if unlocked > 9 else 3),
+        "expanded": is_expanded,
         "visit": visit_snap is not None,
         "plots": plots,
         "decor": {

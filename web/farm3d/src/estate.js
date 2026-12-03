@@ -696,7 +696,8 @@ export function buildEstate(K, reg, tier, decor = {}, { expanded = false, dim = 
   if (decor.sky_lanterns) addS(buildSkyLanterns(K, reg), 2.2, -5.0, 0, 1.0);
   if (decor.ferris_wheel) addS(buildFerrisWheel(K, reg), -0.45, -4.08, 0.18, 0.88);
 
-  // 4.5.0 新增 5 件高阶温馨特效装饰（彩虹云桥与流星在 52° 默认视角清晰可见，精灵树屋低悬右后云海边缘）
+  // 4.5.0 / 4.5.1 新增高阶温馨特效装饰 + Lv.8 入门迷你泡泡机（全部零真光源）
+  if (decor.mini_bubble) addS(buildBubbleMachine(K, reg), -2.25, 3.15, 0.35, 0.62);
   if (decor.sakura_tree) addS(buildSakuraTree(K, reg), 5.05, -1.55, -0.35, 0.9);
   if (decor.rainbow_arch) add(buildRainbowArch(K, reg, expanded ? 2.38 : 1.92), 0, expanded ? -3.28 : -2.62, 0, 1);
   if (decor.bubble_machine) addS(buildBubbleMachine(K, reg), 0.62, 3.72, -0.28, 0.9);

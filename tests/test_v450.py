@@ -80,9 +80,8 @@ class _FakeAdapter(P2P.FarmNetworkAdapter):
 
 class FarmV450Tests(unittest.TestCase):
     def test_version_and_catalog_counts(self):
-        self.assertEqual(version.VERSION, "4.5.0")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.5.0")
-        self.assertEqual(len(CFG.FARM_DECORS), 26)
+        self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
+        self.assertGreaterEqual(len(CFG.FARM_DECORS), 26)
         self.assertEqual(len(CFG.ALL_CROPS), 39)
         self.assertEqual(CFG.MAX_PLOTS, 25)
         self.assertEqual(CFG.LEGACY_MAX_PLOTS, 16)
@@ -103,11 +102,11 @@ class FarmV450Tests(unittest.TestCase):
         prices = [d["price"] for d in CFG.FARM_DECORS]
         self.assertEqual(prices, sorted(prices))
 
-        # 10 种新作物与黄金四叶草定位（Lv.32 星辉土神话，不在周精选池）
+        # 10 种新作物与黄金四叶草定位（Lv.30 星辉土神话，不在周精选池）
         for cid in NEW_10_CROPS:
             self.assertIn(cid, CFG.CROP_BY_ID)
         cg = CFG.CROP_BY_ID["clover_gold"]
-        self.assertEqual(cg.unlock_lv, 32)
+        self.assertEqual(cg.unlock_lv, 30)
         self.assertEqual(cg.min_soil, "starlight")
         self.assertEqual(cg.rarity, "mythic")
         self.assertEqual(cg.pool, "base")
@@ -152,7 +151,7 @@ class FarmV450Tests(unittest.TestCase):
 
     def test_plot_17_to_25_reclaim_and_island_expansion(self):
         # 旧 16 块存档升级兼容
-        legacy = {"v": 2, "level": 40, "gold": 1_000_000, "last_ts": T0}
+        legacy = {"v": 2, "level": 40, "gold": 50_000_000, "last_ts": T0}
         m = FarmModel(legacy, now=T0)
         self.assertEqual(m.unlocked_plots(), 16)
         self.assertFalse(m.is_island_expanded())
@@ -166,13 +165,13 @@ class FarmV450Tests(unittest.TestCase):
         self.assertFalse(ok)
 
         # 等级不足不能开垦
-        m_low = FarmModel({"v": 2, "level": 33, "gold": 1_000_000, "last_ts": T0}, now=T0)
+        m_low = FarmModel({"v": 2, "level": 25, "gold": 1_000_000, "last_ts": T0}, now=T0)
         ok, msg, _exp = m_low.reclaim_plot(16, now=T0)
         self.assertFalse(ok)
-        self.assertIn("34", msg)
+        self.assertIn("26", msg)
 
         # 金币不足不能开垦
-        m_poor = FarmModel({"v": 2, "level": 34, "gold": 1_000, "last_ts": T0}, now=T0)
+        m_poor = FarmModel({"v": 2, "level": 26, "gold": 1_000, "last_ts": T0}, now=T0)
         ok, msg, _exp = m_poor.reclaim_plot(16, now=T0)
         self.assertFalse(ok)
         self.assertIn("金币", msg)
@@ -205,7 +204,7 @@ class FarmV450Tests(unittest.TestCase):
         self.assertTrue(m2.is_island_expanded())
 
     def test_old_friend_p2p_snapshot_compat_and_water_rate_limit(self):
-        m = FarmModel({"v": 2, "level": 40, "gold": 2_000_000, "last_ts": T0}, now=T0)
+        m = FarmModel({"v": 2, "level": 40, "gold": 50_000_000, "last_ts": T0}, now=T0)
         for idx in range(16, 25):
             ok, _msg, _exp = m.reclaim_plot(idx, now=T0)
             self.assertTrue(ok)

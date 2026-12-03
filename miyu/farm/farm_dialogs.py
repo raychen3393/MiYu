@@ -74,7 +74,7 @@ class WarehouseDialog(Dialog):
         else:
             for it in list(self.model.special_inv):
                 cr = CFG.CROP_BY_ID[it["crop"]]
-                val = int(round(it["base_value"] * self.model.price_multiplier(cr.id, day)))
+                val = max(1, int(it["base_value"])) if it.get("mystery") else int(round(it["base_value"] * self.model.price_multiplier(cr.id, day)))
                 giant, traits = CFG.item_variant(it)
                 fname = CFG.variant_name(giant, traits)
                 row_f = QFrame(self.box)
@@ -82,7 +82,8 @@ class WarehouseDialog(Dialog):
                 rl = QHBoxLayout(row_f)
                 rl.setContentsMargins(10, 6, 10, 6)
                 tag = CFG.TRAIT_ICONS.get(traits[0], "🌈") if traits else "✨"
-                rl.addWidget(label(f"{tag} 【{fname}】{cr.ico}{cr.name} · 估值 {val:,} 💰", "cardTitle"), 1)
+                ms_s = "🎁神秘 " if it.get("mystery") else ""
+                rl.addWidget(label(f"{tag} {ms_s}【{fname}】{cr.ico}{cr.name} · 估值 {val:,} 💰", "cardTitle"), 1)
                 rl.addWidget(button("出售", "primary", lambda _=False, u=it["uid"]: self._sell_special(u), 64))
                 self.bl.addWidget(row_f)
 
@@ -446,8 +447,11 @@ class FarmShopDialog(Dialog):
                     b = button("收起" if equipped else "摆出", "" if equipped else "primary",
                                lambda _=False, did=d["id"]: self._toggle_decor(did), 74)
                 else:
-                    b = button("购买", "primary", lambda _=False, did=d["id"]: self._buy_decor(did), 74)
-                    b.setEnabled(self.model.gold >= d["price"])
+                    req_lv = int(d.get("unlock_lv", 1) or 1)
+                    locked_lv = self.model.level < req_lv
+                    b = button(f"🔒Lv.{req_lv}" if locked_lv else "购买", "" if locked_lv else "primary",
+                               lambda _=False, did=d["id"]: self._buy_decor(did), 74)
+                    b.setEnabled((not locked_lv) and self.model.gold >= d["price"])
                 rl.addWidget(b)
                 self.bl.addWidget(card)
 

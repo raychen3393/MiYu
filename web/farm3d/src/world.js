@@ -111,13 +111,13 @@ export function createWorld(K, look, opts = {}) {
   const PROP_DECOR = { waterwheel: 'waterwheel', scarecrow: 'scarecrow' };
   const KNOWN_DECORS = new Set([
     'fence_wood', 'path_stone', 'scarecrow', 'cottage', 'waterwheel', 'fountain', 'gold_mill', 'star_house',
-    'pinwheel_bed', 'bunting', 'beehive', 'sakura_tea', 'mushroom_lamps', 'camp_tent',
+    'pinwheel_bed', 'bunting', 'beehive', 'mini_bubble', 'sakura_tea', 'mushroom_lamps', 'camp_tent',
     'firefly_jars', 'lucky_cat', 'onsen_pool', 'hot_balloon', 'carousel', 'sky_lanterns', 'ferris_wheel',
     'sakura_tree', 'rainbow_arch', 'bubble_machine', 'observatory', 'fairy_treehouse',
   ]);
   const ANIM_DECORS = new Set([
     'waterwheel', 'fountain', 'gold_mill', 'pinwheel_bed', 'bunting', 'firefly_jars', 'lucky_cat',
-    'onsen_pool', 'hot_balloon', 'carousel', 'sky_lanterns', 'ferris_wheel',
+    'onsen_pool', 'hot_balloon', 'carousel', 'sky_lanterns', 'ferris_wheel', 'mini_bubble',
     'sakura_tree', 'rainbow_arch', 'bubble_machine', 'observatory', 'fairy_treehouse',
   ]);
   function setEstate(level, decor, decors, expanded, dim) {

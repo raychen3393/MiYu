@@ -361,9 +361,10 @@ class FarmP2PService:
         return rec
 
     def _handle_snap_req(self, peer_id: str, data: dict, now: float) -> dict:
-        # 4.5.0：旧版好友请求不带 maxp 时，只发前 16 块地且 unlocked 最多报 16，避免旧版画布越界
+        # 4.5.0 / 4.5.1：旧版好友请求不带 maxp 时，只发前 16 块地且神秘地块一律 can=False
         raw_maxp = data.get("maxp") if isinstance(data, dict) else None
-        if isinstance(raw_maxp, int) and not isinstance(raw_maxp, bool):
+        has_maxp = isinstance(raw_maxp, int) and not isinstance(raw_maxp, bool)
+        if has_maxp:
             max_plots = max(9, min(CFG.MAX_PLOTS, raw_maxp))
         else:
             max_plots = CFG.LEGACY_MAX_PLOTS
@@ -373,6 +374,7 @@ class FarmP2PService:
             pet_info=self.adapter.my_pet_info(),
             now=now,
             max_plots=max_plots,
+            legacy_peer=(not has_maxp),
         )
         self.adapter.send_to_peer(peer_id, EV_SNAP_RESP, snap)
         return snap

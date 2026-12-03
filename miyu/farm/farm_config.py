@@ -118,25 +118,30 @@ DURATION_TIERS: tuple[tuple[str, str, float, float, str], ...] = (
 )
 TIER_BY_ID: dict[str, tuple[str, str, float, float, str]] = {t[0]: t for t in DURATION_TIERS}
 
-# 地块数量按等级解锁: 9 块 (3×3) → 16 块 (4×4) → 25 块 (5×5，第 17~25 块需 Lv.34+ 且花金币开垦)
+# 地块数量按等级解锁: 9 块 (3×3) → 16 块 (4×4，完全保持 4.4.5 免费规则) → 25 块 (5×5，第 17~25 块需 Lv.26+ 且花金币开垦)
 LEGACY_MAX_PLOTS = 16
 PLOT_UNLOCK_LEVELS: tuple[int, ...] = (
     1, 1, 1, 1, 1, 1, 1, 1, 1,
     4, 8, 12, 16, 22, 28, 34,
-    34, 35, 35, 36, 37, 38, 39, 39, 40,
+    26, 28, 30, 31, 33, 35, 36, 38, 40,
 )
-# 第 17~25 块（索引 16~24）需等级达标 + 金币逐块开垦；开垦第 17 块（索引 16）即触发大浮岛扩建
+FREE_PLOT_UNLOCK_LEVELS: tuple[int, ...] = PLOT_UNLOCK_LEVELS[:LEGACY_MAX_PLOTS]
+# 第 17~25 块（索引 16~24）需等级达标 + 金币逐块开垦；开垦第 17 块（索引 16，Lv.26 / 35,000）即触发大浮岛扩建
+# 第 18~25 块开垦费经 farm_sim 校准，确保 15m ≥ 4.5 周、30m ≥ 6 周、狂点效率 ≤ 1.30×（不改 xp_for_next_level）
 PLOT_RECLAIM_SPECS: dict[int, tuple[int, int]] = {
-    16: (34,  35_000),
-    17: (35,  45_000),
-    18: (35,  55_000),
-    19: (36,  70_000),
-    20: (37,  85_000),
-    21: (38, 100_000),
-    22: (39, 120_000),
-    23: (39, 145_000),
-    24: (40, 175_000),
+    16: (26,    35_000),
+    17: (28,   500_000),
+    18: (30, 1_000_000),
+    19: (31, 1_600_000),
+    20: (33, 2_400_000),
+    21: (35, 3_400_000),
+    22: (36, 4_600_000),
+    23: (38, 6_000_000),
+    24: (40, 7_500_000),
 }
+RECLAIM_PLOT_UNLOCK_LEVELS: tuple[int, ...] = tuple(
+    PLOT_RECLAIM_SPECS[i][0] for i in range(LEGACY_MAX_PLOTS, len(PLOT_UNLOCK_LEVELS))
+)
 MAX_PLOTS = len(PLOT_UNLOCK_LEVELS)
 
 
@@ -379,7 +384,7 @@ BASE_CROPS: tuple[CropSpec, ...] = (
     _mk_crop("pineapple",       "蜜糖菠萝",   "🍍", "uncommon",  12, "normal",    "long",     30.0,  6.2, 2.5, "#FCC419", "#37B24D", "ear"),
     _mk_crop("avocado",         "奶油牛油果", "🥑", "rare",      18, "fertile",   "standard", 18.0,  7.0, 2.9, "#82C91E", "#2B8A3E", "berry"),
     _mk_crop("mango",           "黄金芒果",   "🥭", "epic",      28, "black",     "standard", 20.0,  8.6, 3.7, "#FFB020", "#40C057", "berry"),
-    _mk_crop("clover_gold",     "黄金四叶草", "🍀", "mythic",    32, "starlight", "standard", 20.0,  9.8, 4.3, "#FFE066", "#51CF66", "flower"),
+    _mk_crop("clover_gold",     "黄金四叶草", "🍀", "mythic",    30, "starlight", "standard", 20.0,  9.8, 4.3, "#FFE066", "#51CF66", "flower"),
     _mk_crop("crystal_cherry",  "水晶蓝樱",   "💎", "legendary", 35, "gold",      "long",     35.0, 10.5, 4.7, "#74C0FC", "#38D9A9", "cluster"),
     _mk_crop("celestial_peony", "琉璃牡丹",   "🌸", "mythic",    38, "starlight", "standard", 22.0, 10.9, 4.9, "#FF9EC7", "#FFE066", "flower"),
     _mk_crop("galaxy_fruit",    "银河星辰果", "🪐", "mythic",    40, "starlight", "idle",     50.0, 11.0, 5.0, "#9775FA", "#66D9E8", "star"),
@@ -461,6 +466,8 @@ FARM_DECORS: tuple[dict, ...] = (
      "desc": "横跨菜田后方的彩色三角旗绳，夜晚亮起柔光灯珠"},
     {"id": "beehive",        "name": "蜂蜜养蜂箱",     "ico": "🐝", "price": 35_000,  "slot": "yard",
      "desc": "左前草坪的鹅黄蜂箱，3 只小蜜蜂绕箱飞舞"},
+    {"id": "mini_bubble",    "name": "迷你泡泡机",     "ico": "🫧", "price": 40_000,  "slot": "yard", "unlock_lv": 8,
+     "desc": "Lv.8 解锁的新人入门特效摆件，前院左畔轻轻吐出彩光小肥皂泡"},
     {"id": "cottage",        "name": "田园小屋",       "ico": "🏡", "price": 45_000,  "slot": "house", "legacy": True,
      "desc": "红瓦白墙软陶小花园屋，可与其它地标同时摆出"},
     {"id": "sakura_tea",     "name": "樱花茶亭桌",     "ico": "🍵", "price": 55_000,  "slot": "yard",
@@ -740,3 +747,100 @@ def expected_profit_per_plot(crop_id: str, soil_id: str, *, giant_bonus: float =
     rent = crop.seed_price * soil.rent_mult
     fert = fertilizer_cost(crop_id, fert_kind) if fert_kind else 0
     return surv * v0 * (1.0 + 10.0 * g_rate) - crop.seed_price - rent - fert
+
+
+# ---------------------------------------------------------------- 4.5.1 神秘种子盲盒（Lv.5 解锁，每日限 2 颗）
+MYSTERY_SEED_UNLOCK_LV = 5
+MYSTERY_SEED_DAILY_LIMIT = 2
+MYSTERY_SEED_PITY_LIMIT = 15            # 连续 15 颗未出神话，第 16 颗必出神话（人生首颗必出神话）
+MYSTERY_REWARD_MULT = 1.3               # 收获金币与经验在当前等级公式基础上 ×1.3
+MYSTERY_RARITY_WEIGHTS: tuple[tuple[str, int], ...] = (
+    ("rare", 50),
+    ("epic", 30),
+    ("legendary", 15),
+    ("mythic", 5),
+)
+
+# 各等级基准 (level, v_per_min, x_per_min)，与 BASE_CROPS 定义完全对齐，用于神秘种子按玩家当前等级折算
+LEVEL_VX_ANCHORS: tuple[tuple[int, float, float], ...] = (
+    (1, 4.8, 1.9),
+    (5, 5.5, 2.2),
+    (10, 6.2, 2.5),
+    (15, 7.0, 2.9),
+    (20, 7.8, 3.3),
+    (25, 8.6, 3.7),
+    (30, 9.5, 4.2),
+    (35, 10.5, 4.7),
+    (40, 11.0, 5.0),
+)
+
+
+def level_vx_baseline(level: int) -> tuple[float, float]:
+    """按玩家当前等级分段线性插值出基准 (v_per_min, x_per_min)。"""
+    lv = max(1, min(FARM_MAX_LEVEL, int(level or 1)))
+    if lv <= LEVEL_VX_ANCHORS[0][0]:
+        return LEVEL_VX_ANCHORS[0][1], LEVEL_VX_ANCHORS[0][2]
+    for i in range(len(LEVEL_VX_ANCHORS) - 1):
+        l0, v0, x0 = LEVEL_VX_ANCHORS[i]
+        l1, v1, x1 = LEVEL_VX_ANCHORS[i + 1]
+        if l0 <= lv <= l1:
+            t = (lv - l0) / float(l1 - l0)
+            return v0 + (v1 - v0) * t, x0 + (x1 - x0) * t
+    return LEVEL_VX_ANCHORS[-1][1], LEVEL_VX_ANCHORS[-1][2]
+
+
+def mystery_scaled_stats(crop_id: str, player_level: int) -> dict:
+    """神秘种子折算数值：用开出作物的时长与档位 + 玩家当前等级 v/x 基准走 _mk_crop 同公式，收获价与经验再 ×1.3。"""
+    crop = CROP_BY_ID[crop_id]
+    v_pm, x_pm = level_vx_baseline(player_level)
+    mins = crop.grow_secs / 60.0
+    _, _, k, j, _ = TIER_BY_ID[crop.tier]
+    raw_seed = max(10.0, v_pm * mins * k)
+    seed_price = max(10, int(round(raw_seed / 5.0)) * 5)
+    base_unit = (seed_price * 2) // NORMAL_HARVEST_QTY
+    base_xp = max(1, int(round(x_pm * mins * j)))
+    unit_price = max(1, int(round(base_unit * MYSTERY_REWARD_MULT)))
+    xp = max(1, int(round(base_xp * MYSTERY_REWARD_MULT)))
+    return {
+        "seed_price": seed_price,
+        "base_unit": base_unit,
+        "unit_price": unit_price,
+        "harvest_gold": unit_price * NORMAL_HARVEST_QTY,
+        "xp": xp,
+    }
+
+
+MYSTERY_POOLS_BY_RARITY: dict[str, tuple[str, ...]] = {
+    rar: tuple(c.id for c in (PERMANENT_CROPS + WEEKLY_POOL_CROPS) if c.rarity == rar)
+    for rar, _w in MYSTERY_RARITY_WEIGHTS
+}
+
+
+def draw_mystery_crop(player_id: str, day: str, seq: int, *, player_level: int,
+                      total_bought: int, pity_count: int) -> tuple[str, str, bool]:
+    """确定性抽取神秘种子作物（独立 Random，绝不触碰周精选 / 合作订单 RNG）。
+    返回 (crop_id, rarity, was_pity)。
+    """
+    rng = random.Random(f"{player_id}|{day}|{int(seq)}")
+    is_pity = (int(total_bought) == 0) or (int(pity_count) >= MYSTERY_SEED_PITY_LIMIT)
+    if is_pity:
+        rarity = "mythic"
+    else:
+        roll = rng.random() * 100.0
+        acc = 0.0
+        rarity = "mythic"
+        for rar, weight in MYSTERY_RARITY_WEIGHTS:
+            acc += weight
+            if roll < acc:
+                rarity = rar
+                break
+
+    pool = MYSTERY_POOLS_BY_RARITY[rarity]
+    lv = max(1, min(FARM_MAX_LEVEL, int(player_level or 1)))
+    max_soil_rank = max(SOIL_RANK[s.id] for s in SOILS if lv >= s.unlock_lv)
+    locked = tuple(
+        cid for cid in pool
+        if CROP_BY_ID[cid].unlock_lv > lv or SOIL_RANK[CROP_BY_ID[cid].min_soil] > max_soil_rank
+    )
+    chosen_pool = locked if locked else pool
+    return rng.choice(chosen_pool), rarity, is_pity

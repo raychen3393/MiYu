@@ -221,9 +221,15 @@ class FarmDialog(Dialog):
         self.btn_fert_n = button("🧪 普通化肥", "", lambda: self._fertilize_selected("normal"))
         self.btn_fert_s = button("✨ 高级化肥", "", lambda: self._fertilize_selected("super"))
         self.btn_uproot = button("🧹 铲除", "", self._uproot_selected)
+        self.btn_mystery = button("🎁 神秘种子", "", self._on_mystery_btn)
+        self.btn_mystery.setToolTip(
+            f"Lv.{CFG.MYSTERY_SEED_UNLOCK_LV} 解锁，每日限购 {CFG.MYSTERY_SEED_DAILY_LIMIT} 颗！"
+            "任意土地可种（普通土巨型 0%），首颗必出🌟神话、15 连保底神话；按当前等级折算收益 ×1.3"
+        )
         self.btn_reclaim = button("🏝️ 开垦扩建", "primary", self._reclaim_next_plot)
         self.btn_reclaim.setVisible(False)
-        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_all_s, self.btn_fert_n, self.btn_fert_s, self.btn_uproot, self.btn_reclaim):
+        for b in (self.btn_harvest_all, self.btn_water_all, self.btn_fert_all, self.btn_fert_all_s,
+                  self.btn_fert_n, self.btn_fert_s, self.btn_uproot, self.btn_mystery, self.btn_reclaim):
             act1.addWidget(b)
         act1.addStretch(1)
         lay.addLayout(act1)
@@ -769,6 +775,43 @@ class FarmDialog(Dialog):
             return
         self._start_paced_batch("water", targets, snap)
 
+    def _my_player_id(self) -> str:
+        if self.p2p is not None:
+            pid = self.p2p.adapter.my_id()
+            if pid:
+                return pid
+        return getattr(self.win, "my_id", "") or self.model.rng_seed[:16]
+
+    def _on_mystery_btn(self) -> None:
+        if self.visiting_pid is not None:
+            return
+        now = time.time()
+        if self.model.mystery_bag:
+            empty_idx = next((i for i in self.model.unlocked_plot_indices() if self.model.plots[i].empty), -1)
+            if empty_idx < 0:
+                self.status_lab.setText("🎁 神秘种子已在袋中，先收一块空地再种下吧~")
+                return
+            ok, msg, info = self.model.plant_mystery_seed(empty_idx, self.selected_soil, now=now)
+            if ok:
+                self.canvas.trigger_plot_fx(empty_idx, "🎁 神秘播种!", "#FF6B9D", burst=True)
+                play_game_sfx(self.win, "combo", 0.75)
+                self.status_lab.setText(msg)
+                self._mark_dirty()
+                self._sync_hud()
+            else:
+                self.status_lab.setText(f"⚠️ {msg}")
+                play_game_sfx(self.win, "hurt", 0.5)
+            return
+        ok, msg, _seed = self.model.buy_mystery_seed(self._my_player_id(), now=now)
+        if ok:
+            play_game_sfx(self.win, "combo", 0.8)
+            self.status_lab.setText(msg + " — 点击任意空地（或再点按钮）立即种下！")
+            self._mark_dirty()
+            self._sync_hud()
+        else:
+            self.status_lab.setText(f"⚠️ {msg}")
+            play_game_sfx(self.win, "hurt", 0.5)
+
     def _reclaim_next_plot(self, plot_idx: int | None = None) -> None:
         if self.visiting_pid is not None:
             return
@@ -914,7 +957,7 @@ class FarmDialog(Dialog):
             self.btn_fert_all_s.setEnabled(m.level >= CFG.FERT_SUPER_UNLOCK_LV)
             self.btn_fert_all_s.setText("✨ 一键高级肥" if m.level >= CFG.FERT_SUPER_UNLOCK_LV else f"🔒一键高级肥(Lv.{CFG.FERT_SUPER_UNLOCK_LV})")
             nxt = m.next_reclaim_plot()
-            if nxt is not None and m.level >= 32:
+            if nxt is not None and m.level >= 24:
                 ridx, rlv, rcost = nxt
                 self.btn_reclaim.setVisible(True)
                 if ridx == CFG.LEGACY_MAX_PLOTS:
@@ -926,9 +969,26 @@ class FarmDialog(Dialog):
                 self.btn_reclaim.setToolTip(f"Lv.{rlv} + {rcost:,} 💰 开垦第 {ridx + 1} 块农田" + ("（触发 5×5 大浮岛扩建）" if ridx == CFG.LEGACY_MAX_PLOTS else ""))
             else:
                 self.btn_reclaim.setVisible(False)
+            rem_ms, ms_why = m.mystery_remaining_today()
+            bag_n = len(m.mystery_bag)
+            self.btn_mystery.setVisible(True)
+            if bag_n > 0:
+                cr_m = CFG.CROP_BY_ID[m.mystery_bag[0]["crop"]]
+                self.btn_mystery.setText(f"🎁 种{cr_m.ico}({bag_n})")
+                self.btn_mystery.setEnabled(True)
+                self.btn_mystery.setToolTip(f"袋中有 {bag_n} 颗神秘种子（下一颗：{cr_m.ico}{cr_m.name}），点击空地或再点此按钮即可种下")
+            elif m.level < CFG.MYSTERY_SEED_UNLOCK_LV:
+                self.btn_mystery.setText(f"🔒神秘(Lv.{CFG.MYSTERY_SEED_UNLOCK_LV})")
+                self.btn_mystery.setEnabled(False)
+                self.btn_mystery.setToolTip(ms_why)
+            else:
+                self.btn_mystery.setText(f"🎁 神秘种子({rem_ms}/{CFG.MYSTERY_SEED_DAILY_LIMIT})")
+                self.btn_mystery.setEnabled(rem_ms > 0)
+                self.btn_mystery.setToolTip(ms_why or f"今日剩余 {rem_ms}/{CFG.MYSTERY_SEED_DAILY_LIMIT} 颗 · 保底进度 {m.mystery_pity}/{CFG.MYSTERY_SEED_PITY_LIMIT}")
             self._sync_canvas_controls()
         else:
             self.btn_reclaim.setVisible(False)
+            self.btn_mystery.setVisible(False)
 
     # ---------------------------------------------------------------- 交互动作（自家种收/浇水/施肥 / 好友偷菜/帮浇）
     # ---------------------------------------------------------------- 4.4.4 偷菜点击反馈
@@ -1002,7 +1062,7 @@ class FarmDialog(Dialog):
             return
 
         now = time.time()
-        if idx >= self.model.unlocked_plots():
+        if not self.model.is_plot_unlocked(idx):
             if idx in CFG.PLOT_RECLAIM_SPECS:
                 self._reclaim_next_plot(idx)
                 return
@@ -1012,6 +1072,19 @@ class FarmDialog(Dialog):
             return
         pl = self.model.plots[idx]
         if pl.empty:
+            if self.model.mystery_bag:
+                ok, msg, info = self.model.plant_mystery_seed(idx, self.selected_soil, now=now)
+                if ok:
+                    rent_txt = f"🎁 -{info['rent']}💰" if info["rent"] > 0 else "🎁 神秘播种!"
+                    self.canvas.trigger_plot_fx(idx, rent_txt, "#FF6B9D", burst=True)
+                    play_game_sfx(self.win, "combo", 0.75)
+                    self.status_lab.setText(msg)
+                    self._mark_dirty()
+                    self._sync_hud()
+                else:
+                    self.status_lab.setText(f"⚠️ {msg}")
+                    play_game_sfx(self.win, "hurt", 0.5)
+                return
             ok, msg, info = self.model.plant(idx, self.selected_crop, self.selected_soil, now=now)
             if ok:
                 cost_txt = "免费救济!" if info["free_relief"] else f"-{info['cost']}💰"

@@ -35,6 +35,7 @@ class FarmPlot:
         "bonus_prog", "time_penalty_s", "outcome", "mutation", "mutation2", "giant_body",
         "watered_stages", "watered_by", "fertilized",
         "stolen_qty", "stolen_by", "protect_start_at",
+        "is_mystery", "mystery_seed_price", "mystery_unit_price", "mystery_xp",
     )
 
     def __init__(self, idx: int) -> None:
@@ -57,6 +58,10 @@ class FarmPlot:
         self.stolen_qty: int = 0             # 本茬已被偷份数 / 露珠采集次数（<= 3）
         self.stolen_by: list[str] = []       # 偷过本茬的好友节点 ID
         self.protect_start_at: float = 0.0   # 离线成熟时由主人上线时刻顺延的保护起点
+        self.is_mystery: bool = False        # 4.5.1：是否由神秘种子种下（折算独立计价）
+        self.mystery_seed_price: int = 0
+        self.mystery_unit_price: int = 0
+        self.mystery_xp: int = 0
 
     @property
     def empty(self) -> bool:
@@ -164,6 +169,10 @@ class FarmPlot:
         self.stolen_by.clear()
         self.protect_start_at = 0.0
         self.soil = "normal"
+        self.is_mystery = False
+        self.mystery_seed_price = 0
+        self.mystery_unit_price = 0
+        self.mystery_xp = 0
 
     def to_dict(self) -> dict:
         d = {"i": self.idx, "ls": self.last_soil}
@@ -187,6 +196,11 @@ class FarmPlot:
                 "sb": list(self.stolen_by[:CFG.MAX_STOLEN_PER_PLOT]),
                 "ps": round(self.protect_start_at, 2),
             })
+            if self.is_mystery:
+                d["ms"] = True
+                d["msp"] = self.mystery_seed_price
+                d["mup"] = self.mystery_unit_price
+                d["mxp"] = self.mystery_xp
         return d
 
     @classmethod
@@ -225,6 +239,11 @@ class FarmPlot:
             sb = raw.get("sb")
             pl.stolen_by = [str(x)[:64] for x in sb if isinstance(x, str)][:CFG.MAX_STOLEN_PER_PLOT] if isinstance(sb, list) else []
             pl.protect_start_at = max(0.0, float(raw.get("ps", 0.0) or 0.0))
+            if raw.get("ms"):
+                pl.is_mystery = True
+                pl.mystery_seed_price = max(10, int(raw.get("msp", cr.seed_price) or cr.seed_price))
+                pl.mystery_unit_price = max(1, int(raw.get("mup", cr.unit_price) or cr.unit_price))
+                pl.mystery_xp = max(1, int(raw.get("mxp", cr.xp) or cr.xp))
         return pl
 
 
@@ -290,6 +309,14 @@ class FarmModel(SocialMixin, SeasonMixin):
         self.daily_water_xp: int = 0
         self.daily_thief_day: str = day0
         self.daily_thief_counts: dict[str, int] = {}
+
+        # 4.5.1 神秘种子状态（保底计数、防改时间最晚购买日、未播种袋子）
+        self.mystery_day: str = ""
+        self.mystery_bought_today: int = 0
+        self.mystery_latest_day: str = ""
+        self.mystery_total_bought: int = 0
+        self.mystery_pity: int = 0
+        self.mystery_bag: list[dict] = []
 
         # 每周赛季 5 榜（含热心园丁 water）与合作订单
         self.season_week: str = wk0
@@ -380,7 +407,7 @@ class FarmModel(SocialMixin, SeasonMixin):
                 if it.get("form") not in ("giant",) + CFG.MUTATION_FORMS and not CFG.clean_traits(it.get("traits")):
                     continue
                 giant, traits = CFG.item_variant(it)
-                self.special_inv.append({
+                sp_item = {
                     "uid": str(it.get("uid") or uuid.uuid4().hex[:10])[:20],
                     "crop": it["crop"],
                     "form": traits[0] if traits else "giant",
@@ -388,7 +415,10 @@ class FarmModel(SocialMixin, SeasonMixin):
                     "traits": traits,
                     "base_value": max(1, int(it.get("base_value", 1))),
                     "ts": float(it.get("ts", now) or now),
-                })
+                }
+                if it.get("mystery"):
+                    sp_item["mystery"] = True
+                self.special_inv.append(sp_item)
 
         raw_gal = d.get("gallery")
         if isinstance(raw_gal, list):
@@ -484,6 +514,32 @@ class FarmModel(SocialMixin, SeasonMixin):
         if isinstance(d.get("coop_claimed"), list):
             self.coop_claimed_weeks = [str(x)[:12] for x in d["coop_claimed"][-16:] if isinstance(x, str)]
 
+        # 4.5.1 神秘种子存档字段（旧存档缺省时安全补默认值）
+        ms_day = str(d.get("ms_day") or "")[:10]
+        ms_latest = str(d.get("ms_latest") or "")[:10]
+        self.mystery_day = ms_day
+        self.mystery_bought_today = max(0, min(CFG.MYSTERY_SEED_DAILY_LIMIT, int(d.get("ms_bought", 0) or 0)))
+        self.mystery_latest_day = ms_latest
+        self.mystery_total_bought = max(0, int(d.get("ms_total", 0) or 0))
+        self.mystery_pity = max(0, int(d.get("ms_pity", 0) or 0))
+        raw_bag = d.get("ms_bag")
+        self.mystery_bag = []
+        if isinstance(raw_bag, list):
+            for it in raw_bag[:20]:
+                if isinstance(it, dict) and it.get("crop") in CFG.CROP_BY_ID:
+                    cr = CFG.CROP_BY_ID[it["crop"]]
+                    self.mystery_bag.append({
+                        "uid": str(it.get("uid") or uuid.uuid4().hex[:10])[:20],
+                        "crop": cr.id,
+                        "rarity": str(it.get("rarity") or cr.rarity),
+                        "pity": bool(it.get("pity", False)),
+                        "seed_price": max(10, int(it.get("seed_price", cr.seed_price) or cr.seed_price)),
+                        "unit_price": max(1, int(it.get("unit_price", cr.unit_price) or cr.unit_price)),
+                        "xp": max(1, int(it.get("xp", cr.xp) or cr.xp)),
+                        "buy_lv": max(1, min(CFG.FARM_MAX_LEVEL, int(it.get("buy_lv", self.level) or self.level))),
+                        "day": str(it.get("day") or day_now)[:10],
+                    })
+
         saved_ts = float(d.get("last_ts", now) or now)
         self.last_wall_ts = saved_ts
         self._wall_ref = now
@@ -556,6 +612,12 @@ class FarmModel(SocialMixin, SeasonMixin):
             "coop_wk": self.coop_week,
             "coop_contribs": {k: dict(v) for k, v in self.coop_contribs.items()},
             "coop_claimed": list(self.coop_claimed_weeks[-16:]),
+            "ms_day": self.mystery_day,
+            "ms_bought": self.mystery_bought_today,
+            "ms_latest": self.mystery_latest_day,
+            "ms_total": self.mystery_total_bought,
+            "ms_pity": self.mystery_pity,
+            "ms_bag": list(self.mystery_bag[:20]),
             "last_ts": round(self.last_wall_ts, 2),
         }
 
@@ -598,11 +660,21 @@ class FarmModel(SocialMixin, SeasonMixin):
         return False
 
     # ---------------------------------------------------------------- 查询、扩建开垦与播种前时长计算
+    def is_plot_unlocked(self, plot_idx: int) -> bool:
+        """判断单个地块是否已解锁：0..15 严格按 4.4.5 免费等级表，16..24 需已开垦。"""
+        idx = int(plot_idx)
+        if idx < 0 or idx >= CFG.MAX_PLOTS:
+            return False
+        if idx < CFG.LEGACY_MAX_PLOTS:
+            return self.level >= CFG.FREE_PLOT_UNLOCK_LEVELS[idx]
+        return idx in self.reclaimed_plots
+
+    def unlocked_plot_indices(self) -> list[int]:
+        """返回当前所有已解锁地块的索引列表（支持 Lv.26 先开垦第 17 块而不提前送第 15/16 块）。"""
+        return [i for i in range(CFG.MAX_PLOTS) if self.is_plot_unlocked(i)]
+
     def unlocked_plots(self) -> int:
-        base = CFG.plots_for_level(self.level)
-        if self.reclaimed_plots:
-            return min(CFG.MAX_PLOTS, max(base, CFG.LEGACY_MAX_PLOTS + len(self.reclaimed_plots)))
-        return base
+        return CFG.plots_for_level(self.level) + len(self.reclaimed_plots)
 
     def is_island_expanded(self) -> bool:
         """开垦第 17 块地（索引 16）后触发 5×5 大浮岛扩建。"""
@@ -660,9 +732,9 @@ class FarmModel(SocialMixin, SeasonMixin):
     def is_bankrupt(self) -> bool:
         if self.gold >= CFG.BANKRUPTCY_THRESHOLD:
             return False
-        if self.normal_inv or self.special_inv:
+        if self.normal_inv or self.special_inv or self.mystery_bag:
             return False
-        for i in range(self.unlocked_plots()):
+        for i in self.unlocked_plot_indices():
             pl = self.plots[i]
             if not pl.empty and pl.outcome != "dead":
                 return False
@@ -675,7 +747,7 @@ class FarmModel(SocialMixin, SeasonMixin):
 
     def can_plant(self, plot_idx: int, crop_id: str, soil_id: str | None = None,
                   day: str | None = None) -> tuple[bool, str, int, str]:
-        if not (0 <= plot_idx < self.unlocked_plots()):
+        if not self.is_plot_unlocked(plot_idx):
             return False, "该地块尚未解锁", 0, "normal"
         pl = self.plots[plot_idx]
         if not pl.empty:
@@ -759,11 +831,171 @@ class FarmModel(SocialMixin, SeasonMixin):
             "cost": cost, "free_relief": (cost == 0), "duration_s": pl.duration_s,
         }
 
+    # ---------------------------------------------------------------- 4.5.1 神秘种子盲盒（Lv.5，每日限 2，防改时间）
+    def mystery_remaining_today(self, *, now: float | None = None) -> tuple[int, str]:
+        """返回 (今日剩余可购次数, 不可购原因)；满额或系统日期早于最晚购买日时返回 0。"""
+        t_now = time.time() if now is None else float(now)
+        day = _day_from_ts(t_now)
+        if self.level < CFG.MYSTERY_SEED_UNLOCK_LV:
+            return 0, f"神秘种子需农场 Lv.{CFG.MYSTERY_SEED_UNLOCK_LV} 解锁"
+        if self.mystery_latest_day and day < self.mystery_latest_day:
+            return 0, f"检测到系统日期早于上次购买记录（{self.mystery_latest_day}），待真实日期追上后再购买"
+        used = self.mystery_bought_today if self.mystery_day == day else 0
+        rem = max(0, CFG.MYSTERY_SEED_DAILY_LIMIT - used)
+        if rem <= 0:
+            return 0, f"今日神秘种子已限购 {CFG.MYSTERY_SEED_DAILY_LIMIT} 颗，明天再来吧！"
+        return rem, ""
+
+    def buy_mystery_seed(self, player_id: str, *, now: float | None = None) -> tuple[bool, str, dict]:
+        """购买 1 颗神秘种子：购买瞬间即按 (player_id|date|seq) 确定开出的作物与当前等级折算数值。"""
+        t_now = time.time() if now is None else float(now)
+        day = _day_from_ts(t_now)
+        pid = str(player_id or "local")[:64]
+        with self._op_lock:
+            rem, reason = self.mystery_remaining_today(now=t_now)
+            if rem <= 0:
+                return False, reason, {}
+            used = self.mystery_bought_today if self.mystery_day == day else 0
+            seq = used + 1
+            crop_id, rarity, was_pity = CFG.draw_mystery_crop(
+                pid, day, seq,
+                player_level=self.level,
+                total_bought=self.mystery_total_bought,
+                pity_count=self.mystery_pity,
+            )
+            stats = CFG.mystery_scaled_stats(crop_id, self.level)
+            cost = stats["seed_price"]
+            if self.gold < cost:
+                return False, f"金币不足（本次神秘种子需 {cost:,} 💰，当前 {self.gold:,} 💰）", {}
+            self.gold -= cost
+            self.total_gold_spent += cost
+            self.mystery_day = day
+            self.mystery_bought_today = seq
+            if not self.mystery_latest_day or day > self.mystery_latest_day:
+                self.mystery_latest_day = day
+            self.mystery_total_bought += 1
+            self.mystery_pity = 0 if rarity == "mythic" else (self.mystery_pity + 1)
+            seed = {
+                "uid": uuid.uuid4().hex[:10],
+                "crop": crop_id,
+                "rarity": rarity,
+                "pity": was_pity,
+                "seed_price": cost,
+                "unit_price": stats["unit_price"],
+                "xp": stats["xp"],
+                "buy_lv": self.level,
+                "day": day,
+            }
+            self.mystery_bag.append(seed)
+        crop = CFG.CROP_BY_ID[crop_id]
+        rname = CFG.RARITY_BY_ID[rarity][1]
+        pity_tag = "（保底🌟神话！）" if was_pity else ""
+        msg = f"🎁 开出【{rname}】{crop.ico}{crop.name}{pity_tag}（花费 {cost:,}💰，任意土地可种）"
+        self.add_log("mystery_buy", msg, now=t_now)
+        return True, msg, dict(seed)
+
+    def plant_mystery_seed(self, plot_idx: int, soil_id: str | None = None, *, bag_idx: int = 0,
+                           now: float | None = None) -> tuple[bool, str, dict]:
+        """将神秘种子袋里的种子种到任意已解锁空地（无视作物等级/最低土质；巨型率按所种土地计算，普通土为 0%）。"""
+        t_now = time.time() if now is None else float(now)
+        day = _day_from_ts(t_now)
+        with self._op_lock:
+            if not self.is_plot_unlocked(plot_idx):
+                return False, "该地块尚未解锁", {}
+            pl = self.plots[plot_idx]
+            if not pl.empty:
+                return False, "地块上已有作物", {}
+            if not (0 <= bag_idx < len(self.mystery_bag)):
+                return False, "神秘种子袋里没有可播种的种子", {}
+            seed = self.mystery_bag[bag_idx]
+            crop_id = seed["crop"]
+            crop = CFG.CROP_BY_ID[crop_id]
+            chosen = soil_id if soil_id in CFG.SOIL_BY_ID else pl.last_soil
+            soil = CFG.SOIL_BY_ID[chosen]
+            if self.level < soil.unlock_lv:
+                return False, f"【{soil.name}】需 Lv.{soil.unlock_lv} 解锁", {}
+            rent = int(round(seed["seed_price"] * soil.rent_mult))
+            if self.gold < rent:
+                return False, f"金币不足（租用【{soil.name}】需 {rent:,} 💰）", {}
+
+            fc = CFG.daily_forecast(day)
+            self.gold -= rent
+            self.total_gold_spent += rent
+            self.mystery_bag.pop(bag_idx)
+
+            surv = max(0.05, min(1.0, soil.survival + (fc["normal_surv_delta"] if soil.id == "normal" else 0.0)))
+            # 普通土种神秘作物巨型率严格为 0；其余土地按所种土地计算
+            giant_rate = 0.0 if soil.giant_rate <= 0.0 else max(0.0, min(1.0, soil.giant_rate + fc["giant_bonus"]))
+
+            mut2 = ""
+            giant_body = False
+            if self._next_rand() >= surv:
+                outcome, mut = "dead", ""
+            elif self._next_rand() < giant_rate:
+                if self._next_rand() < CFG.MUTATION_CHANCE_OF_GIANT:
+                    outcome = "mutation"
+                    mut = self._next_choice(CFG.MUTATION_FORMS)
+                    if self._next_rand() < CFG.MUTATION_SECOND_TRAIT_CHANCE:
+                        mut2 = self._next_choice(tuple(f for f in CFG.MUTATION_FORMS if f != mut))
+                    giant_body = self._next_rand() < CFG.MUTATION_GIANT_BODY_CHANCE
+                else:
+                    outcome, mut = "giant", ""
+            else:
+                outcome, mut = "normal", ""
+
+            base_dur = float(crop.grow_secs)
+            # 神秘作物不计熟练度加速，仅吃土地加速与天象加速（受 40% 下限约束）
+            eff_dur = max(base_dur * CFG.MIN_DURATION_FLOOR_RATIO,
+                          base_dur * (1.0 - soil.speed_bonus) * (1.0 - fc["speed_bonus"]))
+
+            pl.clear_crop()
+            pl.soil = chosen
+            pl.last_soil = chosen
+            pl.crop_id = crop_id
+            pl.planted_at = t_now
+            pl.base_duration_s = base_dur
+            pl.duration_s = eff_dur
+            pl.outcome = outcome
+            pl.mutation = mut
+            pl.mutation2 = mut2
+            pl.giant_body = giant_body
+            pl.is_mystery = True
+            pl.mystery_seed_price = int(seed["seed_price"])
+            pl.mystery_unit_price = int(seed["unit_price"])
+            pl.mystery_xp = int(seed["xp"])
+            self.stats["planted"] += 1
+
+        return True, f"🎁 已种下神秘种子 {crop.ico}{crop.name}（{soil.name}）", {
+            "plot": plot_idx, "crop": crop_id, "soil": chosen,
+            "rent": rent, "mystery": True, "duration_s": pl.duration_s,
+            "unit_price": pl.mystery_unit_price, "xp": pl.mystery_xp,
+        }
+
+    def buy_and_plant_mystery_seed(self, plot_idx: int, player_id: str, soil_id: str | None = None,
+                                   *, now: float | None = None) -> tuple[bool, str, dict]:
+        """便捷方法：若袋子为空则先购买 1 颗，再立刻种到指定空地。"""
+        t_now = time.time() if now is None else float(now)
+        if not self.is_plot_unlocked(plot_idx):
+            return False, "该地块尚未解锁", {}
+        if not self.plots[plot_idx].empty:
+            return False, "地块上已有作物", {}
+        bought = None
+        if not self.mystery_bag:
+            ok, msg, bought = self.buy_mystery_seed(player_id, now=t_now)
+            if not ok:
+                return False, msg, {}
+        ok, msg, info = self.plant_mystery_seed(plot_idx, soil_id, bag_idx=0, now=t_now)
+        if not ok:
+            return False, msg, {"bought": bought} if bought else {}
+        if bought:
+            info["bought"] = bought
+        return True, msg, info
+
     def water_plot(self, plot_idx: int, *, now: float | None = None) -> tuple[bool, str, dict]:
         """免费浇水：当前成长阶段（0/1/2）限 1 次，缩短剩余时间 10%（受 40% 总下限约束）。"""
         t_now = time.time() if now is None else float(now)
         with self._op_lock:
-            if not (0 <= plot_idx < self.unlocked_plots()):
+            if not self.is_plot_unlocked(plot_idx):
                 return False, "无效地块", {}
             pl = self.plots[plot_idx]
             if pl.empty or not pl.crop_id:
@@ -785,12 +1017,18 @@ class FarmModel(SocialMixin, SeasonMixin):
         """一键浇水：给所有当前阶段尚未浇水的成长中地块免费浇水。"""
         t_now = time.time() if now is None else float(now)
         out: list[dict] = []
-        for i in range(self.unlocked_plots()):
+        for i in self.unlocked_plot_indices():
             ok, msg, info = self.water_plot(i, now=t_now)
             if ok:
                 info["msg"] = msg
                 out.append(info)
         return out
+
+    def _fert_cost_for_plot(self, pl: FarmPlot, kind: str) -> int:
+        if pl.is_mystery and pl.mystery_seed_price > 0:
+            mult = CFG.FERT_SUPER_MULT if kind == "super" else CFG.FERT_NORMAL_MULT
+            return max(4 if kind == "super" else 2, int(round(pl.mystery_seed_price * mult)))
+        return CFG.fertilizer_cost(pl.crop_id or "radish", kind)
 
     def fertilize_plot(self, plot_idx: int, kind: str = "normal", *, now: float | None = None) -> tuple[bool, str, dict]:
         """使用化肥（normal -25% / super -50%），每茬限 1 次。"""
@@ -800,7 +1038,7 @@ class FarmModel(SocialMixin, SeasonMixin):
         if kind == "super" and self.level < CFG.FERT_SUPER_UNLOCK_LV:
             return False, f"高级化肥需要农场 Lv.{CFG.FERT_SUPER_UNLOCK_LV} 解锁", {}
         with self._op_lock:
-            if not (0 <= plot_idx < self.unlocked_plots()):
+            if not self.is_plot_unlocked(plot_idx):
                 return False, "无效地块", {}
             pl = self.plots[plot_idx]
             if pl.empty or not pl.crop_id:
@@ -809,7 +1047,7 @@ class FarmModel(SocialMixin, SeasonMixin):
                 return False, "作物已成熟，无需施肥", {}
             if pl.fertilized:
                 return False, "这一茬已经施过化肥啦（每茬限 1 次）", {}
-            cost = CFG.fertilizer_cost(pl.crop_id, kind)
+            cost = self._fert_cost_for_plot(pl, kind)
             if self.gold < cost:
                 return False, f"金币不足（需 {cost:,} 💰）", {}
             self.gold -= cost
@@ -828,11 +1066,11 @@ class FarmModel(SocialMixin, SeasonMixin):
         金币不够全部施肥时，按这个顺序挑出买得起的（不扣钱，只算账）。"""
         t_now = time.time() if now is None else float(now)
         items: list[dict] = []
-        for i in range(self.unlocked_plots()):
+        for i in self.unlocked_plot_indices():
             pl = self.plots[i]
             if pl.empty or not pl.crop_id or pl.fertilized or pl.is_mature(t_now):
                 continue
-            items.append({"plot": i, "cost": CFG.fertilizer_cost(pl.crop_id, kind), "rem_s": pl.remaining_secs(t_now)})
+            items.append({"plot": i, "cost": self._fert_cost_for_plot(pl, kind), "rem_s": pl.remaining_secs(t_now)})
         items.sort(key=lambda x: (-x["rem_s"], x["plot"]))
         budget = self.gold
         afford: list[dict] = []
@@ -909,7 +1147,7 @@ class FarmModel(SocialMixin, SeasonMixin):
         t_now = time.time() if now is None else float(now)
         self._roll_day_and_week(t_now)
         with self._op_lock:
-            if not (0 <= plot_idx < self.unlocked_plots()):
+            if not self.is_plot_unlocked(plot_idx):
                 return False, "无效地块", {}
             pl = self.plots[plot_idx]
             if pl.empty:
@@ -925,21 +1163,41 @@ class FarmModel(SocialMixin, SeasonMixin):
             traits = pl.traits()
             giant_body = pl.giant_body
             stolen = pl.stolen_qty
+            is_ms = pl.is_mystery
+            ms_unit = pl.mystery_unit_price if is_ms else crop.unit_price
+            ms_xp = pl.mystery_xp if is_ms else crop.xp
             pl.clear_crop()
 
         if outcome == "dead":
             self.stats["dead"] += 1
-            comfort_xp = max(2, int(round(crop.xp * 0.20)))
+            comfort_xp = max(2, int(round(ms_xp * 0.20)))
             ups = self._add_xp(comfort_xp)
             achs = self.check_achievements(t_now)
             return True, f"🥀 铲除枯死的 {crop.name}，获得安慰经验 +{comfort_xp}", {
-                "crop": crop_id, "outcome": "dead", "xp": comfort_xp, "level_ups": ups, "new_achs": achs,
+                "crop": crop_id, "outcome": "dead", "xp": comfort_xp, "level_ups": ups,
+                "new_achs": achs, "mystery": is_ms,
             }
 
         self.stats["harvested"] += 1
         mlv_before = self.mastery_level(crop_id)
         if outcome == "normal":
             qty = max(CFG.NORMAL_HARVEST_QTY - CFG.MAX_STOLEN_PER_PLOT, CFG.NORMAL_HARVEST_QTY - stolen)
+            if is_ms:
+                # 神秘作物普通收获直接按折算价入账，不以原编号进 normal_inv，不计熟练度，不吃行情
+                gold_gain = ms_unit * qty
+                self.gold += gold_gain
+                self.total_gold_earned += gold_gain
+                self.season["gold"] += gold_gain
+                xp_gain = ms_xp
+                cx = self._record_codex(crop_id, "normal")
+                ups = self._add_xp(xp_gain)
+                achs = self.check_achievements(t_now)
+                stolen_note = f"（被偷 {stolen} 份）" if stolen > 0 else ""
+                return True, f"🎁 收获神秘 {crop.ico}{crop.name} ×{qty}{stolen_note} (+{gold_gain:,}💰 +{xp_gain} XP)", {
+                    "crop": crop_id, "outcome": "normal", "form": "normal", "qty": qty, "stolen": stolen,
+                    "gold": gold_gain, "xp": xp_gain, "level_ups": ups, "mystery": True,
+                    "mastery_up": False, "new_achs": achs, **cx,
+                }
             self.normal_inv[crop_id] = self.normal_inv.get(crop_id, 0) + qty
             self.mastery_counts[crop_id] = self.mastery_counts.get(crop_id, 0) + 1
             xp_gain = crop.xp
@@ -953,15 +1211,15 @@ class FarmModel(SocialMixin, SeasonMixin):
                 "mastery_up": self.mastery_level(crop_id) > mlv_before, "new_achs": achs, **cx,
             }
 
-        # 巨型 / 稀有变异（扣除被采走的巨型露珠对应价值，保底 ≥ 97%）
-        base_normal_total = crop.unit_price * CFG.NORMAL_HARVEST_QTY
-        dew_deduct = stolen * crop.unit_price
+        # 巨型 / 稀有变异（神秘作物使用折算单价并标记 mystery=True，出售时不吃行情/熟练度；图鉴/展览馆记真实作物与形态）
+        base_normal_total = ms_unit * CFG.NORMAL_HARVEST_QTY
+        dew_deduct = stolen * ms_unit
         if outcome == "giant":
             self.stats["giants"] += 1
             self.season["giant"] += 1
             form = "giant"
-            base_val = max(crop.unit_price, base_normal_total * CFG.GIANT_VALUE_MULT - dew_deduct)
-            xp_gain = int(round(crop.xp * 2.0))
+            base_val = max(ms_unit, base_normal_total * CFG.GIANT_VALUE_MULT - dew_deduct)
+            xp_gain = int(round(ms_xp * 2.0))
         else:
             self.stats["giants"] += 1
             self.stats["mutations"] += 1
@@ -970,16 +1228,19 @@ class FarmModel(SocialMixin, SeasonMixin):
                 traits = [mut if mut in CFG.MUTATION_FORMS else CFG.MUTATION_FORMS[0]]
             form = traits[0]
             mult = CFG.special_value_mult(giant_body, traits)
-            base_val = max(crop.unit_price, base_normal_total * CFG.GIANT_VALUE_MULT * mult - dew_deduct)
-            xp_gain = int(round(crop.xp * (3.0 + 0.5 * (mult - 3))))
+            base_val = max(ms_unit, base_normal_total * CFG.GIANT_VALUE_MULT * mult - dew_deduct)
+            xp_gain = int(round(ms_xp * (3.0 + 0.5 * (mult - 3))))
 
         is_giant_body = outcome == "giant" or giant_body
         item_traits = traits if outcome != "giant" else []
         item = {"uid": uuid.uuid4().hex[:10], "crop": crop_id, "form": form,
                 "size": "giant" if is_giant_body else "normal", "traits": list(item_traits),
                 "base_value": base_val, "ts": t_now}
+        if is_ms:
+            item["mystery"] = True
         self.special_inv.append(item)
-        self.mastery_counts[crop_id] = self.mastery_counts.get(crop_id, 0) + 3
+        if not is_ms:
+            self.mastery_counts[crop_id] = self.mastery_counts.get(crop_id, 0) + 3
         cx = self._record_codex(crop_id, form)
         for extra in ((["giant"] if (is_giant_body and form != "giant") else []) + item_traits[1:]):
             more = self._record_codex(crop_id, extra)
@@ -995,14 +1256,14 @@ class FarmModel(SocialMixin, SeasonMixin):
         return True, f"✨ 收获【{fname}】{crop.ico}{crop.name}{dew_note}！(基础估值 {base_val:,} 💰)", {
             "crop": crop_id, "outcome": outcome, "form": form, "traits": list(item_traits),
             "size": item["size"], "fname": fname, "item": item, "stolen": stolen,
-            "xp": xp_gain, "level_ups": ups,
-            "mastery_up": self.mastery_level(crop_id) > mlv_before, "new_achs": achs, **cx,
+            "xp": xp_gain, "level_ups": ups, "mystery": is_ms,
+            "mastery_up": (not is_ms) and (self.mastery_level(crop_id) > mlv_before), "new_achs": achs, **cx,
         }
 
     def harvest_all(self, *, now: float | None = None) -> list[dict]:
         t_now = time.time() if now is None else float(now)
         results: list[dict] = []
-        for i in range(self.unlocked_plots()):
+        for i in self.unlocked_plot_indices():
             pl = self.plots[i]
             if not pl.empty and pl.is_mature(t_now):
                 ok, msg, info = self.harvest(i, now=t_now)
@@ -1014,7 +1275,7 @@ class FarmModel(SocialMixin, SeasonMixin):
 
     def uproot(self, plot_idx: int, *, now: float | None = None) -> tuple[bool, str]:
         t_now = time.time() if now is None else float(now)
-        if not (0 <= plot_idx < self.unlocked_plots()):
+        if not self.is_plot_unlocked(plot_idx):
             return False, "无效地块"
         pl = self.plots[plot_idx]
         if pl.empty:
@@ -1057,7 +1318,11 @@ class FarmModel(SocialMixin, SeasonMixin):
         for i, it in enumerate(self.special_inv):
             if it["uid"] == uid:
                 self.special_inv.pop(i)
-                gold = int(round(it["base_value"] * self.price_multiplier(it["crop"], day)))
+                # 神秘特殊收成按内置折算价直接卖，不吃当日行情与熟练度加成
+                if it.get("mystery"):
+                    gold = max(1, int(it["base_value"]))
+                else:
+                    gold = int(round(it["base_value"] * self.price_multiplier(it["crop"], day)))
                 self.gold += gold
                 self.total_gold_earned += gold
                 self._roll_day_and_week(now)
@@ -1094,6 +1359,9 @@ class FarmModel(SocialMixin, SeasonMixin):
             return False, "未知装饰"
         if decor_id in self.decor_owned:
             return False, "已经拥有该装饰"
+        req_lv = int(spec.get("unlock_lv", 1) or 1)
+        if self.level < req_lv:
+            return False, f"「{spec['name']}」需农场 Lv.{req_lv} 解锁"
         if self.gold < spec["price"]:
             return False, f"金币不足（需 {spec['price']:,} 💰）"
         self.gold -= spec["price"]

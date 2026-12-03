@@ -103,7 +103,7 @@ class SocialMixin:
     def stealable_count(self, viewer_id: str = "", *, now: float | None = None) -> int:
         t_now = time.time() if now is None else float(now)
         cnt = 0
-        for i in range(self.unlocked_plots()):
+        for i in self.unlocked_plot_indices():
             pl = self.plots[i]
             if pl.empty or not pl.is_mature(t_now) or pl.outcome == "dead":
                 continue
@@ -120,7 +120,7 @@ class SocialMixin:
         """当前有多少块成长中且还能被 viewer_id 帮浇水的地块。"""
         t_now = time.time() if now is None else float(now)
         cnt = 0
-        for i in range(self.unlocked_plots()):
+        for i in self.unlocked_plot_indices():
             pl = self.plots[i]
             if pl.empty or pl.is_mature(t_now):
                 continue
@@ -132,15 +132,17 @@ class SocialMixin:
         return cnt
 
     def public_snapshot(self, viewer_id: str, host_nick: str, pet_info: dict | None = None,
-                        *, now: float | None = None, max_plots: int | None = None) -> dict:
+                        *, now: float | None = None, max_plots: int | None = None,
+                        legacy_peer: bool = False) -> dict:
         t_now = time.time() if now is None else float(now)
         cap = CFG.MAX_PLOTS if max_plots is None else max(9, min(CFG.MAX_PLOTS, int(max_plots)))
-        unlocked = min(self.unlocked_plots(), cap)
+        ul_indices = [i for i in self.unlocked_plot_indices() if i < cap]
+        unlocked = min(CFG.plots_for_level(self.level), cap) if legacy_peer else len(ul_indices)
         plots_pub: list[dict] = []
         stealable = 0
         waterable = 0
         with self._op_lock:
-            for i in range(unlocked):
+            for i in ul_indices:
                 pl = self.plots[i]
                 if pl.empty:
                     plots_pub.append({"i": i, "s": pl.soil, "st": "empty"})
@@ -151,7 +153,11 @@ class SocialMixin:
                 left = max(0, CFG.MAX_STOLEN_PER_PLOT - pl.stolen_qty)
                 mine_cnt = pl.stolen_by.count(viewer_id) if viewer_id else 0
                 mine_stole = bool(viewer_id and mine_cnt >= CFG.MAX_STEAL_PER_PLOT_PER_THIEF)
-                can_steal = bool(mature and pl.outcome != "dead" and prot_rem <= 0.0 and left > 0 and not mine_stole)
+                # 4.5.1：请求里没有 maxp 的旧版好友，神秘地块一律 can=False（防止按原价进普通仓库）
+                if pl.is_mystery and legacy_peer:
+                    can_steal = False
+                else:
+                    can_steal = bool(mature and pl.outcome != "dead" and prot_rem <= 0.0 and left > 0 and not mine_stole)
                 mine_watered = bool(viewer_id and viewer_id in pl.watered_by)
                 water_left = max(0, CFG.MAX_FRIEND_WATER_PER_PLOT - len(pl.watered_by))
                 can_water = bool((not mature) and water_left > 0 and not mine_watered)
@@ -168,6 +174,8 @@ class SocialMixin:
                     "can_w": can_water,
                     "ft": pl.fertilized,
                 }
+                if pl.is_mystery and not legacy_peer:
+                    row["ms"] = True
                 if mature:
                     row["vo"] = pl.outcome
                     if pl.outcome == "mutation":
@@ -185,7 +193,7 @@ class SocialMixin:
                     row["can"] = can_steal
                 plots_pub.append(row)
         pinfo = pet_info or {}
-        return {
+        snap = {
             "pv": CFG.P2P_PROTOCOL_VERSION,
             "nick": str(host_nick)[:20],
             "level": self.level,
@@ -211,6 +219,10 @@ class SocialMixin:
             "plots": plots_pub,
             "gal": [self._exhibit_pub(e) for e in self.gallery[:CFG.GALLERY_SLOTS]],
         }
+        if not legacy_peer:
+            snap["expanded"] = self.is_island_expanded()
+            snap["unlocked_ids"] = ul_indices
+        return snap
 
     # ---------------------------------------------------------------- 4.4 个人展览馆
     def _clean_exhibit(self, it, now: float) -> dict | None:
@@ -226,6 +238,8 @@ class SocialMixin:
         }
         if ex["src"] == "special":
             ex["base_value"] = max(1, int(it.get("base_value", 1) or 1))
+            if it.get("mystery"):
+                ex["mystery"] = True
         return ex
 
     @staticmethod
@@ -262,9 +276,12 @@ class SocialMixin:
                 return False, "仓库里找不到这件收成"
             it = self.special_inv.pop(idx)
             giant, traits = CFG.item_variant(it)
-            self.gallery.append({"uid": it["uid"], "crop": it["crop"], "size": "giant" if giant else "normal",
-                                 "traits": traits, "src": "special", "base_value": int(it.get("base_value", 1)),
-                                 "ts": t_now})
+            ex_item = {"uid": it["uid"], "crop": it["crop"], "size": "giant" if giant else "normal",
+                       "traits": traits, "src": "special", "base_value": int(it.get("base_value", 1)),
+                       "ts": t_now}
+            if it.get("mystery"):
+                ex_item["mystery"] = True
+            self.gallery.append(ex_item)
         crop = CFG.CROP_BY_ID[it["crop"]]
         return True, f"🏛️ 【{CFG.variant_name(giant, traits)}】{crop.ico}{crop.name} 已摆进展览馆"
 
@@ -279,11 +296,14 @@ class SocialMixin:
             crop = CFG.CROP_BY_ID[e["crop"]]
             if e.get("src") == "special":
                 traits = list(e.get("traits") or [])
-                self.special_inv.append({
+                sp = {
                     "uid": e["uid"], "crop": e["crop"], "form": traits[0] if traits else "giant",
                     "size": e.get("size", "giant"), "traits": traits,
                     "base_value": max(1, int(e.get("base_value", 1) or 1)), "ts": t_now,
-                })
+                }
+                if e.get("mystery"):
+                    sp["mystery"] = True
+                self.special_inv.append(sp)
             else:
                 self.normal_inv[e["crop"]] = self.normal_inv.get(e["crop"], 0) + 1
         return True, f"已把 {crop.ico}{crop.name} 放回仓库"
@@ -301,7 +321,7 @@ class SocialMixin:
         guard_name = str(pinfo.get("name") or "守护宠")[:10]
 
         with self._op_lock:
-            if not (0 <= plot_idx < self.unlocked_plots()):
+            if not self.is_plot_unlocked(plot_idx):
                 return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "invalid_plot", "plot": plot_idx,
                         "msg": "这块地还没有开垦哦"}
             pl = self.plots[plot_idx]
@@ -331,8 +351,10 @@ class SocialMixin:
 
             crop_id = pl.crop_id
             crop = CFG.CROP_BY_ID[crop_id]
+            is_ms = pl.is_mystery
+            unit_val = pl.mystery_unit_price if is_ms else crop.unit_price
             if self._next_rand() < CFG.guard_catch_prob(guard_lv):
-                fine = CFG.guard_fine_amount(crop_id)
+                fine = max(12, min(450, unit_val * 2)) if is_ms else CFG.guard_fine_amount(crop_id)
                 self.daily_thief_counts[tid] = self.daily_thief_counts.get(tid, 0) + 1
                 self.stats["caught_thieves"] += 1
                 self.season["guard"] += 1
@@ -356,20 +378,26 @@ class SocialMixin:
             self.stats["stolen_from_me"] += 1
             is_giant = pl.outcome in ("giant", "mutation")
             steal_kind = "dew" if is_giant else "crop"
-            val = crop.unit_price
+            val = unit_val
             if is_giant:
                 log_txt = f"💧 {tnick} 从你的巨型 {crop.ico}{crop.name} 采走了 1 滴巨型露珠"
                 ok_msg = f"💧 采集了 1 滴 {crop.ico}{crop.name}「巨型露珠」（价值 {val} 💰）！"
+            elif is_ms:
+                log_txt = f"🎁 {tnick} 从你的神秘地块顺走了 1 份 {crop.ico}{crop.name}"
+                ok_msg = f"🎁 顺走 1 份神秘 {crop.ico}{crop.name}（直接入账 {val} 💰）！"
             else:
                 log_txt = f"🥕 {tnick} 从你的农场偷走了 1 份 {crop.ico}{crop.name}"
                 ok_msg = f"🕵️ 成功顺走 1 份 {crop.ico}{crop.name}！"
             self.add_log("stolen_dew" if is_giant else "stolen_crop", log_txt, peer_id=tid, nick=tnick, now=t_now)
-            return {
+            resp = {
                 "pv": CFG.P2P_PROTOCOL_VERSION, "ok": True, "caught": False, "code": "ok",
                 "plot": plot_idx, "crop": crop_id, "kind": steal_kind, "qty": 1, "value": val,
                 "left": max(0, CFG.MAX_STOLEN_PER_PLOT - pl.stolen_qty),
                 "msg": ok_msg,
             }
+            if is_ms:
+                resp["mystery"] = True
+            return resp
 
     def handle_water_request(self, helper_id: str, helper_nick: str, plot_idx: int,
                              *, now: float | None = None) -> dict:
@@ -379,7 +407,7 @@ class SocialMixin:
         hnick = str(helper_nick or "好友")[:20]
 
         with self._op_lock:
-            if not (0 <= plot_idx < self.unlocked_plots()):
+            if not self.is_plot_unlocked(plot_idx):
                 return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "invalid_plot", "plot": plot_idx,
                         "msg": "这块地还没有开垦哦"}
             pl = self.plots[plot_idx]
@@ -455,24 +483,31 @@ class SocialMixin:
         self.daily_steal_xp += xp_gain
         ups = self._add_xp(xp_gain)
 
-        if kind == "dew":
+        is_mystery = bool(resp.get("mystery"))
+        if kind == "dew" or is_mystery:
             try:
                 val_raw = int(resp.get("value", crop.unit_price) or crop.unit_price)
             except (TypeError, ValueError):
                 val_raw = crop.unit_price
-            val = max(1, min(val_raw, crop.unit_price))  # 露珠价值 = 1 份果实，按本机标准封顶
+            val = max(1, min(val_raw, crop.unit_price))  # 露珠 / 神秘作物按本机该作物原价封顶直接入账金币
             self.gold += val
             self.total_gold_earned += val
             self.season["gold"] += val
-            self.add_log("i_stole", f"💧 在 {hnick} 家采了 {crop.ico}{crop.name} 巨型露珠 (+{val}💰 +{xp_gain}XP)",
-                         peer_id=hid, nick=hnick, now=t_now)
+            if kind == "dew":
+                self.add_log("i_stole", f"💧 在 {hnick} 家采了 {crop.ico}{crop.name} 巨型露珠 (+{val}💰 +{xp_gain}XP)",
+                             peer_id=hid, nick=hnick, now=t_now)
+            else:
+                self.add_log("i_stole", f"🎁 在 {hnick} 家顺走神秘 {crop.ico}{crop.name} (+{val}💰 +{xp_gain}XP)",
+                             peer_id=hid, nick=hnick, now=t_now)
         else:
+            val = crop.unit_price
             self.normal_inv[cid] = self.normal_inv.get(cid, 0) + qty
             self.add_log("i_stole", f"🕵️ 在 {hnick} 家顺走 {crop.ico}{crop.name} ×{qty} (+{xp_gain}XP)",
                          peer_id=hid, nick=hnick, now=t_now)
         achs = self.check_achievements(t_now)
-        return {"ok": True, "caught": False, "kind": kind, "crop": cid, "qty": qty,
-                "xp": xp_gain, "level_ups": ups, "new_achs": achs, "msg": str(resp.get("msg") or "偷菜成功！")}
+        return {"ok": True, "caught": False, "kind": kind, "crop": cid, "qty": qty, "value": val,
+                "mystery": is_mystery, "xp": xp_gain, "level_ups": ups, "new_achs": achs,
+                "msg": str(resp.get("msg") or "偷菜成功！")}
 
     def apply_water_response(self, host_id: str, host_nick: str, resp: dict,
                              *, now: float | None = None) -> dict:

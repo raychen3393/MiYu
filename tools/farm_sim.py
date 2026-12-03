@@ -39,7 +39,7 @@ def _best_plan(fm: FarmModel, day: str, next_gap_s: float, *, overnight: bool = 
         avail = [c for c in avail if c.tier != "overnight"]
 
     reserve = fm.gold * 0.84
-    n_empty = max(1, sum(1 for i in range(fm.unlocked_plots()) if fm.plots[i].empty))
+    n_empty = max(1, sum(1 for i in fm.unlocked_plot_indices() if fm.plots[i].empty))
     budget = max(15.0, reserve / n_empty)
 
     best = ("radish", "normal", "")
@@ -151,7 +151,7 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
             gap_s = max(120.0, (next_hr - hr) * 3600.0)
 
             # 模拟局域网同事帮浇与偷菜
-            for i in range(fm.unlocked_plots()):
+            for i in fm.unlocked_plot_indices():
                 pl = fm.plots[i]
                 if pl.empty:
                     continue
@@ -169,6 +169,13 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
             for lv in range(2, fm.level + 1):
                 level_day.setdefault(lv, day_idx)
 
+            # 1.5) 等级和金币充裕时逐块开垦第 17~25 块农田（保留种子流动资金）
+            nxt_r = fm.next_reclaim_plot()
+            if nxt_r is not None:
+                ridx, rlv, rcost = nxt_r
+                if fm.level >= rlv and fm.gold >= rcost + 15_000:
+                    fm.reclaim_plot(ridx, now=now)
+
             # 2) 出售仓库（涨价立即卖，或每 4 次巡检清仓防积压）
             fc = CFG.daily_forecast(day_str)
             flush_inv = (idx_s == len(day_sched) - 1) or (idx_s % 4 == 0)
@@ -179,23 +186,39 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
                 if fc["market"].get(it["crop"], 1.0) >= 1.0 or len(fm.special_inv) >= 4:
                     fm.sell_special(it["uid"], day=day_str)
 
-            # 3) 空地批量播种 + 理性施肥
-            empty_cnt = sum(1 for i in range(fm.unlocked_plots()) if fm.plots[i].empty)
-            if empty_cnt > 0:
+            # 3) 空地批量播种（Lv.5+ 优先顺手种每日限购 2 颗神秘种子）+ 理性施肥
+            ul_idxs = fm.unlocked_plot_indices()
+            empty_idxs = [i for i in ul_idxs if fm.plots[i].empty]
+            if empty_idxs:
                 crop_id, soil_id, fert_k = _best_plan(fm, day_str, gap_s, overnight=is_ov)
-                for i in range(fm.unlocked_plots()):
-                    if fm.plots[i].empty:
-                        ok, _, info = fm.plant(i, crop_id, soil_id, now=now)
-                        if not ok:
-                            ok, _, info = fm.plant(i, "radish", "normal", now=now)
-                        if ok:
-                            soil_uses[info["soil"]] += 1
-                            tier_uses[CFG.CROP_BY_ID[info["crop"]].tier] += 1
-                            if fert_k and info["crop"] == crop_id:
-                                fok, _, _ = fm.fertilize_plot(i, fert_k, now=now)
-                                fert_uses[fert_k if fok else "none"] += 1
-                            else:
+                for i in empty_idxs:
+                    if not fm.plots[i].empty:
+                        continue
+                    # 每天最多买 2 颗神秘种子（非过夜巡检优先体验）
+                    rem_ms, _ = fm.mystery_remaining_today(now=now)
+                    if not is_ov and (fm.mystery_bag or (rem_ms > 0 and fm.gold > 300)):
+                        if not fm.mystery_bag:
+                            fm.buy_mystery_seed(my_pid, now=now)
+                        if fm.mystery_bag:
+                            ms_ok, _, ms_info = fm.plant_mystery_seed(i, soil_id, now=now)
+                            if not ms_ok:
+                                ms_ok, _, ms_info = fm.plant_mystery_seed(i, "normal", now=now)
+                            if ms_ok:
+                                soil_uses[ms_info["soil"]] += 1
+                                tier_uses[CFG.CROP_BY_ID[ms_info["crop"]].tier] += 1
                                 fert_uses["none"] += 1
+                                continue
+                    ok, _, info = fm.plant(i, crop_id, soil_id, now=now)
+                    if not ok:
+                        ok, _, info = fm.plant(i, "radish", "normal", now=now)
+                    if ok:
+                        soil_uses[info["soil"]] += 1
+                        tier_uses[CFG.CROP_BY_ID[info["crop"]].tier] += 1
+                        if fert_k and info["crop"] == crop_id:
+                            fok, _, _ = fm.fertilize_plot(i, fert_k, now=now)
+                            fert_uses[fert_k if fok else "none"] += 1
+                        else:
+                            fert_uses["none"] += 1
 
         # 每日社交活动：主动帮好友浇水 + 偷菜
         end_now = _dt.datetime(cur_date.year, cur_date.month, cur_date.day, 21, 30).timestamp()
