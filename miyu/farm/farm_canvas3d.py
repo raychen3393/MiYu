@@ -23,11 +23,56 @@ from ..theme import is_dark
 from ..ui import button, label, resource_path
 from ..version import VERSION
 from .farm_scene3d import (
-    BRIDGE_PREFIX, active_unlocked, dumps_state, parse_bridge_message, quick_action, scene_state, shown_plots,
+    BRIDGE_PREFIX, active_unlocked, clean_farm_aa, dumps_state, parse_bridge_message, quick_action, scene_state,
+    shown_plots,
 )
 
 BOOT_TIMEOUT_MS = 25_000
 READY_GRACE_MS = 10_000
+
+
+def get_farm_aa(win=None) -> str:
+    """读取 fun['farm_aa'] 设置（旧存档无该字段时默认 'auto'）。"""
+    fun = getattr(win, "fun", None)
+    return clean_farm_aa(fun.get("farm_aa") if isinstance(fun, dict) else None)
+
+
+def farm_home_url(home_path: str, aa: str = "auto", qurl_cls=None):
+    """构造 3D 农场本地页面 URL，并附带合法的 ?aa=auto|smaa|off 查询参数。"""
+    if qurl_cls is None:
+        qurl_cls = _webengine()["QUrl"]
+    url = qurl_cls.fromLocalFile(home_path)
+    if hasattr(url, "setQuery"):
+        url.setQuery(f"aa={clean_farm_aa(aa)}")
+    return url
+
+
+def format_farm_diag_line(diag: dict | None) -> str:
+    """农场设置内单行诊断摘要：显卡名称 · 当前抗锯齿模式 · MSAA 采样数。"""
+    d = diag if isinstance(diag, dict) else {}
+    gpu = str(d.get("gpu") or "").strip() or "未知"
+    aa = str(d.get("aa") or "").strip() or "未知"
+    raw_s = d.get("samples", 0)
+    smp = int(raw_s) if isinstance(raw_s, int) and not isinstance(raw_s, bool) and raw_s >= 0 else 0
+    return f"显卡：{gpu} · 当前抗锯齿：{aa} · MSAA 采样：{smp}x"
+
+
+def format_farm_diag_copy(diag: dict | None, *, aa_setting: str = "auto", scale: float = 1.0) -> str:
+    """生成「📋 复制诊断信息」文本：版本号、Windows 版本、显卡名称、抗锯齿模式、窗口缩放比例。"""
+    d = diag if isinstance(diag, dict) else {}
+    gpu = str(d.get("gpu") or "").strip() or "未知"
+    aa = str(d.get("aa") or "").strip() or "未知"
+    raw_s = d.get("samples", 0)
+    smp = int(raw_s) if isinstance(raw_s, int) and not isinstance(raw_s, bool) and raw_s >= 0 else 0
+    sc = float(scale or 1.0)
+    return "\n".join([
+        "密语 MiYu 3D 农场诊断信息",
+        f"版本：{VERSION}",
+        f"系统：{platform.platform()} ({platform.machine()})",
+        f"显卡：{gpu}",
+        f"抗锯齿：{aa}（设置：{clean_farm_aa(aa_setting)}，MSAA 采样：{smp}x）",
+        f"窗口缩放：{int(round(sc * 100))}%",
+    ])
 
 
 def farm3d_dir() -> str:
@@ -92,6 +137,7 @@ class _FarmUnavailable(QWidget):
         self.fallback_reason: str = str(reason or "3D 画面暂不可用")
         self.is_3d: bool = False
         self._scale: float = 1.0
+        self.render_diag: dict = {"gpu": "未知", "aa": "off", "samples": 0}
         self.setFixedSize(self.W, self.H)
 
         outer = QVBoxLayout(self)
@@ -272,6 +318,7 @@ class FarmStage3D(QWidget):
     quick_action_clicked = Signal(str)
     fell_back = Signal(str)
     retry_requested = Signal()
+    diag_updated = Signal(dict)
 
     W, H = 680, 436
 
@@ -292,6 +339,8 @@ class FarmStage3D(QWidget):
         self._queue: list[str] = []
         self._last_json = ""
         self._running = False
+        self._aa_setting = get_farm_aa(win)
+        self.render_diag: dict = {"gpu": "未知", "aa": "未知", "samples": 0}
 
         self._lay = QStackedLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
@@ -312,7 +361,7 @@ class FarmStage3D(QWidget):
         try:
             we = _webengine()
             home_path = os.path.join(farm3d_dir(), "index.html")
-            home = we["QUrl"].fromLocalFile(home_path)
+            home = farm_home_url(home_path, self._aa_setting, we["QUrl"])
             view = we["View"](self)
             page = we["Page"](we["profile"], self._on_bridge, home_path, view)
             view.setPage(page)
@@ -374,6 +423,9 @@ class FarmStage3D(QWidget):
     @property
     def is_3d(self) -> bool:
         return self._fallback is None and self._view is not None
+
+    def diagnostic_text(self) -> str:
+        return format_farm_diag_copy(self.render_diag, aa_setting=get_farm_aa(self.win), scale=self._scale_v)
 
     # ------------------------------------------------------------ 与 2D 画布一致的方法
     def update(self, *args) -> None:  # noqa: D401 (保持 QWidget.update 签名)
@@ -468,6 +520,12 @@ class FarmStage3D(QWidget):
             return
         kind = msg["t"]
         if kind == "ready":
+            self.render_diag = {
+                "gpu": str(msg.get("gpu") or "未知"),
+                "aa": str(msg.get("aa") or "未知"),
+                "samples": int(msg.get("samples", 0)),
+            }
+            self.diag_updated.emit(dict(self.render_diag))
             if not self._ready:
                 self._ready = True
                 self._boot_timer.stop()

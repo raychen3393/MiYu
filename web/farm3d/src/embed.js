@@ -33,7 +33,24 @@ try {
 }
 canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); send({ t: 'lost' }); });
 
-const look = createPainterlyLook(renderer, { quality: 'high', style: 'clay', maxDpr: 1.5 });
+const Q = new URLSearchParams(location.search);
+const aaParam = Q.get('aa');
+const aa = (aaParam === 'smaa' || aaParam === 'off') ? aaParam : 'auto';
+
+function detectGpuName(r) {
+  try {
+    const gl = r.getContext();
+    const ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    if (ext) {
+      const name = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+      if (name && String(name).trim()) return String(name).trim().slice(0, 180);
+    }
+  } catch (e) { /* 忽略 */ }
+  return '未知';
+}
+
+const gpuName = detectGpuName(renderer);
+const look = createPainterlyLook(renderer, { quality: 'high', style: 'clay', maxDpr: 1.5, aa });
 const K = makeKit(look);
 const world = createWorld(K, look, { high: true });
 const galBtn = $('galBtn');
@@ -327,7 +344,13 @@ window.MIYU3D = {
     if (!readySent) {
       readySent = true;
       renderOnce(performance.now());
-      send({ t: 'ready', webgl: true });
+      send({
+        t: 'ready',
+        webgl: true,
+        gpu: gpuName,
+        aa: look.aaMode || 'off',
+        samples: look.msaaSamples || 0,
+      });
     }
   },
   fx(e) { world.fx(t, e || {}); poke(); },
@@ -354,6 +377,9 @@ window.MIYU3D = {
       grid: world.grid,
       expanded: world.expanded,
       hasAnimDecors: world.hasAnimDecors,
+      gpu: gpuName,
+      aa: look.aaMode || 'off',
+      samples: look.msaaSamples || 0,
     };
   },
 };

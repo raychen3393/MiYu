@@ -413,6 +413,27 @@ function createEnvironmentSet(renderer) {
   return envs;
 }
 
+// ---------------------------------------------------------------- 无效值清洗着色器（4.5.2 防黑屏保险）
+// 在 RenderPass 之后、UnrealBloomPass 之前清洗 NaN / Inf 与极端高亮像素，防止泛光扩散导致整屏或半屏闪黑。
+// three r170 仅运行在 WebGL2（GLSL ES 3.0），直接使用标准 isnan() / isinf()，避免 x != x 被编译器优化。
+const SanitizeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      if (any(isnan(c)) || any(isinf(c))) {
+        gl_FragColor = vec4(0.0);
+        return;
+      }
+      gl_FragColor = vec4(clamp(c.rgb, 0.0, 32.0), clamp(c.a, 0.0, 1.0));
+    }`,
+};
+
 // ---------------------------------------------------------------- 电影感调色与移轴着色器
 const GradeShader = {
   uniforms: {
@@ -592,8 +613,10 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
 
   let composer = null;
   let aaMode = '';
+  let msaaSamples = 0;
   let smaa = null;
   let renderPass = null;
+  let sanitizePass = null;
   let bloom = null;
   let grade = null;
   let tiltH = null;
@@ -613,12 +636,17 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
     const gl = renderer.getContext();
     const canMsaa = renderer.capabilities.isWebGL2 && !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     aaMode = aa === 'off' ? 'off' : aa === 'smaa' ? 'smaa' : aa === 'msaa' ? 'msaa' : (canMsaa ? 'msaa' : 'smaa');
+    const reqSamples = high ? 4 : 2;
+    const maxSamples = Number(renderer.capabilities.maxSamples || 0);
+    msaaSamples = aaMode === 'msaa' ? (maxSamples > 0 ? Math.min(reqSamples, maxSamples) : reqSamples) : 0;
     composer = aaMode === 'msaa'
       ? new EffectComposer(renderer, new THREE.WebGLRenderTarget(Math.max(1, size.w), Math.max(1, size.h),
         { type: THREE.HalfFloatType, samples: high ? 4 : 2 }))
       : new EffectComposer(renderer);
     renderPass = new RenderPass(scene, camera);
     composer.addPass(renderPass);
+    sanitizePass = new ShaderPass(SanitizeShader);
+    composer.addPass(sanitizePass);
     if (high) {
       bloom = new UnrealBloomPass(new THREE.Vector2(size.w, size.h), 0.28, 0.65, 0.9);
       composer.addPass(bloom);
@@ -664,6 +692,7 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
   return {
     renderer,
     get aaMode() { return aaMode; },
+    get msaaSamples() { return msaaSamples; },
     style,
     stylized,
     lowPoly: !clay,

@@ -350,9 +350,9 @@ class FarmV451Tests(unittest.TestCase):
         self.assertEqual(m2.mystery_bag[0]["unit_price"], seed["unit_price"])
 
     def test_plot_unlock_monotonic_lv26_legacy_free_and_mini_bubble(self):
-        # 1) 版本同步
-        self.assertEqual(version.VERSION, "4.5.1")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.5.1")
+        # 1) 版本同步（4.5.1 之后版本仍保留 4.5.1 更新记录）
+        self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
+        self.assertIn("4.5.1", [v for v, _, _ in changelog.CHANGELOG])
 
         # 2) 地块解锁表：免费 1-16 与开垦 17-25 各自单调递增，第 17 块 Lv.26 / 35,000
         self.assertEqual(list(CFG.FREE_PLOT_UNLOCK_LEVELS), sorted(CFG.FREE_PLOT_UNLOCK_LEVELS))

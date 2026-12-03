@@ -26,6 +26,7 @@ const land = HP.get('land') === 'flat' ? 'flat' : 'island';
 const initView = ['farm', 'showcase', 'compare', 'gallery'].includes(HP.get('view')) ? HP.get('view') : 'farm';
 const initHourParam = HP.get('hour');
 const initLevelParam = HP.get('lv');
+const nanTest = HP.get('nan') === '1';
 
 function switchTo(k, v) {
   if (HP.get(k) === v) return;
@@ -56,6 +57,19 @@ scene.add(island ? island.group : buildTerrain(K));
 scene.add(buildFieldBed(K, 4));
 const ambient = createAmbient(K, { high: look.high, inside: island ? island.inside : null });
 scene.add(ambient.root);
+
+// 4.5.2 调试开关 #nan=1：放置一个故意输出 NaN（sqrt(-1.0)）的小方块，验证 SanitizeShader 能拦截 NaN 防整屏黑屏
+if (nanTest) {
+  const nanMat = new THREE.ShaderMaterial({
+    uniforms: { uNeg: { value: -1.0 } },
+    vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform float uNeg; void main(){ float v = sqrt(uNeg); gl_FragColor = vec4(v, v, v, 1.0); }',
+  });
+  const nanBox = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), nanMat);
+  nanBox.position.set(0, 1.15, 0.4);
+  nanBox.name = 'nan-debug-box';
+  scene.add(nanBox);
+}
 
 // 甘露日的雨（和软件里同一套时间表）：清晨一场小雨 + 白天一两阵短雨，其余时间作物上闪露珠
 let weather = 'sunny';

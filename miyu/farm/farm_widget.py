@@ -23,8 +23,8 @@ from ..ui import button, label
 from . import farm_config as CFG
 from .farm_canvas3d import FarmStage3D, _FarmUnavailable, farm3d_available
 from .farm_dialogs import (
-    AchievementsDialog, ActivityLogDialog, CodexDialog, CoopOrderDialog, FarmShopDialog, GalleryDialog, SeasonDialog,
-    WarehouseDialog,
+    AchievementsDialog, ActivityLogDialog, CodexDialog, CoopOrderDialog, FarmSettingsDialog, FarmShopDialog,
+    GalleryDialog, SeasonDialog, WarehouseDialog,
 )
 from .farm_model import FarmModel
 from .farm_p2p import FarmP2PService
@@ -114,6 +114,9 @@ class FarmDialog(Dialog):
         top.addWidget(self.weather_lab)
         self.friends_btn = button("👥 好友", "", self._toggle_drawer)
         top.addWidget(self.friends_btn)
+        self.settings_btn = button("⚙️ 设置", "", self._open_settings)
+        self.settings_btn.setToolTip("3D 农场设置：切换抗锯齿与查看/复制显卡诊断信息")
+        top.addWidget(self.settings_btn)
         self.mute_btn = make_game_mute_btn(win, self)
         top.addWidget(self.mute_btn)
         lay.addLayout(top)
@@ -1297,6 +1300,9 @@ class FarmDialog(Dialog):
 
     def _open_achievements(self) -> None:
         AchievementsDialog(self, self.model).exec()
+
+    def _open_settings(self) -> None:
+        FarmSettingsDialog(self, self.win, self.canvas).exec()
 
     def _share(self) -> None:
         detail = f"Lv.{self.model.level} · 巨型 {self.model.stats['giants']} · 变异 {self.model.stats['mutations']}"

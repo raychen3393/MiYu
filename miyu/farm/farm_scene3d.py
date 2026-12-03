@@ -15,6 +15,13 @@ from . import farm_config as CFG
 BRIDGE_PREFIX = "MIYU3D:"
 QUICK_ACTS = ("harvest", "steal_all", "water_all_friend")
 _MSG_TYPES = ("ready", "error", "lost", "hover", "click", "quick", "wheel")
+FARM_AA_MODES: tuple[str, ...] = ("auto", "smaa", "off")
+_ACTIVE_AA_MODES: frozenset[str] = frozenset(("msaa", "smaa", "off"))
+
+
+def clean_farm_aa(val) -> str:
+    """规范化 fun['farm_aa'] 设置值；旧存档缺省或非法值一律按 'auto' 处理。"""
+    return val if isinstance(val, str) and val in FARM_AA_MODES else "auto"
 
 # farm_config.WEATHER_SPECS 的 id，3D 端按此切换灯光与天气粒子
 WEATHER_IDS = ("sunny", "bright", "dew", "drought")
@@ -387,7 +394,17 @@ def parse_bridge_message(raw: str) -> dict | None:
             return None
         return {"t": kind, "d": 1 if d > 0 else -1}
     if kind == "ready":
-        return {"t": kind, "webgl": bool(msg.get("webgl"))}
+        out: dict = {"t": kind, "webgl": bool(msg.get("webgl"))}
+        gpu = msg.get("gpu")
+        if isinstance(gpu, str) and gpu.strip():
+            out["gpu"] = gpu.strip()[:180]
+        aa = msg.get("aa")
+        if isinstance(aa, str) and aa in _ACTIVE_AA_MODES:
+            out["aa"] = aa
+        samples = msg.get("samples")
+        if not isinstance(samples, bool) and isinstance(samples, int) and 0 <= samples <= 16:
+            out["samples"] = samples
+        return out
     if kind == "error":
         return {"t": kind, "msg": str(msg.get("msg") or "")[:300]}
     return {"t": kind}

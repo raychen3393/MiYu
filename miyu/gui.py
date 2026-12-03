@@ -174,7 +174,7 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
                     "rank": True, "gpet": True, "lv_badge": True, "throw_fx": True, "pet_beat": True,
                     "game_muted": False, "game_scale": 1.0, "game_opacity": 100, "game_opacity_saved": False,
                     "farm_notify_stolen": True, "farm_notify_watered": True,
-                    "farm_notify_catch": True, "farm_notify_giant": True}
+                    "farm_notify_catch": True, "farm_notify_giant": True, "farm_aa": "auto"}
         self.game_muted = False
         self.keysound = KeySound()
         self.typing_bubble: TypingBubble | None = None
@@ -3265,6 +3265,8 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
                         self.fun[k] = v
                     except (TypeError, ValueError):
                         self.fun[k] = 100
+            elif k == "farm_aa":
+                self.fun[k] = fun[k] if fun[k] in ("auto", "smaa", "off") else "auto"
             else:
                 self.fun[k] = bool(fun[k])
         if "bubble" not in fun and fun.get("pop") is False:      # 2.4 以前关掉了「气泡弹出动画」

@@ -8,7 +8,8 @@ import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QGridLayout, QHBoxLayout, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QProgressBar, QPushButton, QScrollArea, QVBoxLayout,
+    QWidget,
 )
 
 from ..dialogs import Dialog
@@ -16,8 +17,10 @@ from ..fun import SLOTS, PetGrowth
 from ..sound import play_game_sfx
 from ..ui import button, label
 from . import farm_config as CFG
+from .farm_canvas3d import format_farm_diag_copy, format_farm_diag_line, get_farm_aa
 from .farm_model import FarmModel
 from .farm_p2p import FarmP2PService
+from .farm_scene3d import clean_farm_aa
 
 
 class WarehouseDialog(Dialog):
@@ -818,3 +821,141 @@ class AchievementsDialog(Dialog):
         foot.addStretch(1)
         foot.addWidget(button("关闭", "primary", self.accept, 80))
         lay.addLayout(foot)
+
+
+FARM_AA_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("auto", "自动（默认）"),
+    ("smaa", "SMAA"),
+    ("off", "关闭"),
+)
+
+
+class FarmSettingsDialog(Dialog):
+    """3D 农场设置弹窗：抗锯齿切换（fun['farm_aa']）与显卡/抗锯齿/MSAA 诊断信息。"""
+
+    def __init__(self, parent, win, canvas=None) -> None:
+        super().__init__(parent, "农场设置")
+        self.win = win
+        self.canvas = canvas
+        self.setFixedWidth(520)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+        lay.addWidget(label("⚙️ 3D 农场设置", "dialogTitle"))
+
+        # ---- 抗锯齿设置卡片
+        aa_card = QFrame(self)
+        aa_card.setObjectName("plainCard")
+        al = QVBoxLayout(aa_card)
+        al.setContentsMargins(12, 10, 12, 10)
+        al.setSpacing(6)
+
+        aa_row = QHBoxLayout()
+        aa_row.addWidget(label("抗锯齿", "cardTitle"))
+        aa_row.addStretch(1)
+        self.aa_combo = QComboBox(self)
+        cur_aa = get_farm_aa(win)
+        cur_idx = 0
+        for idx, (val, text) in enumerate(FARM_AA_OPTIONS):
+            self.aa_combo.addItem(text, val)
+            if val == cur_aa:
+                cur_idx = idx
+        self.aa_combo.setCurrentIndex(cur_idx)
+        self.aa_combo.currentIndexChanged.connect(self._on_aa_changed)
+        aa_row.addWidget(self.aa_combo)
+        al.addLayout(aa_row)
+
+        self.aa_hint = label(
+            "修改后重新打开农场生效（个别电脑画面闪烁时可改成 SMAA 或关闭；自动模式下显卡支持用 MSAA，否则用 SMAA）。",
+            "faint", wrap=True,
+        )
+        al.addWidget(self.aa_hint)
+        lay.addWidget(aa_card)
+
+        # ---- 诊断信息卡片
+        diag_card = QFrame(self)
+        diag_card.setObjectName("plainCard")
+        dl = QVBoxLayout(diag_card)
+        dl.setContentsMargins(12, 10, 12, 10)
+        dl.setSpacing(6)
+        dl.addWidget(label("渲染诊断信息", "cardTitle"))
+
+        diag_row = QHBoxLayout()
+        diag_row.setSpacing(8)
+        self.diag_lab = label("", "fileSub", wrap=True)
+        diag_row.addWidget(self.diag_lab, 1)
+        self.btn_copy_diag = button("📋 复制诊断信息", "", self._copy_diag)
+        diag_row.addWidget(self.btn_copy_diag)
+        dl.addLayout(diag_row)
+
+        self.copy_hint = label("", "faint", wrap=True)
+        dl.addWidget(self.copy_hint)
+        lay.addWidget(diag_card)
+
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        foot.addWidget(button("关闭", "primary", self.accept, 80))
+        lay.addLayout(foot)
+
+        self._refresh_diag()
+        if canvas is not None and hasattr(canvas, "diag_updated") and hasattr(canvas.diag_updated, "connect"):
+            try:
+                canvas.diag_updated.connect(self._refresh_diag)
+            except Exception:                           # noqa: BLE001
+                pass
+
+    def _current_diag(self) -> dict:
+        d = getattr(self.canvas, "render_diag", None)
+        return dict(d) if isinstance(d, dict) else {"gpu": "未知", "aa": "未知", "samples": 0}
+
+    def _current_scale(self) -> float:
+        sc = getattr(self.canvas, "_scale", None)
+        if isinstance(sc, (int, float)) and sc > 0:
+            return float(sc)
+        fun = getattr(self.win, "fun", None)
+        if isinstance(fun, dict):
+            try:
+                return float(fun.get("game_scale", 1.0) or 1.0)
+            except (TypeError, ValueError):
+                return 1.0
+        return 1.0
+
+    def _refresh_diag(self, *_args) -> None:
+        self.diag_lab.setText(format_farm_diag_line(self._current_diag()))
+
+    def _on_aa_changed(self, idx: int) -> None:
+        raw = FARM_AA_OPTIONS[idx][0] if 0 <= idx < len(FARM_AA_OPTIONS) else self.aa_combo.currentData()
+        val = clean_farm_aa(raw)
+        label_txt = FARM_AA_OPTIONS[idx][1] if 0 <= idx < len(FARM_AA_OPTIONS) else str(val)
+        if hasattr(self.win, "set_fun") and callable(self.win.set_fun):
+            self.win.set_fun("farm_aa", val)
+        else:
+            fun = getattr(self.win, "fun", None)
+            if isinstance(fun, dict):
+                fun["farm_aa"] = val
+        if hasattr(self.win, "save_account") and callable(self.win.save_account):
+            try:
+                self.win.save_account()
+            except Exception:                           # noqa: BLE001
+                pass
+        self.aa_hint.setText(
+            f"✅ 已保存抗锯齿设置（{label_txt}），重新打开农场后生效。"
+        )
+
+    def diagnostic_text(self) -> str:
+        return format_farm_diag_copy(
+            self._current_diag(),
+            aa_setting=get_farm_aa(self.win),
+            scale=self._current_scale(),
+        )
+
+    def _copy_diag(self) -> None:
+        txt = self.diagnostic_text()
+        try:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(txt)
+        except Exception:                               # noqa: BLE001
+            pass
+        self.copy_hint.setText("✅ 已复制诊断信息到剪贴板，可直接发给开发者排查")
