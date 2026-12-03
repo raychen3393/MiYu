@@ -126,35 +126,36 @@ class FarmV451Tests(unittest.TestCase):
         self.assertAlmostEqual(counts["legendary"] / N, 0.15, delta=0.01)
         self.assertAlmostEqual(counts["mythic"] / N, 0.05, delta=0.01)
 
-        # 2) 人生首颗必出神话
+        # 2) 人生首颗必出神话（常规神话或神秘专属神话）
         cid0, rar0, pity0 = CFG.draw_mystery_crop("newbie", "2026-12-03", 1, player_level=5, total_bought=0, pity_count=0)
         self.assertEqual(rar0, "mythic")
         self.assertTrue(pity0)
-        self.assertIn(cid0, CFG.MYSTERY_POOLS_BY_RARITY["mythic"])
+        self.assertIn(cid0, set(CFG.MYSTERY_POOLS_BY_RARITY["mythic"]) | set(CFG.MYSTERY_EXCLUSIVE_BY_RARITY["mythic"]))
 
-        # 3) 连续 15 颗未出神话，第 16 颗必出神话；且保底计数存档往返不丢
+        # 3) 连续 MYSTERY_SEED_PITY_LIMIT 颗未出神话，下一颗必出神话；且保底计数存档往返不丢
+        pity_lim = CFG.MYSTERY_SEED_PITY_LIMIT
         t0 = _ts(2026, 12, 3, 9)
-        m = FarmModel({"v": 2, "level": 6, "gold": 100_000, "ms_total": 1, "ms_pity": 14, "last_ts": t0}, now=t0)
-        # 先找一个不会自然抽中神话的 (player_id, day, seq=1) 验证 pity 从 14 → 15
+        m = FarmModel({"v": 2, "level": 6, "gold": 100_000, "ms_total": 1, "ms_pity": pity_lim - 1, "last_ts": t0}, now=t0)
+        # 先找一个不会自然抽中神话的 (player_id, day, seq=1) 验证 pity 达到上限
         pid = "pity_tester"
         for k in range(50):
             cand = f"pity_tester_{k}"
-            _, r_chk, _ = CFG.draw_mystery_crop(cand, "2026-12-03", 1, player_level=6, total_bought=1, pity_count=14)
+            _, r_chk, _ = CFG.draw_mystery_crop(cand, "2026-12-03", 1, player_level=6, total_bought=1, pity_count=pity_lim - 1)
             if r_chk != "mythic":
                 pid = cand
                 break
         ok_a, _, sa = m.buy_mystery_seed(pid, now=t0)
         self.assertTrue(ok_a)
         self.assertNotEqual(sa["rarity"], "mythic")
-        self.assertEqual(m.mystery_pity, 15)
+        self.assertEqual(m.mystery_pity, pity_lim)
 
-        # 存盘再读回，保底计数 15 完整保留
+        # 存盘再读回，保底计数完整保留
         saved = m.to_dict(now=t0)
         m2 = FarmModel(saved, now=t0 + 60)
-        self.assertEqual(m2.mystery_pity, 15)
+        self.assertEqual(m2.mystery_pity, pity_lim)
         self.assertEqual(m2.mystery_total_bought, 2)
 
-        # 第 16 颗（pity == 15）必出神话，且出神话后保底归零
+        # 下一颗（pity == pity_lim）必出神话，且出神话后保底归零
         ok_b, _, sb = m2.buy_mystery_seed(pid, now=t0 + 60)
         self.assertTrue(ok_b)
         self.assertEqual(sb["rarity"], "mythic")
@@ -162,13 +163,12 @@ class FarmV451Tests(unittest.TestCase):
         self.assertEqual(m2.mystery_pity, 0)
 
     def test_mystery_harvest_scaled_1_3x_independent_of_crop_and_no_normal_inv(self):
-        # 比较同档位同时长（20m standard）但原价天差地别的两种作物：grape (Lv.25 史诗) vs clover_gold (Lv.30 神话) vs peach (Lv.35 传说)
+        # 比较同档位同时长（20m standard）的三种作物：4.5.4 普通收获进 ~ms 仓库、不直接给金币，经验仍按当前等级 ×1.3 且与原作物无关
         lv = 7
         t0 = _ts(2026, 12, 4, 10)
-        results = []
+        xp_results = []
         for cid in ("grape", "clover_gold", "peach"):
             stats = CFG.mystery_scaled_stats(cid, lv)
-            # 固定 RNG 让存活且为普通收获（0.5 < survival 0.75 且普通土巨型 0%）
             m = FarmModel({"v": 2, "level": lv, "gold": 50_000, "last_ts": t0}, now=t0, rng=random.Random(1))
             m.achievements = {a[0]: "2026-12-01" for a in CFG.FARM_ACHIEVEMENTS}
             m.rng = type("_FixedRng", (), {"random": lambda self: 0.5, "choice": lambda self, s: s[0]})()
@@ -183,23 +183,22 @@ class FarmV451Tests(unittest.TestCase):
             xp_before = m.total_xp
             ok_h, msg_h, info = m.harvest(0, now=t0 + 7200)
             self.assertTrue(ok_h, msg_h)
-            # 仓库里绝对不能出现原作物编号！
+            # 仓库用 ~ms 单独编号存放，不混入普通编号
             self.assertNotIn(cid, m.normal_inv)
+            self.assertEqual(m.normal_inv.get(f"{cid}~ms"), CFG.NORMAL_HARVEST_QTY)
             self.assertEqual(m.mastery_counts.get(cid, 0), 0)
-            # 金币和经验精确等于当前等级公式 × 1.3
-            self.assertEqual(info["gold"], stats["harvest_gold"])
-            self.assertEqual(m.gold - gold_before, stats["harvest_gold"])
+            self.assertEqual(m.gold, gold_before)
             self.assertEqual(info["xp"], stats["xp"])
             self.assertEqual(m.total_xp - xp_before, stats["xp"])
-            results.append((info["gold"], info["xp"]))
+            xp_results.append(info["xp"])
 
-        # 三种不同等级/稀有度的同档位同时长作物，收获金币与经验 100% 相同（与开出的是哪种作物无关）
-        self.assertEqual(results[0], results[1])
-        self.assertEqual(results[1], results[2])
+        # 三种不同等级/稀有度的同档位同时长作物，收获经验 100% 相同（与开出的是哪种作物无关）
+        self.assertEqual(xp_results[0], xp_results[1])
+        self.assertEqual(xp_results[1], xp_results[2])
 
     def test_steal_mystery_plot_new_and_legacy_peer(self):
         t0 = _ts(2026, 12, 4, 10)
-        # Lv.6 主人种下一颗神秘银河星辰果（原单价高，Lv.6 折算单价低）
+        # Lv.6 主人种下一颗神秘银河星辰果
         host = FarmModel({"v": 2, "level": 6, "gold": 50_000, "last_ts": t0}, now=t0)
         host.rng = type("_FixedRng", (), {"random": lambda self: 0.5, "choice": lambda self, s: s[0]})()
         stats = CFG.mystery_scaled_stats("galaxy_fruit", 6)
@@ -221,34 +220,34 @@ class FarmV451Tests(unittest.TestCase):
         p0_old = next(pl for pl in snap_old["plots"] if pl["i"] == 0)
         self.assertFalse(p0_old["can"])
 
-        # 2) 新版视角（带 maxp=25）：神秘地块可偷 can=True
+        # 2) 新版视角（带 maxp=25）：成熟神秘地块可偷 can=True
         net.on_message("peer_new", P2P.EV_SNAP_REQ, {"pv": 1, "maxp": 25}, now=t_mat, mono=100.0)
         snap_new = [p for pid, ev, p in ad.sent if pid == "peer_new" and ev == P2P.EV_SNAP_RESP][-1]
         p0_new = next(pl for pl in snap_new["plots"] if pl["i"] == 0)
         self.assertTrue(p0_new["can"])
         self.assertTrue(p0_new.get("ms"))
 
-        # 3) 新版偷菜：主人回包带折算 value，偷菜者按 value 直接入账金币（不进 normal_inv）
+        # 3) 4.5.4：成熟神秘地块被偷，偷菜者看到并得到揭晓后的作物，按原作物正常价格结算（与偷正常作物一致）
         host.rng = type("_NoCatchRng", (), {"random": lambda self: 0.99, "choice": lambda self, s: s[0]})()
         resp = host.handle_steal_request("thief1", "小偷", 0, guard_pet={"level": 1}, now=t_mat)
         self.assertTrue(resp["ok"])
         self.assertTrue(resp.get("mystery"))
-        self.assertEqual(resp["value"], stats["unit_price"])
+        orig_price = CFG.CROP_BY_ID["galaxy_fruit"].unit_price
+        self.assertEqual(resp["value"], orig_price)
 
         thief = FarmModel({"v": 2, "level": 5, "gold": 1_000, "last_ts": t_mat}, now=t_mat)
         thief.reserve_request("steal", "host1", 0, now=t_mat)
-        g0 = thief.gold
         out = thief.apply_steal_response("host1", "主人", resp, now=t_mat)
         self.assertTrue(out["ok"])
-        self.assertEqual(thief.gold - g0, stats["unit_price"])
-        self.assertNotIn("galaxy_fruit", thief.normal_inv)
+        self.assertEqual(out["value"], orig_price)
+        self.assertEqual(thief.normal_inv.get("galaxy_fruit"), 1)
 
-        # 4) 恶意回包夸大 value → 偷菜者用本机原价封顶
+        # 4) 恶意回包夸大露珠 value → 偷菜者仍用本机原价封顶
         thief.reserve_request("steal", "host1", 1, now=t_mat)
         g1 = thief.gold
-        forged = dict(resp, plot=1, value=999_999)
+        forged = dict(resp, plot=1, kind="dew", value=999_999)
         thief.apply_steal_response("host1", "主人", forged, now=t_mat)
-        self.assertEqual(thief.gold - g1, CFG.CROP_BY_ID["galaxy_fruit"].unit_price)
+        self.assertEqual(thief.gold - g1, orig_price)
 
     def test_normal_soil_mystery_crop_zero_giant_rate(self):
         # 哪怕在甘露日（giant_bonus=+0.05）且 RNG 总是极小值 0.0001，普通土种神秘作物巨型率仍严格为 0%！
@@ -299,7 +298,8 @@ class FarmV451Tests(unittest.TestCase):
         self.assertNotIn("galaxy_fruit", m.normal_inv)
         item = info["item"]
         self.assertTrue(item.get("mystery"))
-        expected_base = stats["unit_price"] * CFG.NORMAL_HARVEST_QTY * CFG.GIANT_VALUE_MULT
+        cr_gal = CFG.CROP_BY_ID["galaxy_fruit"]
+        expected_base = int(round(cr_gal.unit_price * CFG.NORMAL_HARVEST_QTY * CFG.giant_mult("fertile")))
         self.assertEqual(item["base_value"], expected_base)
 
         # 放入展览馆：记录真实作物 ID 与 giant 体型
@@ -309,11 +309,11 @@ class FarmV451Tests(unittest.TestCase):
         self.assertEqual(m.gallery[0]["size"], "giant")
         self.assertTrue(m.gallery[0].get("mystery"))
 
-        # 撤展回仓库后卖出，严格按折算 base_value 入账（不吃当日行情/熟练度）
+        # 撤展回仓库后卖出，按原作物巨型正常价格 + 当日行情入账
         ok_r, _ = m.remove_exhibit(item["uid"], now=t0 + 10_020)
         self.assertTrue(ok_r)
         sold = m.sell_special(item["uid"], day="2026-12-04", now=t0 + 10_030)
-        self.assertEqual(sold, expected_base)
+        self.assertEqual(sold, int(round(expected_base * m.price_multiplier("galaxy_fruit", "2026-12-04"))))
 
     def test_weekly_2026_to_2028_golden_unchanged(self):
         fixture_path = os.path.join(ROOT, "tests", "fixtures", "weekly_baseline_445.json")

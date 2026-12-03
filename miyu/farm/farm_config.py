@@ -436,7 +436,44 @@ FESTIVAL_CROPS: tuple[CropSpec, ...] = (
 
 PERMANENT_CROPS: tuple[CropSpec, ...] = BASE_CROPS + OVERNIGHT_CROPS
 ALL_CROPS: tuple[CropSpec, ...] = PERMANENT_CROPS + WEEKLY_POOL_CROPS + FESTIVAL_CROPS
-CROP_BY_ID: dict[str, CropSpec] = {c.id: c for c in ALL_CROPS}
+
+# 4.5.4：8 种神秘专属植物（仅能从神秘种子盲盒开出，不进 BASE_CROPS / 周轮换池 / 合作订单，但可由 CROP_BY_ID 查询）
+# 参照等级：稀有 Lv.12 / 史诗 Lv.20 / 传说 Lv.30 / 神话 Lv.38，时长统一标准档（20 分钟），按 _mk_crop 公式定价
+MYSTERY_CROPS: tuple[CropSpec, ...] = (
+    _mk_crop("marshmallow_shroom", "棉花糖蘑菇", "🍬", "rare",      12, "fertile",   "standard", 20.0,  6.52, 2.66, "#FFA6C9", "#FFEEF6", "round",   pool="mystery"),
+    _mk_crop("bubble_lily",        "泡泡铃兰",   "🫧", "rare",      12, "fertile",   "standard", 20.0,  6.52, 2.66, "#F7FBFF", "#52C46B", "flower",  pool="mystery"),
+    _mk_crop("windchime_gourd",    "风铃葫芦",   "🎐", "epic",      20, "black",     "standard", 20.0,  7.80, 3.30, "#F5BE4F", "#55B85C", "cluster", pool="mystery"),
+    _mk_crop("catpaw_berry",       "猫爪莓",     "🐾", "epic",      20, "black",     "standard", 20.0,  7.80, 3.30, "#FF7DA8", "#45B357", "berry",   pool="mystery"),
+    _mk_crop("hourglass_flower",   "时光沙漏花", "⏳", "legendary", 30, "gold",      "standard", 20.0,  9.50, 4.20, "#FFBE55", "#3B8F5C", "flower",  pool="mystery"),
+    _mk_crop("balloon_fruit",      "气球果",     "🎈", "legendary", 30, "gold",      "standard", 20.0,  9.50, 4.20, "#FF7EB6", "#48B860", "cluster", pool="mystery"),
+    _mk_crop("firework_cactus",    "烟花仙人掌", "🎆", "mythic",    38, "starlight", "standard", 20.0, 10.80, 4.88, "#56C26E", "#FF5A6E", "ear",     pool="mystery"),
+    _mk_crop("moon_rabbit",        "月兔果",     "🌙", "mythic",    38, "starlight", "standard", 20.0, 10.80, 4.88, "#FFE89E", "#DCE6F5", "flower",  pool="mystery"),
+)
+MYSTERY_CROP_IDS: frozenset[str] = frozenset(c.id for c in MYSTERY_CROPS)
+CROP_BY_ID: dict[str, CropSpec] = {c.id: c for c in (ALL_CROPS + MYSTERY_CROPS)}
+
+# 4.5.4：神秘作物仓库后缀、农场展台与神秘图鉴集齐称号
+MYSTERY_INV_SUFFIX = "~ms"
+FARM_SHOWCASE_SLOTS = 3
+MYSTERY_CODEX_TITLE = "神秘园丁"
+
+
+def is_mystery_inv_key(key: str) -> bool:
+    return isinstance(key, str) and key.endswith(MYSTERY_INV_SUFFIX) and key[:-len(MYSTERY_INV_SUFFIX)] in CROP_BY_ID
+
+
+def is_valid_normal_inv_key(key: str) -> bool:
+    return isinstance(key, str) and (key in CROP_BY_ID or is_mystery_inv_key(key))
+
+
+def base_crop_id(key: str) -> str:
+    if isinstance(key, str) and key.endswith(MYSTERY_INV_SUFFIX):
+        return key[:-len(MYSTERY_INV_SUFFIX)]
+    return str(key or "")
+
+
+def mystery_inv_key(crop_id: str) -> str:
+    return f"{crop_id}{MYSTERY_INV_SUFFIX}"
 
 # 2026~2035 年农历节日精准公历日期表（正月初一春节 / 正月十五元宵 / 五月初五端午 / 八月十五中秋）
 # 开放窗口：节日当天前 3 天 ~ 后 7 天（春节延长至前 5 天 ~ 后 10 天）
@@ -769,11 +806,12 @@ def expected_profit_per_plot(crop_id: str, soil_id: str, *, giant_bonus: float =
     return surv * v0 * (1.0 + giant_mult(soil_id) * g_rate) - crop.seed_price - rent - fert
 
 
-# ---------------------------------------------------------------- 4.5.1 神秘种子盲盒（Lv.5 解锁，每日限 2 颗）
+# ---------------------------------------------------------------- 4.5.1 / 4.5.4 神秘种子盲盒（Lv.5 解锁，每日限 2 颗）
 MYSTERY_SEED_UNLOCK_LV = 5
 MYSTERY_SEED_DAILY_LIMIT = 2
-MYSTERY_SEED_PITY_LIMIT = 15            # 连续 15 颗未出神话，第 16 颗必出神话（人生首颗必出神话）
-MYSTERY_REWARD_MULT = 1.3               # 收获金币与经验在当前等级公式基础上 ×1.3
+MYSTERY_SEED_PITY_LIMIT = 9             # 4.5.4：连续 9 颗未出神话，第 10 颗必出神话（每日 2 颗 ≈ 5 天保底一次；人生首颗仍必出神话）
+MYSTERY_REWARD_MULT = 1.3               # 收获经验在当前等级公式基础上 ×1.3（4.5.4 卖价改为按原作物正常价格 + 行情出售）
+MYSTERY_EXCLUSIVE_CHANCE = 0.30         # 4.5.4：抽到各品质时 30% 机会开出该品质的神秘专属植物（未开出过的优先）
 MYSTERY_RARITY_WEIGHTS: tuple[tuple[str, int], ...] = (
     ("rare", 50),
     ("epic", 30),
@@ -834,11 +872,17 @@ MYSTERY_POOLS_BY_RARITY: dict[str, tuple[str, ...]] = {
     rar: tuple(c.id for c in (PERMANENT_CROPS + WEEKLY_POOL_CROPS) if c.rarity == rar)
     for rar, _w in MYSTERY_RARITY_WEIGHTS
 }
+MYSTERY_EXCLUSIVE_BY_RARITY: dict[str, tuple[str, ...]] = {
+    rar: tuple(c.id for c in MYSTERY_CROPS if c.rarity == rar)
+    for rar, _w in MYSTERY_RARITY_WEIGHTS
+}
 
 
 def draw_mystery_crop(player_id: str, day: str, seq: int, *, player_level: int,
-                      total_bought: int, pity_count: int) -> tuple[str, str, bool]:
+                      total_bought: int, pity_count: int,
+                      owned_mystery_crops: set[str] | frozenset[str] | tuple[str, ...] | list[str] | None = None) -> tuple[str, str, bool]:
     """确定性抽取神秘种子作物（独立 Random，绝不触碰周精选 / 合作订单 RNG）。
+    4.5.4：抽到各品质时 30% 机会开出该品质的神秘专属植物（未开出过的优先），70% 照旧从普通池抽（未解锁优先）。
     返回 (crop_id, rarity, was_pity)。
     """
     rng = random.Random(f"{player_id}|{day}|{int(seq)}")
@@ -854,6 +898,13 @@ def draw_mystery_crop(player_id: str, day: str, seq: int, *, player_level: int,
             if roll < acc:
                 rarity = rar
                 break
+
+    excl_pool = MYSTERY_EXCLUSIVE_BY_RARITY.get(rarity, ())
+    if excl_pool and rng.random() < MYSTERY_EXCLUSIVE_CHANCE:
+        owned = set(owned_mystery_crops) if owned_mystery_crops else set()
+        unowned = tuple(cid for cid in excl_pool if cid not in owned)
+        chosen_excl = unowned if unowned else excl_pool
+        return rng.choice(chosen_excl), rarity, is_pity
 
     pool = MYSTERY_POOLS_BY_RARITY[rarity]
     lv = max(1, min(FARM_MAX_LEVEL, int(player_level or 1)))

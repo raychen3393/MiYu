@@ -188,7 +188,7 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
             fc = CFG.daily_forecast(day_str)
             flush_inv = (idx_s == len(day_sched) - 1) or (idx_s % 4 == 0)
             for cid in list(fm.normal_inv.keys()):
-                if fc["market"].get(cid, 1.0) >= 1.0 or flush_inv:
+                if fc["market"].get(CFG.base_crop_id(cid), 1.0) >= 1.0 or flush_inv:
                     sold_g = fm.sell_normal(cid, day=day_str)
                     if day_idx <= 30:
                         sell_30d += sold_g

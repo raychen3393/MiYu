@@ -462,8 +462,12 @@ class FarmP2PService:
         self.adapter.send_to_peer(peer_id, EV_WATER_RESP, resp)
         if resp.get("ok"):
             self.adapter.save_farm_debounced()
-            cr = CFG.CROP_BY_ID.get(resp.get("crop", ""))
-            cname = f"{cr.ico}{cr.name}" if cr else "作物"
+            cid_w = resp.get("crop", "")
+            if cid_w == "mystery":
+                cname = "🎁 神秘植株"
+            else:
+                cr = CFG.CROP_BY_ID.get(cid_w)
+                cname = f"{cr.ico}{cr.name}" if cr else "作物"
             self.adapter.notify_chat("watered", f"💧 {peer_nick} 帮你给 {cname} 浇了水，加速 {int(round(resp.get('saved_s', 0)))} 秒！")
             self.adapter.on_ui_event("host_watered", {**resp, "helper_id": peer_id, "helper_nick": peer_nick})
         return resp

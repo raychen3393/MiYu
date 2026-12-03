@@ -21,6 +21,8 @@ const popLayer = $('pops');
 const tip = $('tip');
 const quick = $('quick');
 const guardTag = $('guard');
+const revealGlow = $('revealGlow');
+const revealToast = $('revealToast');
 
 window.addEventListener('error', (ev) => send({ t: 'error', msg: String(ev.message || ev.error || 'error') }));
 
@@ -62,9 +64,9 @@ const labelLayer = $('labels');
 const FOV = 30;
 const VIEWS = {
   farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 2.6,
-    far: 1.4, farTarget: new THREE.Vector3(0, 0.35, -0.95) },   // 往外最多再拉 1.4 倍，同时往后挪，房子风车整个进画面
+    far: 1.72, farTarget: new THREE.Vector3(0, 0.35, -0.25) },   // 4.5.4：拉到最远时整座浮岛（上方房子 + 下方前沿/池塘/木牌/围栏）全入画，默认 52° 视角不变
   farm5: { target: new THREE.Vector3(0, 0.35, 0.52), elev: 52, az: CAM_AZIMUTH * 0.8, r: 4.45, near: 0.45, pan: 3.6,
-    far: 1.55, farTarget: new THREE.Vector3(0, 0.35, -1.15) }, // 5×5 大浮岛扩建视角（4.5.0）
+    far: 1.88, farTarget: new THREE.Vector3(0, 0.35, -0.18) },   // 5×5 大浮岛扩建最远视角（4.5.4）
   gallery: { target: new THREE.Vector3(0, 1.0, 0.1), elev: 24, az: 0.22, r: 6.6, near: 0.5, pan: 3.0 },
 };
 let view = 'farm';
@@ -168,6 +170,18 @@ function pick(ev) {
   }
   return -1;
 }
+function pickShowcase(ev) {
+  if (view !== 'farm' || !world.showcaseHitboxes) return -1;
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hits = ray.intersectObjects(world.showcaseHitboxes, false);
+  for (const h of hits) {
+    if (h.object.parent && h.object.parent.visible && h.object.userData.showcase >= 0) return h.object.userData.showcase;
+  }
+  return -1;
+}
+let hoverShowcase = -1;
 function setHover(i) {
   if (i === hover) return;
   hover = i;
@@ -175,11 +189,13 @@ function setHover(i) {
   send({ t: 'hover', i });
 }
 canvas.addEventListener('pointermove', (ev) => {
-  setHover(pick(ev));
-  canvas.style.cursor = hover >= 0 ? 'pointer' : (fcam.canPan ? 'grab' : 'default');
+  const p = pick(ev);
+  setHover(p);
+  hoverShowcase = p >= 0 ? -1 : pickShowcase(ev);
+  canvas.style.cursor = (hover >= 0 || hoverShowcase >= 0) ? 'pointer' : (fcam.canPan ? 'grab' : 'default');
   poke();
 });
-canvas.addEventListener('pointerleave', () => setHover(-1));
+canvas.addEventListener('pointerleave', () => { setHover(-1); hoverShowcase = -1; });
 canvas.addEventListener('pointerdown', (ev) => { downAt = { x: ev.clientX, y: ev.clientY }; poke(); });
 canvas.addEventListener('pointerup', (ev) => {
   if (!downAt) return;
@@ -187,9 +203,11 @@ canvas.addEventListener('pointerup', (ev) => {
   downAt = null;
   if (moved > 6 || fcam.dragged > 6 || ev.button !== 0) return;
   const i = pick(ev);
-  if (i >= 0) send({ t: 'click', i });
+  if (i >= 0) { send({ t: 'click', i }); return; }
+  const sc = pickShowcase(ev);
+  if (sc >= 0) send({ t: 'showcase_click', i: sc });
 });
-canvas.addEventListener('dblclick', (ev) => { if (pick(ev) < 0) { fcam.reset(); poke(); } });
+canvas.addEventListener('dblclick', (ev) => { if (pick(ev) < 0 && pickShowcase(ev) < 0) { fcam.reset(); poke(); } });
 quick.addEventListener('click', () => {
   const act = quick.dataset.act || '';
   if (act && !quick.disabled) send({ t: 'quick', act });
@@ -309,6 +327,7 @@ function renderOnce(now) {
   stage.style.setProperty('--sky-a', sky[0]);
   stage.style.setProperty('--sky-b', sky[1]);
   stage.classList.toggle('night', world.night);
+  if (revealGlow) revealGlow.style.opacity = (view === 'farm' ? Math.min(0.45, (world.revealGlow || 0) * 0.45) : 0).toFixed(3);
   syncOverlays();
   return active;
 }
@@ -340,7 +359,7 @@ window.MIYU3D = {
       }
     }
     applyChrome(state);
-    if (!paused && !raf && !timer) frame(performance.now());
+    if (!paused) poke();
     if (!readySent) {
       readySent = true;
       renderOnce(performance.now());
@@ -355,6 +374,18 @@ window.MIYU3D = {
   },
   fx(e) { world.fx(t, e || {}); poke(); },
   chase(e) { world.chase(t, e || {}); poke(); },
+  reveal(e) {
+    const info = e || {};
+    world.reveal(t, info);
+    if (revealToast && info.name) {
+      const tier = ['rare', 'epic', 'legendary', 'mythic'].includes(info.tier) ? info.tier : 'rare';
+      revealToast.textContent = `🎉 神秘种子开出了 ${info.ico || '🎁'}${info.name}！`;
+      revealToast.className = `show t-${tier}`;
+      clearTimeout(revealToast._tid);
+      revealToast._tid = setTimeout(() => { revealToast.className = ''; }, tier === 'mythic' ? 3600 : 2800);
+    }
+    poke();
+  },
   setMode(mode) {
     if (mode === 'paused') {
       paused = true;

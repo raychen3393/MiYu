@@ -2,7 +2,7 @@
 // 场景是时间 t 的纯函数：动作都记录为「事件 + 起始时刻」，任意时刻都能冻结、重放、截图比对。
 import * as THREE from 'three';
 import { CAM_DIR, TAU, rand } from './kit.js';
-import { CROP_BY_ID, buildCrop, animateCrop, normalizeVariant } from './crops.js';
+import { CROP_BY_ID, MYSTERY_HIDDEN_SPEC, isMysteryCropId, buildCrop, animateCrop, normalizeVariant } from './crops.js';
 import { SOILS, plotCenter, fieldHalf, pitchFor, FIELD, MOUND_TOP, buildFieldBed, buildMound } from './props.js';
 import { buildPet, animatePet, SPECIES } from './pets.js';
 import { createSky, gameHour, dewRainLevel } from './sky.js';
@@ -10,6 +10,7 @@ import { buildEstate, tierOf } from './estate.js';
 import { buildIsland, EXPAND_SX, EXPAND_SZ } from './island.js';
 import { createAmbient } from './ambient.js';
 import { createGallery } from './gallery.js';
+import { createRevealFX } from './reveal-fx.js';
 
 // ---------------------------------------------------------------- 路径工具（按距离采样，朝向前后看）
 export function makePath(points, speed, tStart) {
@@ -102,7 +103,148 @@ export function createWorld(K, look, opts = {}) {
     }
     slots[slot] = g ? addDecor(g, x, z, ry) : null;
   };
-  const cur = { estateKey: '', dim: 0, expanded: false, hasAnimDecors: false, pet: '', sign: '', weather: '', S: null };
+  const cur = {
+    estateKey: '', dim: 0, expanded: false, hasAnimDecors: false, hasAnimCrops: false,
+    pet: '', sign: '', weather: '', S: null, revealGlow: 0, showcaseKey: '',
+  };
+  const revealFx = createRevealFX(K);
+  scene.add(revealFx.root);
+  let revealT0 = -99;
+
+  // ---------------------------------------------------------------- 4.5.4 农场展台（最多 3 个，软陶石台 + 玻璃罩，零真光源）
+  const SHOWCASE_SLOTS = 3;
+  const showcaseRoot = new THREE.Group();
+  scene.add(showcaseRoot);
+  const showcaseHitboxes = [];
+  const showcaseSlots = [];
+  const scHitM = new THREE.MeshBasicMaterial({ visible: false });
+  scHitM.userData.outlineParameters = { visible: false };
+  const scStone = K.toon(0xe6dfd3, { roughness: 0.62 });
+  const scStoneDark = K.toon(0xc8bfb0, { roughness: 0.68 });
+  const scVelvet = K.toon(0x842b3c, { roughness: 0.9, noBrush: true });
+  const scRimBronze = K.toon(0xd8b16a, { metalness: 0.72, roughness: 0.3, noBrush: true });
+  const scRimGold = K.toon(0xffd24c, { metalness: 0.92, roughness: 0.18, emissive: 0x8f5b00, emissiveIntensity: 0.22, noBrush: true });
+  const scDomeNormal = new THREE.MeshPhysicalMaterial({
+    color: 0xe8f7ff, roughness: 0.05, metalness: 0.05, clearcoat: 1.0, clearcoatRoughness: 0.05,
+    transparent: true, opacity: 0.22, depthWrite: false, envMapIntensity: 1.5,
+  });
+  scDomeNormal.userData.outlineParameters = { visible: false };
+  const scDomeGold = new THREE.MeshPhysicalMaterial({
+    color: 0xfff3c4, roughness: 0.05, metalness: 0.12, clearcoat: 1.0, clearcoatRoughness: 0.04,
+    emissive: new THREE.Color(0xffc940), emissiveIntensity: 0.14,
+    transparent: true, opacity: 0.26, depthWrite: false, envMapIntensity: 1.75,
+  });
+  scDomeGold.userData.outlineParameters = { visible: false };
+  const scMsBoxM = K.toon(0xff6b9d, { emissive: 0xff8fab, emissiveIntensity: 0.18, noBrush: true });
+  const scMsRibM = K.toon(0xffd43b, { emissive: 0xffcf52, emissiveIntensity: 0.25, noBrush: true });
+
+  function showcasePos(i, expanded) {
+    const sx = expanded ? EXPAND_SX : 1;
+    const zBase = expanded ? -3.12 : -2.56;
+    const xs = [-1.05 * sx, 0, 1.05 * sx];
+    const zs = [zBase, zBase - 0.08, zBase];
+    return new THREE.Vector3(xs[i] || 0, 0, zs[i] || zBase);
+  }
+
+  for (let i = 0; i < SHOWCASE_SLOTS; i++) {
+    const g = new THREE.Group();
+    g.visible = false;
+    showcaseRoot.add(g);
+    const hb = new THREE.Mesh(K.cyl(0.42, 0.44, 1.35, 10), scHitM);
+    hb.position.y = 0.68;
+    hb.userData.showcase = i;
+    g.add(hb);
+    showcaseHitboxes.push(hb);
+    showcaseSlots.push({ idx: i, group: g, hit: hb, body: null, crop: null, glowMat: null, item: null, topY: 1.25 });
+  }
+
+  function rebuildShowcases(list, goldMode, expanded) {
+    const arr = Array.isArray(list) ? list.slice(0, SHOWCASE_SLOTS) : [];
+    const key = `${expanded ? 1 : 0}|${goldMode ? 1 : 0}|` + arr.map(e => `${e.crop}:${e.size}:${(e.traits || []).join(',')}:${e.mystery ? 1 : 0}`).join(';');
+    if (key === cur.showcaseKey) return;
+    cur.showcaseKey = key;
+
+    for (let i = 0; i < SHOWCASE_SLOTS; i++) {
+      const slot = showcaseSlots[i];
+      if (slot.body) { slot.group.remove(slot.body); slot.body = null; }
+      slot.crop = null;
+      slot.glowMat = null;
+      const item = arr[i];
+      slot.item = item || null;
+      const spec = item && CROP_BY_ID[item.crop];
+      if (!spec) {
+        slot.group.visible = false;
+        slot.hit.userData.showcase = -1;
+        continue;
+      }
+      slot.group.visible = true;
+      slot.hit.userData.showcase = i;
+      slot.group.position.copy(showcasePos(i, expanded));
+
+      const body = new THREE.Group();
+      const rimM = goldMode ? scRimGold : scRimBronze;
+      const domeM = goldMode ? scDomeGold : scDomeNormal;
+      const isGiant = item.size === 'giant';
+      const traits = Array.isArray(item.traits) ? item.traits.slice(0, 2) : [];
+
+      // 软陶小石台底座 + 丝绒托垫 + 夜间微光环（零真光源）
+      body.add(K.mesh(K.cyl(0.36, 0.41, 0.1, 18), scStoneDark, 0, 0.05, 0));
+      body.add(K.mesh(K.cyl(0.30, 0.34, 0.34, 18), scStone, 0, 0.27, 0));
+      body.add(K.mesh(K.cyl(0.35, 0.35, 0.05, 20), rimM, 0, 0.46, 0));
+      body.add(K.mesh(K.cyl(0.28, 0.28, 0.03, 18), scVelvet, 0, 0.495, 0));
+      const glowMat = K.toon(goldMode ? 0xffe066 : 0xfff0c2, {
+        emissive: goldMode ? 0xffc933 : 0xffe08a, emissiveIntensity: 0.12, noBrush: true,
+      }).clone();
+      body.add(K.mesh(K.tor(0.315, 0.016, 22), glowMat, 0, 0.49, 0, { r: [Math.PI / 2, 0, 0], shadow: false }));
+      slot.glowMat = glowMat;
+
+      // 展品 3D 模型
+      const crop = buildCrop(K, spec, { stage: 3, size: item.size, traits, soilTop: 0x8a6a48, compactFx: true });
+      crop.position.y = 0.51;
+      const rawBox = new THREE.Box3().setFromObject(crop);
+      const rawH = Math.max(0.22, rawBox.max.y - rawBox.min.y);
+      const targetH = isGiant ? 0.64 : 0.48;
+      const sc = Math.min(isGiant ? 0.56 : 0.82, targetH / rawH);
+      crop.scale.setScalar(sc);
+      body.add(crop);
+      slot.crop = crop;
+
+      // 透明玻璃罩（圆柱罩身 + 半球顶盖 + 金属顶钮）
+      const domeR = isGiant ? 0.31 : 0.27;
+      const cylH = isGiant ? 0.52 : 0.38;
+      const domeCyl = new THREE.Mesh(new THREE.CylinderGeometry(domeR, domeR, cylH, 20, 1, true), domeM);
+      domeCyl.position.y = 0.51 + cylH * 0.5;
+      domeCyl.renderOrder = 3;
+      body.add(domeCyl);
+      const domeCap = new THREE.Mesh(new THREE.SphereGeometry(domeR, 20, 12, 0, TAU, 0, Math.PI * 0.5), domeM);
+      domeCap.position.y = 0.51 + cylH;
+      domeCap.renderOrder = 3;
+      body.add(domeCap);
+      const topY = 0.51 + cylH + domeR;
+      body.add(K.mesh(K.tor(domeR + 0.008, 0.014, 20), rimM, 0, 0.51, 0, { r: [Math.PI / 2, 0, 0], shadow: false }));
+      if (goldMode) {
+        body.add(K.mesh(K.tor(domeR * 0.99, 0.011, 20), rimM, 0, 0.51 + cylH, 0, { r: [Math.PI / 2, 0, 0], shadow: false }));
+        body.add(K.mesh(K.octa(0.052), scRimGold, 0, topY + 0.04, 0, { shadow: false }));
+      } else {
+        body.add(K.mesh(K.sph(0.036, 10, 8), rimM, 0, topY + 0.02, 0, { shadow: false }));
+      }
+
+      // 神秘展品带「🎁」软陶礼盒小徽章
+      if (item.mystery) {
+        const mb = new THREE.Group();
+        mb.position.set(0.18, 0.28, 0.29);
+        mb.rotation.y = 0.45;
+        mb.add(K.mesh(K.box(0.11, 0.1, 0.08, 0.018), scMsBoxM, 0, 0, 0, { shadow: false }));
+        mb.add(K.mesh(K.box(0.118, 0.024, 0.024, 0.005), scMsRibM, 0, 0.004, 0.034, { shadow: false }));
+        mb.add(K.mesh(K.box(0.024, 0.106, 0.024, 0.005), scMsRibM, 0, 0, 0.034, { shadow: false }));
+        body.add(mb);
+      }
+
+      slot.topY = topY + 0.12;
+      slot.group.add(body);
+      slot.body = body;
+    }
+  }
 
   // 庄园：农场等级决定房子 / 围栏 / 小路 / 路灯；商店装饰改成按件独立摆件（26 件全开互不顶替）
   let estate = null;
@@ -191,7 +333,7 @@ export function createWorld(K, look, opts = {}) {
       pl.group.add(pl.mound);
       pl.moundKey = mk;
     }
-    const spec = st.crop ? CROP_BY_ID[st.crop] : null;
+    const spec = st.crop === 'mystery' ? MYSTERY_HIDDEN_SPEC : (st.crop ? CROP_BY_ID[st.crop] : null);
     const ck = st.locked || !spec ? '' : `${st.crop}|${st.stage}|${vr.size}|${vr.traits.join(',')}|${!!st.withered}`;
     if (ck !== pl.cropKey) {
       if (pl.crop) pl.group.remove(pl.crop);
@@ -233,12 +375,14 @@ export function createWorld(K, look, opts = {}) {
     const list = Array.isArray(state.plots) ? state.plots : [];
     ensurePlots(list.length);
     const hbScale = pitchFor(dim) / FIELD.pitch;
+    let hasMystery = false;
     list.forEach((p, i) => {
       const pl = plots[i];
       pl.st = p;
       pl.group.position.copy(plotCenter(p.r, p.c, dim));
       pl.hit.scale.set(hbScale, 1, hbScale);
       syncPlot(pl);
+      if (p.crop === 'mystery' || isMysteryCropId(p.crop)) hasMystery = true;
     });
     const d = state.decor || {};
     setEstate(Number.isFinite(+state.level) ? +state.level : 1, d, state.decors, expanded, dim);
@@ -247,6 +391,10 @@ export function createWorld(K, look, opts = {}) {
       cur.galOwner = String(state.galOwner || '我').slice(0, 8);
       if (gallery) gallery.setExhibits(cur.gallery, cur.galOwner);
     }
+    const scList = Array.isArray(state.showcase) ? state.showcase : [];
+    if (scList.some(e => e && isMysteryCropId(e.crop))) hasMystery = true;
+    cur.hasAnimCrops = hasMystery;
+    rebuildShowcases(scList, !!state.showcaseGold, expanded);
     const species = (state.pet && SPECIES[state.pet.species] && state.pet.species !== 'raccoon') ? state.pet.species : 'cat';
     if (species !== cur.pet) setPet(species);
     if ((state.sign || '') !== cur.sign) { cur.sign = state.sign || ''; if (sign) sign.userData.setText(cur.sign); }
@@ -349,6 +497,21 @@ export function createWorld(K, look, opts = {}) {
     if (burst) push({ t0: t, kind: 'burst', pos: top.clone().setY(0.6), color: new THREE.Color(col).getHex(), n: big ? 18 : 10, coins: !!big });
   }
 
+  // 4.5.4：神秘种子成熟揭晓演出（rare / epic / legendary / mythic 4 档分级）
+  function reveal(t, { i = 0, tier = 'rare', name = '', ico = '🎁' } = {}) {
+    const pl = plots[i];
+    const origin = (pl && pl.group.visible) ? pl.group.position.clone().setY(MOUND_TOP) : new THREE.Vector3(0, MOUND_TOP, 0.3);
+    if (pl && pl.group.visible) pl.bounceAt = t;
+    const safeTier = ['rare', 'epic', 'legendary', 'mythic'].includes(tier) ? tier : 'rare';
+    revealFx.root.position.copy(origin);
+    revealT0 = t;
+    revealFx.start(safeTier, pl && pl.crop ? pl.crop : null);
+    const tierCol = { rare: '#74C0FC', epic: '#D0BFFF', legendary: '#FFD43B', mythic: '#FF8FAB' }[safeTier];
+    if (name) {
+      push({ t0: t + 0.45, kind: 'pop', text: `🎉 ${ico}${name}！`, pos: origin.clone().setY(1.35), color: tierCol, big: true });
+    }
+  }
+
   // ---------------------------------------------------------------- 粒子（实例化，纯 t 函数）
   const pM = new THREE.MeshBasicMaterial({ color: 0xffffff });
   pM.userData.outlineParameters = { visible: false };
@@ -436,6 +599,7 @@ export function createWorld(K, look, opts = {}) {
     const ch = S.chase && t >= S.chase.t0 && t <= S.chase.tEnd ? S.chase : null;
     if (S.chase && t > S.chase.tEnd) { S.chase = null; S.patrolT = 0; }
 
+    const nightK = SS ? SS.star : 0;
     const st = S.state;
     const nShow = st && Array.isArray(st.plots) ? st.plots.length : 0;
     for (let i = 0; i < nShow; i++) {
@@ -444,7 +608,7 @@ export function createWorld(K, look, opts = {}) {
       pl.lift += (target - pl.lift) * 0.3;
       pl.group.position.y = pl.lift;
       if (pl.crop) {
-        animateCrop(pl.crop, t, i * 1.37, camera);
+        animateCrop(pl.crop, t, i * 1.37, camera, nightK);
         let s = 1;
         if (ch && ch.ti === i && t >= ch.tA + 0.3) s = 0.82;
         const b = t - pl.bounceAt;
@@ -456,6 +620,28 @@ export function createWorld(K, look, opts = {}) {
           if (o.userData.twinkle != null) o.scale.setScalar(0.6 + 0.6 * (0.5 + 0.5 * Math.sin(t * 3 + o.userData.twinkle * 1.7 + i)));
         });
       }
+    }
+    // 农场展台逐帧微动 + 夜间自发光微光（零真光源）
+    for (let i = 0; i < showcaseSlots.length; i++) {
+      const sl = showcaseSlots[i];
+      if (!sl.group.visible) continue;
+      if (sl.crop) {
+        animateCrop(sl.crop, t, i * 2.1 + 0.6, camera, Math.max(0.18, nightK));
+        sl.crop.rotation.y = Math.sin(t * 0.45 + i * 1.3) * 0.48;
+      }
+      if (sl.glowMat) {
+        sl.glowMat.emissiveIntensity = 0.1 + nightK * 0.95 + 0.06 * Math.sin(t * 2.0 + i);
+      }
+    }
+    if (revealFx.active) {
+      const rFx = revealFx.updateAt(Math.max(0, t - revealT0), camera);
+      cur.revealGlow = rFx.screenGlow || 0;
+      if (rFx.done) {
+        revealFx.stop();
+        cur.revealGlow = 0;
+      }
+    } else {
+      cur.revealGlow = 0;
     }
     if (S.hover >= 0 && S.hover < nShow && !(plots[S.hover].st && plots[S.hover].st.locked)) {
       const g = plots[S.hover].group;
@@ -580,15 +766,17 @@ export function createWorld(K, look, opts = {}) {
   }
 
   function busy(t) {
+    if (revealFx.active) return true;
     if (S.chase && t <= S.chase.tEnd + 0.1) return true;
     return S.events.some(e => t - e.t0 < 1.7 && e.t0 <= t + 0.5);
   }
 
   return {
-    scene, S, hitboxes, apply, update, fx, chase, badgeAnchors, pops, busy,
+    scene, S, hitboxes, showcaseHitboxes, apply, update, fx, reveal, chase, badgeAnchors, pops, busy,
     get petRest() { return !!S.petRest; },
     get petHousePos() { return PET_HOUSE; },
-    get hasAnimDecors() { return !!cur.hasAnimDecors; },
+    get hasAnimDecors() { return !!(cur.hasAnimDecors || cur.hasAnimCrops); },
+    get revealGlow() { return cur.revealGlow || 0; },
     get grid() { return cur.dim || 4; },
     get expanded() { return !!cur.expanded; },
     sky() {

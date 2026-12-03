@@ -121,8 +121,10 @@ class _FarmUnavailable(QWidget):
     """3D 农场暂不可用时的占位提示面板（实现全部画布接口，所有调用安全空操作）。"""
     plot_clicked = Signal(int)
     plot_hovered = Signal(int)
+    showcase_clicked = Signal(int)
     quick_action_clicked = Signal(str)
     retry_requested = Signal()
+    idle_ticked = Signal()
 
     W, H = 680, 436
 
@@ -215,6 +217,9 @@ class _FarmUnavailable(QWidget):
         pass
 
     def trigger_chase_fx(self, guard_species: str, guard_name: str, thief_nick: str, fine: int) -> None:
+        pass
+
+    def trigger_reveal_fx(self, idx: int, tier: str, crop_id: str, name: str, ico: str = "🎁") -> None:
         pass
 
     def update(self, *args) -> None:  # noqa: D401
@@ -315,10 +320,12 @@ class FarmStage3D(QWidget):
     """3D 农场画布容器：内含 WebEngine 视图，失败时原位换成 _FarmUnavailable 提示面板（同一容器、同一缩放）。"""
     plot_clicked = Signal(int)
     plot_hovered = Signal(int)
+    showcase_clicked = Signal(int)
     quick_action_clicked = Signal(str)
     fell_back = Signal(str)
     retry_requested = Signal()
     diag_updated = Signal(dict)
+    idle_ticked = Signal()
 
     W, H = 680, 436
 
@@ -470,6 +477,18 @@ class FarmStage3D(QWidget):
         })
         self._js(f"window.MIYU3D&&MIYU3D.chase({payload})", queue=True)
 
+    def trigger_reveal_fx(self, idx: int, tier: str, crop_id: str, name: str, ico: str = "🎁") -> None:
+        """4.5.4：神秘种子成熟揭晓演出（rare / epic / legendary / mythic 4 档分级）。"""
+        if self._fallback is not None:
+            self._fallback.trigger_reveal_fx(idx, tier, crop_id, name, ico)
+            return
+        safe_tier = tier if tier in ("rare", "epic", "legendary", "mythic") else "rare"
+        payload = dumps_state({
+            "i": int(idx), "tier": safe_tier, "crop": str(crop_id)[:32],
+            "name": str(name)[:24], "ico": str(ico or "🎁")[:4],
+        })
+        self._js(f"window.MIYU3D&&MIYU3D.reveal({payload})", queue=True)
+
     # ------------------------------------------------------------ 内部：状态推送与消息
     def _js(self, code: str, *, queue: bool = False) -> None:
         if self._view is None or self._fallback is not None:
@@ -493,6 +512,7 @@ class FarmStage3D(QWidget):
 
     def _on_idle_tick(self) -> None:
         self.model.check_runtime_clock()
+        self.idle_ticked.emit()
         self._push_state()
 
     def _push_state(self, force: bool = False) -> None:
@@ -552,6 +572,8 @@ class FarmStage3D(QWidget):
                 self.selected_plot = i
                 self.plot_clicked.emit(i)
                 self.update()
+        elif kind == "showcase_click":
+            self.showcase_clicked.emit(msg["i"])
         elif kind == "quick":
             q = quick_action(self.model, self._visit_snap, time.time(), self.model.remaining_daily_steal_total())
             if q and not q["disabled"] and q["act"] == msg["act"]:
@@ -586,6 +608,7 @@ class FarmStage3D(QWidget):
         c.my_pet_info = self._my_pet
         c.plot_clicked.connect(self.plot_clicked.emit)
         c.plot_hovered.connect(self.plot_hovered.emit)
+        c.showcase_clicked.connect(self.showcase_clicked.emit)
         c.quick_action_clicked.connect(self.quick_action_clicked.emit)
         if hasattr(c, "retry_requested") and hasattr(c.retry_requested, "connect"):
             c.retry_requested.connect(self.retry_requested.emit)

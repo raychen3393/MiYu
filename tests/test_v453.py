@@ -304,12 +304,12 @@ class SoilRentAndGiantMultTests(unittest.TestCase):
         self.assertEqual(sold, int(round(123456 * m.price_multiplier("starfruit", "2026-12-03"))))
 
     def test_golden_weekly_and_version_453(self):
-        self.assertEqual(version.VERSION, "4.5.3")
-        top_ver, _date, items = changelog.CHANGELOG[0]
-        self.assertEqual(top_ver, "4.5.3")
+        self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
+        entry = next((items for ver, _date, items in changelog.CHANGELOG if ver == "4.5.3"), None)
+        self.assertIsNotNone(entry)
         self.assertIn(
             "一键帮浇恢复一下浇完；帮浇经验改为按作物经验计算、不再有每日上限；好地降租金，普通收成不再亏本（巨型倍数相应下调）",
-            items,
+            entry,
         )
         # 土地说明同步了新租金与巨型倍数
         self.assertIn("1.0×", CFG.SOIL_BY_ID["gold"].desc)

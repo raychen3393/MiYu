@@ -14,7 +14,7 @@ from . import farm_config as CFG
 # 3D 网页端 → Python 的消息白名单
 BRIDGE_PREFIX = "MIYU3D:"
 QUICK_ACTS = ("harvest", "steal_all", "water_all_friend")
-_MSG_TYPES = ("ready", "error", "lost", "hover", "click", "quick", "wheel")
+_MSG_TYPES = ("ready", "error", "lost", "hover", "click", "showcase_click", "quick", "wheel")
 FARM_AA_MODES: tuple[str, ...] = ("auto", "smaa", "off")
 _ACTIVE_AA_MODES: frozenset[str] = frozenset(("msaa", "smaa", "off"))
 
@@ -87,7 +87,7 @@ def plot_badge(model, idx: int, now: float, visit_snap: dict | None, rem_daily_s
             pub_plot = _pub_by_idx(visit_snap).get(idx, {"i": idx, "st": "empty", "s": "normal"})
         st = str(pub_plot.get("st") or "empty")
         cid = str(pub_plot.get("c") or "")
-        if st == "empty" or cid not in CFG.CROP_BY_ID:
+        if st == "empty" or (cid != "mystery" and cid not in CFG.CROP_BY_ID):
             return None
         oc = str(pub_plot.get("vo") or "normal")
         if st == "mature" and oc != "dead":
@@ -169,7 +169,11 @@ def hover_tip(model, visit_snap: dict | None, idx: int, now: float, rem_daily_st
         pub = next((x for x in (visit_snap.get("plots") or []) if isinstance(x, dict) and x.get("i") == idx), None)
         if not pub or pub.get("st") == "empty":
             return f"#{idx + 1} 好友空地"
-        cr = CFG.CROP_BY_ID.get(pub.get("c", ""))
+        pub_cid = str(pub.get("c") or "")
+        if pub_cid == "mystery" or (pub.get("ms") and pub.get("st") != "mature"):
+            w_hint = " · 点击可💧帮浇(-5%)" if pub.get("can_w") else ""
+            return f"#{idx + 1} 🎁 神秘植株 成长中 · 剩余 {fmt_secs(float(pub.get('rem', 0) or 0))}{w_hint}"
+        cr = CFG.CROP_BY_ID.get(pub_cid)
         cname = f"{cr.ico}{cr.name}" if cr else "作物"
         ms_tag = "🎁神秘 " if pub.get("ms") else ""
         if pub.get("st") == "mature":
@@ -196,12 +200,15 @@ def hover_tip(model, visit_snap: dict | None, idx: int, now: float, rem_daily_st
     giant = int(round((soil.giant_rate + fc["giant_bonus"]) * 100))
     if pl.empty:
         return f"#{pl.idx + 1} 空地 · 下次默认:{soil.name} | 存活 {surv}% · 巨型 {giant}%"
-    cr = CFG.CROP_BY_ID[pl.crop_id]
-    mlv = model.mastery_level(cr.id)
     rem = fmt_secs(pl.remaining_secs(now))
     ft_s = {"normal": "普通肥", "super": "高级肥"}.get(pl.fertilized, "未施肥")
+    if pl.is_mystery_hidden(now):
+        return (f"#{pl.idx + 1} 🎁 神秘植株({rem}) · {soil.name} · 💧{len(pl.watered_stages)}/3 友{len(pl.watered_by)}/2 "
+                f"· {ft_s} · 成熟时揭晓")
+    cr = CFG.CROP_BY_ID[pl.crop_id]
+    mlv = model.mastery_level(cr.id)
     st_s = f" · 已被偷 {pl.stolen_qty}/{CFG.MAX_STOLEN_PER_PLOT} 份" if pl.stolen_qty > 0 else ""
-    ms_s = f"🎁神秘(折算 {pl.mystery_unit_price}💰/份) · " if pl.is_mystery else ""
+    ms_s = "🎁神秘 · " if pl.is_mystery else ""
     return (f"#{pl.idx + 1} {ms_s}{cr.ico}{cr.name}({rem}) · {soil.name} · 💧{len(pl.watered_stages)}/3 友{len(pl.watered_by)}/2 "
             f"· {ft_s} · 熟练Lv.{mlv}{st_s}")
 
@@ -255,12 +262,34 @@ def gallery_state(model, visit_snap: dict | None) -> list[dict]:
         raw = visit_snap.get("gal") if isinstance(visit_snap.get("gal"), list) else []
         for e in raw[:CFG.GALLERY_SLOTS]:
             if isinstance(e, dict) and e.get("c") in CFG.CROP_BY_ID:
-                out.append({"crop": e["c"], "size": "giant" if e.get("z") == "g" else "normal",
-                            "traits": CFG.clean_traits(e.get("t"))})
+                row = {"crop": e["c"], "size": "giant" if e.get("z") == "g" else "normal",
+                       "traits": CFG.clean_traits(e.get("t"))}
+                if e.get("ms"):
+                    row["mystery"] = True
+                out.append(row)
     else:
         for e in model.gallery[:CFG.GALLERY_SLOTS]:
+            row = {"crop": e["crop"], "size": "giant" if e.get("size") == "giant" else "normal",
+                   "traits": CFG.clean_traits(e.get("traits"))}
+            if e.get("mystery"):
+                row["mystery"] = True
+            out.append(row)
+    return out
+
+
+def showcase_state(model, visit_snap: dict | None) -> list[dict]:
+    """农场浮岛展台（最多 3 个，来源为展览馆已展出展品，串门时展示好友的展台）。"""
+    out: list[dict] = []
+    if visit_snap is not None:
+        raw = visit_snap.get("showcase") if isinstance(visit_snap.get("showcase"), list) else []
+        for e in raw[:CFG.FARM_SHOWCASE_SLOTS]:
+            if isinstance(e, dict) and e.get("c") in CFG.CROP_BY_ID:
+                out.append({"crop": e["c"], "size": "giant" if e.get("z") == "g" else "normal",
+                            "traits": CFG.clean_traits(e.get("t")), "mystery": bool(e.get("ms"))})
+    else:
+        for e in model.showcase_exhibits()[:CFG.FARM_SHOWCASE_SLOTS]:
             out.append({"crop": e["crop"], "size": "giant" if e.get("size") == "giant" else "normal",
-                        "traits": CFG.clean_traits(e.get("traits"))})
+                        "traits": CFG.clean_traits(e.get("traits")), "mystery": bool(e.get("mystery"))})
     return out
 
 
@@ -294,11 +323,14 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
             giant_body = bool(pub.get("vg"))
             watered = int(pub.get("wb_n", 0) or 0) > 0
             fert = str(pub.get("ft") or "")
+            is_ms = bool(pub.get("ms")) or cid == "mystery"
+            hidden_ms = is_ms and stage != "mature"
             badge = plot_badge(model, idx, now, visit_snap, rem_daily_steal, pub_plot=pub)
         else:
             pl = model.plots[idx]
             soil = pl.soil if not pl.empty else pl.last_soil
-            cid = pl.crop_id or ""
+            hidden_ms = pl.is_mystery_hidden(now)
+            cid = "mystery" if hidden_ms else (pl.crop_id or "")
             stage = pl.stage(now)
             outcome = pl.outcome
             mutation = pl.mutation
@@ -306,15 +338,22 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
             giant_body = pl.giant_body
             watered = (not pl.empty) and (len(pl.watered_stages) > 0 or len(pl.watered_by) > 0)
             fert = pl.fertilized
+            is_ms = pl.is_mystery
             badge = plot_badge(model, idx, now, None, rem_daily_steal)
         if soil not in CFG.SOIL_BY_ID:
             soil = "normal"
         item["soil"] = soil
-        if cid in CFG.CROP_BY_ID and stage != "empty":
+        if hidden_ms and stage != "empty":
+            st_i = {"seed": 0, "sprout": 1, "growing": 2}.get(stage, 1)
+            item.update({"crop": "mystery", "stage": st_i, "form": "normal", "withered": False,
+                         "size": "normal", "traits": [], "ms": True})
+        elif cid in CFG.CROP_BY_ID and stage != "empty":
             st_i, form, withered, size, traits = _visual(stage, outcome, mutation, mutation2, giant_body)
             if st_i >= 0:
                 item.update({"crop": cid, "stage": st_i, "form": form, "withered": withered,
                              "size": size, "traits": traits})
+                if is_ms:
+                    item["ms"] = True
         item["watered"] = bool(watered)
         item["fert"] = fert if fert in ("normal", "super") else ""
         if badge is not None:
@@ -351,6 +390,8 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
         "level": max(1, min(CFG.FARM_MAX_LEVEL, int((visit_snap or {}).get("level", 1) or 1) if visit_snap is not None else model.level)),
         "gallery": gallery_state(model, visit_snap),
         "galOwner": (str(visit_snap.get("nick") or "好友")[:8] if visit_snap is not None else "我"),
+        "showcase": showcase_state(model, visit_snap),
+        "showcaseGold": bool(visit_snap.get("showcase_gold")) if visit_snap is not None else model.has_golden_showcase(),
         "weather": weather if weather in WEATHER_IDS else "sunny",
         "quick": q,
         "tip": hover_tip(model, visit_snap, hover, now, rem_daily_steal, fc) if hover >= 0 else "",
@@ -383,6 +424,13 @@ def parse_bridge_message(raw: str) -> dict | None:
             return None
         lo = -1 if kind == "hover" else 0
         if not (lo <= i < CFG.MAX_PLOTS):
+            return None
+        return {"t": kind, "i": i}
+    if kind == "showcase_click":
+        i = msg.get("i")
+        if isinstance(i, bool) or not isinstance(i, int):
+            return None
+        if not (0 <= i < CFG.FARM_SHOWCASE_SLOTS):
             return None
         return {"t": kind, "i": i}
     if kind == "quick":

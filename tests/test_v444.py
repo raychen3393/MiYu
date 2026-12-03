@@ -121,7 +121,7 @@ class Look444Tests(unittest.TestCase):
         self.assertIn("elev: 52", embed)                              # 种菜视角：52° 斜俯视
         self.assertIn("fcam.dragged > 6", embed)                      # 平移拖动不会误点地块
         self.assertIn("if (!enabled || ev.ctrlKey) return;", cam)     # Ctrl+滚轮仍交给软件缩放窗口
-        self.assertIn("far: 1.4, farTarget:", embed)                  # 比默认还能再拉远 1.4 倍，房子进画面
+        self.assertRegex(embed, r"far: 1\.\d+, farTarget:")            # 比默认还能再拉远，整座浮岛与房子进画面
         self.assertIn("function centerAt(dist)", cam)
         self.assertNotIn("OrbitControls", _js("preview.js"))
 

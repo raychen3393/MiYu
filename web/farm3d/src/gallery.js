@@ -176,9 +176,21 @@ export function createGallery(K) {
     g.add(K.mesh(K.box(0.64, 0.17, 0.024, 0.005), plaqueM, 0, 0.25, 0.34));
     g.add(plate);
     scene.add(g);
-    slots.push({ g, plate, crop: null, glass: null, key: '', topY: 1.3 });
+    slots.push({ g, plate, crop: null, glass: null, msBadge: null, key: '', topY: 1.3 });
   }
   slots.caseM = caseM;
+  const msBoxM = K.toon(0xff6b9d, { emissive: 0xff8fab, emissiveIntensity: 0.25, noBrush: true });
+  const msRibM = K.toon(0xffd43b, { emissive: 0xffcf52, emissiveIntensity: 0.35, noBrush: true });
+  function buildMysteryCornerMark() {
+    const mg = new THREE.Group();
+    mg.position.set(0.24, 0.59, 0.26);
+    mg.add(K.mesh(K.box(0.085, 0.075, 0.085, 0.014), msBoxM, 0, 0, 0, { shadow: false }));
+    mg.add(K.mesh(K.box(0.092, 0.02, 0.02, 0.004), msRibM, 0, 0.005, 0, { shadow: false }));
+    mg.add(K.mesh(K.box(0.02, 0.02, 0.092, 0.004), msRibM, 0, 0.005, 0, { shadow: false }));
+    mg.add(K.mesh(K.sph(0.018, 6, 4), msRibM, -0.016, 0.048, 0, { shadow: false }));
+    mg.add(K.mesh(K.sph(0.018, 6, 4), msRibM, 0.016, 0.048, 0, { shadow: false }));
+    return mg;
+  }
 
   function buildCase(h) {
     const cg = new THREE.Group();
@@ -201,11 +213,12 @@ export function createGallery(K) {
     title.userData.setText(`${String(owner).slice(0, 8)}的展览馆`);
     slots.forEach((s, i) => {
       const e = list[i];
-      const key = e ? `${e.crop}|${e.size}|${(e.traits || []).join(',')}` : '';
+      const key = e ? `${e.crop}|${e.size}|${(e.traits || []).join(',')}|${e.mystery ? 1 : 0}` : '';
       if (key === s.key) return;
       s.key = key;
       if (s.crop) { s.g.remove(s.crop); s.crop = null; }
       if (s.glass) { s.g.remove(s.glass); s.glass = null; }
+      if (s.msBadge) { s.g.remove(s.msBadge); s.msBadge = null; }
       const spec = e && CROP_BY_ID[e.crop];
       s.label = '';
       s.topY = 1.3;
@@ -231,9 +244,15 @@ export function createGallery(K) {
       } else {
         s.topY = 0.68 + finalH;
       }
+      if (e.mystery) {
+        s.msBadge = buildMysteryCornerMark();
+        s.g.add(s.msBadge);
+      }
       const vn = variantName(e.size, traits);
-      s.label = vn && vn !== '普通' ? vn : '';
-      s.plate.userData.setText(`${spec.name} · ${vn}`.slice(0, 16));
+      const vnTxt = vn && vn !== '普通' ? vn : '';
+      s.label = e.mystery ? (vnTxt ? `🎁 神秘种子 · ${vnTxt}` : '🎁 神秘种子') : vnTxt;
+      const platePrefix = e.mystery ? '🎁 ' : '';
+      s.plate.userData.setText(`${platePrefix}${spec.name} · ${vn}`.slice(0, 16));
     });
   }
 
@@ -241,7 +260,7 @@ export function createGallery(K) {
   function update(t, camera) {
     slots.forEach((s, i) => {
       if (s.crop) {
-        animateCrop(s.crop, t, i * 0.9, camera);
+        animateCrop(s.crop, t, i * 0.9, camera, 0.28);
         s.crop.rotation.y = Math.sin(t * 0.4 + i) * 0.42;
       }
     });

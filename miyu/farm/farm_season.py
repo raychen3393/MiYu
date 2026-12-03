@@ -20,7 +20,11 @@ class SeasonMixin:
     def active_season_title(self, now: float | None = None) -> str:
         t_now = time.time() if now is None else float(now)
         wk = CFG.iso_week_key(_day_from_ts(t_now))
-        return self.season_title if (self.season_title and self.season_title_week == wk) else ""
+        if self.season_title and self.season_title_week == wk:
+            return self.season_title
+        if getattr(self, "mystery_codex_rewarded", False):
+            return CFG.MYSTERY_CODEX_TITLE
+        return ""
 
     def season_entry(self, my_pid: str, my_nick: str, *, now: float | None = None) -> dict:
         t_now = time.time() if now is None else float(now)

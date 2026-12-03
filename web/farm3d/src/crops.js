@@ -3,6 +3,10 @@
 // 4 个生长阶段（种子 → 发芽 → 长大 → 成熟）+ 枯萎 + 巨型 / 彩虹 / 双生 / 发光 四种形态。
 import * as THREE from 'three';
 import { CAM_DIR, TAU, hex, lerpHex, isGreenish, rand } from './kit.js';
+import {
+  MYSTERY_CROPS, MYSTERY_CROP_BY_ID, isMysteryCropId,
+  buildMysteryCrop, buildMysteryHidden, animateMysteryCrop,
+} from './mystery-crops.js';
 
 // 与 miyu/farm/farm_config.py 一致：id, 名称, 图标, 主色, 叶色, 形态, 最低土地
 export const CROPS = [
@@ -47,7 +51,12 @@ export const CROPS = [
   ['pinecone', '糖霜松果', '🎄', '#2F9E44', '#FA5252', 'star', 'gold'],
 ].map(([id, name, ico, body, leaf, shape, soil]) => ({ id, name, ico, body: hex(body), leaf: hex(leaf), shape, soil }));
 
-export const CROP_BY_ID = Object.fromEntries(CROPS.map(c => [c.id, c]));
+export const CROP_BY_ID = Object.assign(
+  Object.fromEntries(CROPS.map(c => [c.id, c])),
+  Object.fromEntries(MYSTERY_CROPS.map(c => [c.id, { ...c, shape: 'flower', soil: 'normal', mysteryExclusive: true }])),
+);
+export const MYSTERY_HIDDEN_SPEC = { id: 'mystery', name: '神秘植株', ico: '🎁', body: 0xff8fab, leaf: 0x51cf66, shape: 'round', soil: 'normal', mysteryHidden: true };
+export { MYSTERY_CROPS, MYSTERY_CROP_BY_ID, isMysteryCropId };
 
 export const FORM_NAMES = { normal: '普通', giant: '巨型', rainbow: '彩虹变异', twin: '双生变异', glow: '发光变异' };
 // 4.4 变异词条：体型（普通 / 巨型）+ 最多 2 个变异
@@ -93,6 +102,35 @@ const BARK = 0x8a5a3b;
 
 // ---------------------------------------------------------------- 主入口
 export function buildCrop(K, spec, { stage = 3, form = 'normal', size, traits, withered = false, soilTop = 0xc4744f, compactFx = false } = {}) {
+  // 4.5.4：神秘种子成熟前统一渲染为「🎁 神秘植株」通用幼苗，不暴露真实作物造型
+  if (spec && (spec.id === 'mystery' || spec.mysteryHidden)) {
+    return buildMysteryHidden(K, { stage });
+  }
+  // 4.5.4：8 种神秘专属植物（内置 3 阶段、自定义动画与神话巨型加料，叠加通用巨型/变异特效）
+  if (spec && isMysteryCropId(spec.id)) {
+    const vr = normalizeVariant(form, size, traits);
+    const gStage = stage <= 1 ? 1 : (stage === 2 ? 2 : 3);
+    const ripe = stage >= 3 && !withered;
+    const root = buildMysteryCrop(K, spec.id, { stage: gStage, giant: ripe && vr.size === 'giant' });
+    if (withered) {
+      root.userData.sway.scale.set(1, 0.78, 1);
+      root.userData.sway.rotation.z = 0.22;
+      root.userData.sway.rotation.x = -0.12;
+      addFallenLeaves(K, root, WITHER_LEAF);
+      return root;
+    }
+    if (ripe && (vr.size === 'giant' || vr.traits.length)) {
+      root.userData.sway.traverse((o) => {
+        if (o.isMesh && !o.isInstancedMesh && o.material && !o.material.transparent) {
+          o.userData.body = true;
+        }
+      });
+      const ctx = { K, spec, ripe: true, withered: false, body: spec.body, fruit: root.userData.sway, face: null, skipGiantScale: true };
+      applyVariant(ctx, root, vr, soilTop, compactFx);
+    }
+    return root;
+  }
+
   const root = new THREE.Group();
   root.userData.kind = 'crop';
   const sway = new THREE.Group();          // 摇摆枢轴在土包表面
@@ -236,7 +274,7 @@ function applyVariant(ctx, root, { size, traits }, soilTop, compactFx = false) {
   ud.traits = traits;
   ud.size = size;
   ud.fx = [];
-  if (traits.includes('twin')) {
+  if (traits.includes('twin') && ctx.fruit && !ctx.skipGiantScale) {
     const twin = ctx.fruit.clone(true);
     twin.position.set(0.13, 0, -0.06);
     twin.scale.setScalar(0.86);
@@ -245,7 +283,7 @@ function applyVariant(ctx, root, { size, traits }, soilTop, compactFx = false) {
     ctx.twin = twin;
   }
   const giant = size === 'giant';
-  if (giant) root.userData.sway.scale.setScalar(2.2);
+  if (giant && !ctx.skipGiantScale) root.userData.sway.scale.setScalar(2.2);
   if (ctx.face && (giant || traits.length)) {
     K.face(ctx.fruit, ctx.face.x, ctx.face.y, ctx.face.z, ctx.face.r);
     if (ctx.twin) K.face(ctx.twin, ctx.face.x, ctx.face.y, ctx.face.z, ctx.face.r);
@@ -282,6 +320,7 @@ function applyVariant(ctx, root, { size, traits }, soilTop, compactFx = false) {
         mt = m.material.clone();
         if (bodyTrait === 'gold') {
           mt.color.set(0xffd252);
+          mt.vertexColors = false;
           mt.metalness = isStylized ? 0.96 : 0.92;
           mt.roughness = isStylized ? 0.18 : 0.22;
           mt.emissive = new THREE.Color(0x8c5a08);
@@ -304,12 +343,14 @@ function applyVariant(ctx, root, { size, traits }, soilTop, compactFx = false) {
             mt.vertexColors = false;
           } else {
             mt.color.set(0x3a1610);
+            mt.vertexColors = false;
             mt.emissive = new THREE.Color(0xff4d12);
             mt.emissiveIntensity = 0.95;
             mt.roughness = 0.7;
           }
         } else if (bodyTrait === 'frost') {
           mt.color.set(0xc4ecff);
+          mt.vertexColors = false;
           mt.roughness = 0.12;
           mt.metalness = 0.15;
           mt.transparent = true;
@@ -329,11 +370,13 @@ function applyVariant(ctx, root, { size, traits }, soilTop, compactFx = false) {
             mt.envMapIntensity = 1.3;
           } else {
             mt.color.set(0x2e2668);
+            mt.vertexColors = false;
             mt.emissive = new THREE.Color(0x6c5cff);
             mt.emissiveIntensity = 0.45;
             mt.roughness = 0.4;
           }
         } else if (bodyTrait === 'rainbow') {
+          mt.vertexColors = false;
           mt.roughness = isStylized ? 0.26 : 0.42;
           mt.metalness = isStylized ? 0.24 : 0.08;
           mt.emissive = new THREE.Color(0xffffff);
@@ -516,9 +559,11 @@ function applyVariant(ctx, root, { size, traits }, soilTop, compactFx = false) {
 }
 
 // 逐帧动画（纯 t 函数）
-export function animateCrop(group, t, seed, camera) {
+export function animateCrop(group, t, seed, camera, night = 0) {
   const ud = group.userData;
-  if (ud.sway) {
+  if (ud.kind === 'mystery_crop' || ud.kind === 'mystery_hidden') {
+    animateMysteryCrop(group, t, seed, camera, night);
+  } else if (ud.sway) {
     ud.sway.rotation.z = (ud.sway.userData.baseZ ??= ud.sway.rotation.z) + Math.sin(t * 1.7 + seed * 1.9) * 0.035;
     ud.sway.rotation.x = (ud.sway.userData.baseX ??= ud.sway.rotation.x) + Math.sin(t * 1.3 + seed) * 0.025;
   }

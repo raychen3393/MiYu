@@ -23,8 +23,8 @@ from ..ui import button, label
 from . import farm_config as CFG
 from .farm_canvas3d import FarmStage3D, _FarmUnavailable, farm3d_available
 from .farm_dialogs import (
-    AchievementsDialog, ActivityLogDialog, CodexDialog, CoopOrderDialog, FarmSettingsDialog, FarmShopDialog,
-    GalleryDialog, SeasonDialog, WarehouseDialog,
+    AchievementsDialog, ActivityLogDialog, CodexDialog, CoopOrderDialog, ExhibitDetailDialog,
+    FarmSettingsDialog, FarmShopDialog, GalleryDialog, MythicRevealDialog, SeasonDialog, WarehouseDialog,
 )
 from .farm_model import FarmModel
 from .farm_p2p import FarmP2PService
@@ -232,7 +232,8 @@ class FarmDialog(Dialog):
         self.btn_mystery = button("🎁 神秘种子", "", self._on_mystery_btn)
         self.btn_mystery.setToolTip(
             f"Lv.{CFG.MYSTERY_SEED_UNLOCK_LV} 解锁，每日限购 {CFG.MYSTERY_SEED_DAILY_LIMIT} 颗！"
-            "任意土地可种（普通土巨型 0%），首颗必出🌟神话、15 连保底神话；按当前等级折算收益 ×1.3"
+            f"任意土地可种（普通土巨型 0%），首颗必出🌟神话、{CFG.MYSTERY_SEED_PITY_LIMIT} 连保底神话（约 5 天一次）；"
+            "成熟时揭晓惊喜，收获后放进仓库按原价出售！"
         )
         self.btn_reclaim = button("🏝️ 开垦扩建", "primary", self._reclaim_next_plot)
         self.btn_reclaim.setVisible(False)
@@ -323,6 +324,10 @@ class FarmDialog(Dialog):
         if hasattr(self.canvas, "retry_requested") and hasattr(self.canvas.retry_requested, "connect"):
             self.canvas.retry_requested.connect(self._retry_3d)
         self.canvas.plot_clicked.connect(self._on_plot_click)
+        if hasattr(self.canvas, "showcase_clicked") and hasattr(self.canvas.showcase_clicked, "connect"):
+            self.canvas.showcase_clicked.connect(self._on_showcase_click)
+        if hasattr(self.canvas, "idle_ticked") and hasattr(self.canvas.idle_ticked, "connect"):
+            self.canvas.idle_ticked.connect(self._check_mystery_reveals)
         self.canvas.quick_action_clicked.connect(self._on_canvas_quick_action)
         self._stage_lay.addWidget(self.canvas)
 
@@ -410,8 +415,53 @@ class FarmDialog(Dialog):
         super().showEvent(e)
         self.model.check_runtime_clock()
         self._sync_hud()
+        self._check_mystery_reveals()
         self.canvas.start_idle()
         self.canvas.update()
+
+    def _check_mystery_reveals(self) -> None:
+        """4.5.4：检测刚成熟尚未揭晓的神秘地块，按品质播放 4 档揭晓演出与提示。"""
+        if self.visiting_pid is not None:
+            return
+        reveals = self.model.collect_unrevealed_mystery_plots()
+        if not reveals:
+            return
+        self._mark_dirty()
+        mythic_hit = None
+        for r in reveals:
+            if r.get("outcome") == "dead":
+                continue
+            tier = r["rarity"]
+            self.canvas.trigger_reveal_fx(r["plot"], tier, r["crop"], r["name"], r["ico"])
+            self.status_lab.setText(f"🎉 神秘种子开出了 {r['ico']}{r['name']}（{r['rname']}）！")
+            play_game_sfx(self.win, "fever" if tier == "mythic" else ("win" if tier == "legendary" else "combo"), 0.85)
+            if tier == "mythic" and mythic_hit is None:
+                mythic_hit = r
+        self.canvas.update()
+        if mythic_hit is not None:
+            MythicRevealDialog(self, mythic_hit["crop"], mythic_hit["name"], mythic_hit["ico"]).exec()
+
+    def _on_showcase_click(self, slot_idx: int) -> None:
+        """4.5.4：点击农场展台弹出该展品的详情卡（自家可快速撤下，串门只读查看）。"""
+        snap = self.canvas.visit_snap
+        if snap is not None:
+            raw = snap.get("showcase") if isinstance(snap.get("showcase"), list) else []
+            valid = [
+                {"crop": e["c"], "size": "giant" if e.get("z") == "g" else "normal",
+                 "traits": CFG.clean_traits(e.get("t")), "mystery": bool(e.get("ms"))}
+                for e in raw[:CFG.FARM_SHOWCASE_SLOTS]
+                if isinstance(e, dict) and e.get("c") in CFG.CROP_BY_ID
+            ]
+            if 0 <= slot_idx < len(valid):
+                nick = str(snap.get("nick") or "好友")[:12]
+                ExhibitDetailDialog(self, valid[slot_idx], owner=nick, is_own=False).exec()
+            return
+        exhibits = self.model.showcase_exhibits()
+        if 0 <= slot_idx < len(exhibits):
+            def _on_ch(msg: str) -> None:
+                self.status_lab.setText(msg)
+                self._on_sub_changed()
+            ExhibitDetailDialog(self, exhibits[slot_idx], owner="我", is_own=True, model=self.model, on_change=_on_ch).exec()
 
     # ---------------------------------------------------------------- 防抖存档与里程碑联动
     def _mark_dirty(self, immediate: bool = False) -> None:
@@ -1042,10 +1092,9 @@ class FarmDialog(Dialog):
             bag_n = len(m.mystery_bag)
             self.btn_mystery.setVisible(True)
             if bag_n > 0:
-                cr_m = CFG.CROP_BY_ID[m.mystery_bag[0]["crop"]]
-                self.btn_mystery.setText(f"🎁 种{cr_m.ico}({bag_n})")
+                self.btn_mystery.setText(f"🎁 种神秘({bag_n})")
                 self.btn_mystery.setEnabled(True)
-                self.btn_mystery.setToolTip(f"袋中有 {bag_n} 颗神秘种子（下一颗：{cr_m.ico}{cr_m.name}），点击空地或再点此按钮即可种下")
+                self.btn_mystery.setToolTip(f"袋中有 {bag_n} 颗神秘种子（成熟时揭晓），点击空地或再点此按钮即可种下")
             elif m.level < CFG.MYSTERY_SEED_UNLOCK_LV:
                 self.btn_mystery.setText(f"🔒神秘(Lv.{CFG.MYSTERY_SEED_UNLOCK_LV})")
                 self.btn_mystery.setEnabled(False)
@@ -1053,7 +1102,7 @@ class FarmDialog(Dialog):
             else:
                 self.btn_mystery.setText(f"🎁 神秘种子({rem_ms}/{CFG.MYSTERY_SEED_DAILY_LIMIT})")
                 self.btn_mystery.setEnabled(rem_ms > 0)
-                self.btn_mystery.setToolTip(ms_why or f"今日剩余 {rem_ms}/{CFG.MYSTERY_SEED_DAILY_LIMIT} 颗 · 保底进度 {m.mystery_pity}/{CFG.MYSTERY_SEED_PITY_LIMIT}")
+                self.btn_mystery.setToolTip(ms_why or f"今日剩余 {rem_ms}/{CFG.MYSTERY_SEED_DAILY_LIMIT} 颗 · 神话保底进度 {m.mystery_pity}/{CFG.MYSTERY_SEED_PITY_LIMIT}")
             self._sync_canvas_controls()
         else:
             self.btn_reclaim.setVisible(False)
@@ -1185,7 +1234,9 @@ class FarmDialog(Dialog):
                 if info.get("new_achs"):
                     ach_txt = " · 🏅达成:" + "、".join(a["name"] for a in info["new_achs"])
                 self.status_lab.setText(
-                    msg + (f" 🎉 升至 Lv.{self.model.level}!" if info.get("level_ups") else "") + bonus_txt + ach_txt
+                    msg + (f" 🎉 升至 Lv.{self.model.level}!" if info.get("level_ups") else "")
+                    + (f" 🏆 集齐神秘图鉴，解锁「{CFG.MYSTERY_CODEX_TITLE}」+ 金色玻璃罩！" if info.get("mystery_codex_completed") else "")
+                    + bonus_txt + ach_txt
                 )
                 self._mark_dirty()
                 self._rebuild_seeds()
@@ -1200,10 +1251,15 @@ class FarmDialog(Dialog):
                 self._mark_dirty()
                 self._sync_hud()
             else:
-                cr = CFG.CROP_BY_ID[pl.crop_id]
-                self.status_lab.setText(
-                    f"#{idx + 1} {cr.ico}{cr.name} 成长中，剩余 {_fmt_secs(pl.remaining_secs(now))}（可点「🧪 普通/高级化肥」或「🧹 铲除」）"
-                )
+                if pl.is_mystery_hidden(now):
+                    self.status_lab.setText(
+                        f"#{idx + 1} 🎁 神秘植株 成长中，剩余 {_fmt_secs(pl.remaining_secs(now))}（成熟时揭晓 · 可点「🧪 普通/高级化肥」或「🧹 铲除」）"
+                    )
+                else:
+                    cr = CFG.CROP_BY_ID[pl.crop_id]
+                    self.status_lab.setText(
+                        f"#{idx + 1} {cr.ico}{cr.name} 成长中，剩余 {_fmt_secs(pl.remaining_secs(now))}（可点「🧪 普通/高级化肥」或「🧹 铲除」）"
+                    )
                 play_game_sfx(self.win, "click", 0.45)
 
     def _water_all(self) -> None:
@@ -1332,7 +1388,12 @@ class FarmDialog(Dialog):
             play_game_sfx(self.win, "coin", 0.8)
             self.status_lab.setText(f"💰 卖出收获入账 +{gold:,} 金币！")
             self._on_sub_changed()
-        WarehouseDialog(self, self.model, _on_sold).exec()
+
+        def _on_exhibit(msg: str) -> None:
+            play_game_sfx(self.win, "build", 0.7)
+            self.status_lab.setText(msg)
+            self._on_sub_changed()
+        WarehouseDialog(self, self.model, _on_sold, on_exhibit=_on_exhibit).exec()
 
     def _open_shop(self) -> None:
         FarmShopDialog(self, self.win, self.model, self._on_sub_changed).exec()

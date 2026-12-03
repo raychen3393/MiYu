@@ -24,7 +24,7 @@ body{font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;color
 #galBtn{position:absolute;left:.55rem;bottom:.55rem;height:1.9rem;padding:0 .75rem;border-radius:99rem;border:.1rem solid #fff;
   background:rgba(255,255,255,.88);color:#3b2d26;font:inherit;font-size:.68rem;font-weight:800;cursor:pointer;box-shadow:0 .12rem .35rem rgba(0,0,0,.18)}
 #stage.night #galBtn{background:rgba(24,30,52,.75);color:#f1f3f5}
-#stage.gal #badges,#stage.gal #pops,#stage.gal #guard{display:none}
+#stage.gal #badges,#stage.gal #pops,#stage.gal #guard,#stage.gal #revealToast,#stage.gal #revealGlow{display:none}
 .badge{position:absolute;left:0;top:0;padding:.12rem .45rem;border-radius:99rem;font-size:.64rem;font-weight:700;white-space:nowrap;
   background:rgba(255,255,255,.95);color:#3b2d26;box-shadow:0 .12rem .35rem rgba(59,45,38,.22);border:.09rem solid #fff}
 .badge.k-harvest{background:#fff3bf;border-color:#ffd43b;color:#7a5200}
@@ -56,17 +56,30 @@ body{font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;color
 #reset{position:absolute;right:.55rem;bottom:.55rem;width:1.9rem;height:1.9rem;border-radius:50%;border:.1rem solid #fff;
   background:rgba(255,255,255,.85);color:#3b2d26;font-size:.95rem;font-weight:900;cursor:pointer;box-shadow:0 .12rem .35rem rgba(0,0,0,.18)}
 #stage.night #reset{background:rgba(24,30,52,.75);color:#f1f3f5}
+#revealGlow{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .12s linear;
+  background:radial-gradient(circle at 50% 48%,rgba(255,232,150,.62),rgba(255,180,90,.28) 54%,rgba(255,130,170,.12) 100%)}
+#revealToast{position:absolute;left:50%;top:2.4rem;transform:translateX(-50%) scale(.9);opacity:0;pointer-events:none;
+  padding:.38rem 1rem;border-radius:99rem;font-size:.82rem;font-weight:900;white-space:nowrap;
+  background:rgba(255,252,244,.95);color:#3b2d26;border:.12rem solid #74c0fc;
+  box-shadow:0 .22rem .85rem rgba(59,45,38,.25);transition:opacity .25s ease,transform .25s ease}
+#revealToast.show{opacity:1;transform:translateX(-50%) scale(1)}
+#revealToast.t-epic{border-color:#b197fc;color:#4a238a}
+#revealToast.t-legendary{border-color:#fcc419;background:linear-gradient(180deg,#fff9db,#ffe8a3);color:#6e4200}
+#revealToast.t-mythic{border:.18rem solid #f5b700;background:linear-gradient(180deg,#fff9dc,#ffe494);color:#6a3800;
+  box-shadow:0 0 1.2rem rgba(255,204,51,.85),0 .22rem .9rem rgba(90,48,0,.35)}
 button:focus{outline:none}
 </style>
 </head>
 <body>
 <div id="stage">
   <canvas id="scene"></canvas>
+  <div id="revealGlow"></div>
   <div id="badges"></div>
   <div id="pops"></div>
   <div id="labels"></div>
   <div id="guard" hidden></div>
   <div id="tip" hidden></div>
+  <div id="revealToast"></div>
   <button id="quick" type="button" hidden></button>
   <button id="galBtn" type="button" title="个人展览馆（串门时看好友的）">🏛️ 展览馆</button>
   <button id="reset" type="button" title="复位视角">⟲</button>
