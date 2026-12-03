@@ -1,19 +1,20 @@
-// 萌宠小农场 3D · 固定视角镜头（4.4.4）
-// 不能旋转：角度固定成种菜最顺手的斜俯视；滚轮朝鼠标所指处缩放；放大后按住拖动平移（拖不出浮岛）；
-// 默认视角（全景距离 × 1）再往外还能拉远一点；拉到比默认还远时自动居中；双击空白处 / ⟲ 按钮复位；手机上双指捏合缩放、单指拖动平移。
+// 萌宠小农场 3D · 固定视角镜头（4.4.4 / 4.5.5）
+// 不能旋转：角度固定成种菜最顺手的斜俯视；滚轮朝鼠标所指处缩放；按住拖动平移（贴合浮岛边界，拖不出浮岛）；
+// 默认视角（全景距离 × 1）再往外可拉远看整岛；拉到最远时自动居中；从任意远近朝角落拉近都能直接锁住角落；双击空白处 / ⟲ 按钮复位；手机上双指捏合缩放、单指拖动平移。
 import * as THREE from 'three';
 
 export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
   const dir = new THREE.Vector3(0, 1, 1).normalize();   // 从观察点指向镜头的单位向量（固定）
   const base = new THREE.Vector3();                     // 默认视角的观察点（田地居中）
-  const farBase = new THREE.Vector3();                  // 拉到最远时的观察点（往后挪，房子等也进画面）
+  const farBase = new THREE.Vector3();                  // 拉到最远时的观察点（往后挪，房子和整岛全进画面）
   const eff = new THREE.Vector3();
   const goal = { target: new THREE.Vector3(), dist: 10 };
   const cur = { target: new THREE.Vector3(), dist: 10 };
   let fit = 10;
   let minK = 0.45;      // 最近 = 全景距离 × minK
-  let maxK = 1.0;       // 最远 = 全景距离 × maxK（4.4.4：可以比默认再拉远一点，看到房子和周围）
-  let bound = 3;        // 放到最大时观察点最多离开 base 多远（水平方向）
+  let maxK = 1.0;       // 最远 = 全景距离 × maxK（可以比默认再拉远，看到整座浮岛）
+  let bound = 3;        // 圆形平移半径（无 panBox 时的兜底，如展览馆）
+  let box = null;       // 4.5.5：贴合圆角方形浮岛的超椭圆平移范围 { cx, cz, rx, rzBack, rzFront, p }
   let enabled = true;
 
   const ray = new THREE.Raycaster();
@@ -27,11 +28,17 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
     camera.updateMatrixWorld();
   }
 
-  // 当前缩放下允许偏离 base 的水平半径：全景时 0，放到最大时 bound
-  function allowed(dist) {
+  // 当前缩放下的平移放开比例：拉到最远（maxK）时为 0（自动居中），越拉近越放开，放到最近（minK）时为 1
+  function panFactor(dist) {
     const k = dist / fit;
-    const span = Math.max(1e-3, 1 - minK);
-    return bound * Math.min(1, Math.max(0, (1 - k) / span));
+    const span = Math.max(1e-3, maxK - minK);
+    return Math.min(1, Math.max(0, (maxK - k) / span));
+  }
+  // 当前缩放下允许偏离中心的水平尺度
+  function allowed(dist) {
+    const s = panFactor(dist);
+    if (box) return Math.max(box.rx, box.rzBack, box.rzFront) * s;
+    return bound * s;
   }
   // 当前缩放下的「中心」：默认及更近时是 base，往外拉时逐渐挪到 farBase
   function centerAt(dist) {
@@ -40,15 +47,39 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
     return eff.copy(base).lerp(farBase, u);
   }
   function clampTarget(t, dist) {
-    const r = allowed(dist);
+    const s = panFactor(dist);
+    if (box) {
+      if (s <= 1e-6) {
+        t.copy(farBase);
+        return;
+      }
+      const cx = farBase.x + (box.cx - farBase.x) * s;
+      const cz = farBase.z + (box.cz - farBase.z) * s;
+      const rx = box.rx * s;
+      const rz = (t.z < cz ? box.rzBack : box.rzFront) * s;
+      const dx = t.x - cx;
+      const dz = t.z - cz;
+      const p = box.p || 5;
+      const u = Math.abs(dx) / Math.max(1e-6, rx);
+      const v = Math.abs(dz) / Math.max(1e-6, rz);
+      const norm = Math.pow(Math.pow(u, p) + Math.pow(v, p), 1 / p);
+      if (norm > 1) {
+        const inv = 1 / norm;
+        t.x = cx + dx * inv;
+        t.z = cz + dz * inv;
+      }
+      t.y = farBase.y + (base.y - farBase.y) * s;
+      return;
+    }
+    const r = bound * s;
     const c = centerAt(dist);
     const dx = t.x - c.x;
     const dz = t.z - c.z;
     const d = Math.hypot(dx, dz);
     if (d > r) {
-      const s = d > 1e-6 ? r / d : 0;
-      t.x = c.x + dx * s;
-      t.z = c.z + dz * s;
+      const sc = d > 1e-6 ? r / d : 0;
+      t.x = c.x + dx * sc;
+      t.z = c.z + dz * sc;
     }
     t.y = c.y;
   }
@@ -83,6 +114,7 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
   let pinch0 = 0;
   let lastPan = null;
   let moved = 0;
+  let panning = false;
 
   canvas.addEventListener('wheel', (ev) => {
     if (!enabled || ev.ctrlKey) return;            // Ctrl+滚轮留给软件做窗口缩放
@@ -96,11 +128,15 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
     pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     moved = 0;
-    if (pts.size === 1) lastPan = { x: ev.clientX, y: ev.clientY };
+    if (pts.size === 1) {
+      lastPan = { x: ev.clientX, y: ev.clientY };
+      panning = false;
+    }
     if (pts.size === 2) {
       const [a, b] = [...pts.values()];
       pinch0 = Math.hypot(a.x - b.x, a.y - b.y);
       lastPan = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      panning = true;
     }
   });
   canvas.addEventListener('pointermove', (ev) => {
@@ -117,8 +153,11 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
       cy = (a.y + b.y) / 2;
       if (pinch0 > 0 && d > 0) zoomAt(cx, cy, pinch0 / d);
       pinch0 = d;
+      panning = true;
     }
     if (lastPan && allowed(goal.dist) > 0.01) {
+      if (!panning && moved <= 3) return;          // 轻点地块时 3px 内不抖动镜头
+      panning = true;
       const p0 = groundAt(lastPan.x, lastPan.y, goal);
       const p1 = groundAt(cx, cy, goal);
       if (p0 && p1) {
@@ -138,6 +177,7 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
     if (pts.size < 2) pinch0 = 0;
     const rest = [...pts.values()][0];
     lastPan = rest ? { x: rest.x, y: rest.y } : null;
+    if (pts.size === 0) panning = false;
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
@@ -145,7 +185,7 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
 
   return {
     /** 切换视角预设：elev / az 为角度（度 / 弧度），fitDist 为全景距离 */
-    setView({ target, elev, az, fitDist, near = 0.45, far = 1.0, farTarget = null, panRadius = 3 }, { keepZoom = false } = {}) {
+    setView({ target, elev, az, fitDist, near = 0.45, far = 1.0, farTarget = null, panRadius = 3, panBox = null }, { keepZoom = false } = {}) {
       const e = elev * Math.PI / 180;
       dir.set(Math.sin(az) * Math.cos(e), Math.sin(e), Math.cos(az) * Math.cos(e)).normalize();
       base.copy(target);
@@ -153,6 +193,14 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
       minK = near;
       maxK = Math.max(1, far);
       bound = panRadius;
+      box = panBox ? {
+        cx: panBox.cx ?? 0,
+        cz: panBox.cz ?? 0,
+        rx: Math.max(0.1, panBox.rx ?? panRadius),
+        rzBack: Math.max(0.1, panBox.rzBack ?? panBox.rz ?? panRadius),
+        rzFront: Math.max(0.1, panBox.rzFront ?? panBox.rz ?? panRadius),
+        p: Math.max(2, panBox.p ?? 5),
+      } : null;
       const k = keepZoom ? goal.dist / fit : 1;
       fit = fitDist;
       goal.dist = fit * Math.min(maxK, Math.max(minK, k));
@@ -196,7 +244,7 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
     },
     /** 这次按下后拖了多远（像素），用来区分「点地块」和「拖动」 */
     get dragged() { return moved; },
-    get zoomed() { return Math.abs(goal.dist - fit) > 1e-3; },
+    get zoomed() { return Math.abs(goal.dist - fit) > 1e-3 || goal.target.distanceTo(base) > 1e-3; },
     get canPan() { return allowed(goal.dist) > 0.01; },
     get target() { return cur.target; },
     set enabled(v) { enabled = !!v; },

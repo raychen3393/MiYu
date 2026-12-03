@@ -63,10 +63,12 @@ const labelLayer = $('labels');
 // 滚轮朝鼠标所指处放大（最近约 2.2 倍）或拉远（最远 1.4 倍，看到整栋房子），放大后按住拖动平移（拖不出浮岛），双击空白处或 ⟲ 复位。
 const FOV = 30;
 const VIEWS = {
-  farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 2.6,
-    far: 1.72, farTarget: new THREE.Vector3(0, 0.35, -0.25) },   // 4.5.4：拉到最远时整座浮岛（上方房子 + 下方前沿/池塘/木牌/围栏）全入画，默认 52° 视角不变
-  farm5: { target: new THREE.Vector3(0, 0.35, 0.52), elev: 52, az: CAM_AZIMUTH * 0.8, r: 4.45, near: 0.45, pan: 3.6,
-    far: 1.88, farTarget: new THREE.Vector3(0, 0.35, -0.18) },   // 5×5 大浮岛扩建最远视角（4.5.4）
+  farm: { target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 5.8,
+    panBox: { cx: 0, cz: 0.3, rx: 6.2, rzBack: 5.0, rzFront: 5.8, p: 5 },
+    far: 1.72, farTarget: new THREE.Vector3(0, 0.35, -0.25) },   // 4.5.4/4.5.5：最远看整岛，拉近按浮岛轮廓平移可直达四角
+  farm5: { target: new THREE.Vector3(0, 0.35, 0.52), elev: 52, az: CAM_AZIMUTH * 0.8, r: 4.45, near: 0.45, pan: 7.4,
+    panBox: { cx: 0, cz: 0.3, rx: 7.8, rzBack: 6.4, rzFront: 7.0, p: 5 },
+    far: 1.88, farTarget: new THREE.Vector3(0, 0.35, -0.18) },   // 5×5 大浮岛扩建视角（4.5.4/4.5.5）
   gallery: { target: new THREE.Vector3(0, 1.0, 0.1), elev: 24, az: 0.22, r: 6.6, near: 0.5, pan: 3.0 },
 };
 let view = 'farm';
@@ -103,7 +105,7 @@ function computeFit(aspect) {
 function resetView() {
   const v = activeViewSpec();
   TARGET = v.target.clone();
-  fcam.setView({ target: TARGET, elev: v.elev, az: v.az, fitDist, near: v.near, far: v.far, farTarget: v.farTarget, panRadius: v.pan });
+  fcam.setView({ target: TARGET, elev: v.elev, az: v.az, fitDist, near: v.near, far: v.far, farTarget: v.farTarget, panRadius: v.pan, panBox: v.panBox });
   poke();
 }
 function setView(v) {

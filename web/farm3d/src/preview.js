@@ -511,11 +511,13 @@ const fcam = createFixedCam(camera, canvas);
 const VIEWS = {
   // 默认视角（elev 52, target, r）完全不变；只调 far 和 farTarget！
   farm: {
-    target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 2.6,
+    target: new THREE.Vector3(0, 0.35, 0.6), elev: 52, az: CAM_AZIMUTH * 0.8, r: 3.7, near: 0.45, pan: 5.8,
+    panBox: { cx: 0, cz: 0.3, rx: 6.2, rzBack: 5.0, rzFront: 5.8, p: 5 },
     far: 1.72, farTarget: new THREE.Vector3(0, 0.35, -0.25),
   },
   farm5: {
-    target: new THREE.Vector3(0, 0.35, 0.52), elev: 52, az: CAM_AZIMUTH * 0.8, r: 4.45, near: 0.45, pan: 3.6,
+    target: new THREE.Vector3(0, 0.35, 0.52), elev: 52, az: CAM_AZIMUTH * 0.8, r: 4.45, near: 0.45, pan: 7.4,
+    panBox: { cx: 0, cz: 0.3, rx: 7.8, rzBack: 6.4, rzFront: 7.0, p: 5 },
     far: 1.88, farTarget: new THREE.Vector3(0, 0.35, -0.18),
   },
   mysteryAll:     { target: new THREE.Vector3(0, 0.56, 0.0), elev: 17, az: 0.0, r: 4.15, near: 0.3, far: 1.4, pan: 3.5 },
@@ -555,7 +557,7 @@ function fitForSpec(v) {
 function resetView() {
   const v = activeViewSpec();
   fit = fitForSpec(v);
-  fcam.setView({ target: v.target, elev: v.elev, az: v.az, fitDist: fit, near: v.near ?? 0.45, far: v.far ?? 1, farTarget: v.farTarget, panRadius: v.pan ?? 3 });
+  fcam.setView({ target: v.target, elev: v.elev, az: v.az, fitDist: fit, near: v.near ?? 0.45, far: v.far ?? 1, farTarget: v.farTarget, panRadius: v.pan ?? 3, panBox: v.panBox });
 }
 function zoomFarImmediate() {
   resetView();

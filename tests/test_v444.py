@@ -123,6 +123,9 @@ class Look444Tests(unittest.TestCase):
         self.assertIn("if (!enabled || ev.ctrlKey) return;", cam)     # Ctrl+滚轮仍交给软件缩放窗口
         self.assertRegex(embed, r"far: 1\.\d+, farTarget:")            # 比默认还能再拉远，整座浮岛与房子进画面
         self.assertIn("function centerAt(dist)", cam)
+        self.assertIn("function panFactor(dist)", cam)                # 4.5.5：从最远视角起即可平滑放开平移
+        self.assertIn("panBox: { cx: 0, cz: 0.3, rx: 6.2, rzBack: 5.0, rzFront: 5.8, p: 5 }", embed)
+        self.assertIn("panBox: { cx: 0, cz: 0.3, rx: 7.8, rzBack: 6.4, rzFront: 7.0, p: 5 }", embed)
         self.assertNotIn("OrbitControls", _js("preview.js"))
 
     def test_no_glsl_pow_on_negative_base(self):

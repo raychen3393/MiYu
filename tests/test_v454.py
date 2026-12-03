@@ -515,14 +515,15 @@ class MysteryExclusivePlantsAndVisualAssetsTests(unittest.TestCase):
         mr = FD.MythicRevealDialog(None, "moon_rabbit", "月兔果", "🌙")
         self.assertIsNotNone(mr)
 
-        # 三处版本号与更新日志核对
-        self.assertEqual(version.VERSION, "4.5.4")
-        top_ver, _date, items = changelog.CHANGELOG[0]
-        self.assertEqual(top_ver, "4.5.4")
+        # 三处版本号与更新日志核对（支持后续小版本顺延）
+        self.assertGreaterEqual(tuple(int(x) for x in version.VERSION.split(".")), (4, 5, 4))
+        self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
+        entry_454 = next((items for ver, _date, items in changelog.CHANGELOG if ver == "4.5.4"), None)
+        self.assertIsNotNone(entry_454)
         self.assertIn(
             "修复神秘种子收获后仓库里看不到的问题；神秘作物按原价出售，可以放进展览馆；神秘种子改为成熟时才揭晓；"
             "神话保底缩短到约 5 天一次；新增 8 种精心设计的神秘专属植物和神秘图鉴；农场上新增 3 个展台；拉到最远时能看到整个浮岛",
-            items,
+            entry_454,
         )
         self.assertEqual(CFG.P2P_PROTOCOL_VERSION, 1)
 
