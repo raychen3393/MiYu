@@ -1166,6 +1166,7 @@ class FarmModel(SocialMixin, SeasonMixin):
             is_ms = pl.is_mystery
             ms_unit = pl.mystery_unit_price if is_ms else crop.unit_price
             ms_xp = pl.mystery_xp if is_ms else crop.xp
+            soil_at_harvest = pl.soil
             pl.clear_crop()
 
         if outcome == "dead":
@@ -1214,11 +1215,12 @@ class FarmModel(SocialMixin, SeasonMixin):
         # 巨型 / 稀有变异（神秘作物使用折算单价并标记 mystery=True，出售时不吃行情/熟练度；图鉴/展览馆记真实作物与形态）
         base_normal_total = ms_unit * CFG.NORMAL_HARVEST_QTY
         dew_deduct = stolen * ms_unit
+        gm = CFG.giant_mult(soil_at_harvest)
         if outcome == "giant":
             self.stats["giants"] += 1
             self.season["giant"] += 1
             form = "giant"
-            base_val = max(ms_unit, base_normal_total * CFG.GIANT_VALUE_MULT - dew_deduct)
+            base_val = max(ms_unit, int(round(base_normal_total * gm)) - dew_deduct)
             xp_gain = int(round(ms_xp * 2.0))
         else:
             self.stats["giants"] += 1
@@ -1228,7 +1230,7 @@ class FarmModel(SocialMixin, SeasonMixin):
                 traits = [mut if mut in CFG.MUTATION_FORMS else CFG.MUTATION_FORMS[0]]
             form = traits[0]
             mult = CFG.special_value_mult(giant_body, traits)
-            base_val = max(ms_unit, base_normal_total * CFG.GIANT_VALUE_MULT * mult - dew_deduct)
+            base_val = max(ms_unit, int(round(base_normal_total * gm * mult)) - dew_deduct)
             xp_gain = int(round(ms_xp * (3.0 + 0.5 * (mult - 3))))
 
         is_giant_body = outcome == "giant" or giant_body

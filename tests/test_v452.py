@@ -236,12 +236,12 @@ class FarmDiagnosticsAndSettingsDialogTests(unittest.TestCase):
         self.assertIn("已复制", dlg3.copy_hint.text())
 
     def test_version_and_changelog_452(self):
-        self.assertEqual(version.VERSION, "4.5.2")
-        top_ver, _date, items = changelog.CHANGELOG[0]
-        self.assertEqual(top_ver, "4.5.2")
+        self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
+        entry = next((items for ver, _date, items in changelog.CHANGELOG if ver == "4.5.2"), None)
+        self.assertIsNotNone(entry)
         self.assertIn(
             "3D 农场加入防黑屏保护；设置里可切换抗锯齿（个别电脑闪烁时可改成 SMAA 或关闭）；可复制诊断信息",
-            items,
+            entry,
         )
 
 

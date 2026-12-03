@@ -126,6 +126,10 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
     cap_day: int | None = None
     day_gold_30d = 0
     day_xp_30d = 0
+    sell_30d = 0
+    seed_30d = 0
+    rent_30d = 0
+    fert_30d = 0
 
     post_cap_inflow = 0
     post_cap_rent_seed = 0
@@ -164,7 +168,11 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
                             fm.handle_steal_request(f"col_{v_i}", f"同事{v_i}", i, guard_pet=guard_pet, now=now)
 
             # 1) 收获成熟作物 + 给成长中的作物一键免费浇水
-            fm.harvest_all(now=now)
+            hres = fm.harvest_all(now=now)
+            if day_idx <= 30:
+                for h in hres:
+                    if h.get("mystery") and h.get("outcome") == "normal":
+                        sell_30d += int(h.get("gold", 0) or 0)
             fm.water_all(now=now)
             for lv in range(2, fm.level + 1):
                 level_day.setdefault(lv, day_idx)
@@ -181,10 +189,14 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
             flush_inv = (idx_s == len(day_sched) - 1) or (idx_s % 4 == 0)
             for cid in list(fm.normal_inv.keys()):
                 if fc["market"].get(cid, 1.0) >= 1.0 or flush_inv:
-                    fm.sell_normal(cid, day=day_str)
+                    sold_g = fm.sell_normal(cid, day=day_str)
+                    if day_idx <= 30:
+                        sell_30d += sold_g
             for it in list(fm.special_inv):
                 if fc["market"].get(it["crop"], 1.0) >= 1.0 or len(fm.special_inv) >= 4:
-                    fm.sell_special(it["uid"], day=day_str)
+                    sold_g = fm.sell_special(it["uid"], day=day_str)
+                    if day_idx <= 30:
+                        sell_30d += sold_g
 
             # 3) 空地批量播种（Lv.5+ 优先顺手种每日限购 2 颗神秘种子）+ 理性施肥
             ul_idxs = fm.unlocked_plot_indices()
@@ -198,12 +210,16 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
                     rem_ms, _ = fm.mystery_remaining_today(now=now)
                     if not is_ov and (fm.mystery_bag or (rem_ms > 0 and fm.gold > 300)):
                         if not fm.mystery_bag:
-                            fm.buy_mystery_seed(my_pid, now=now)
+                            ok_b, _, ms_seed = fm.buy_mystery_seed(my_pid, now=now)
+                            if ok_b and day_idx <= 30:
+                                seed_30d += int(ms_seed.get("seed_price", 0) or 0)
                         if fm.mystery_bag:
                             ms_ok, _, ms_info = fm.plant_mystery_seed(i, soil_id, now=now)
                             if not ms_ok:
                                 ms_ok, _, ms_info = fm.plant_mystery_seed(i, "normal", now=now)
                             if ms_ok:
+                                if day_idx <= 30:
+                                    rent_30d += int(ms_info.get("rent", 0) or 0)
                                 soil_uses[ms_info["soil"]] += 1
                                 tier_uses[CFG.CROP_BY_ID[ms_info["crop"]].tier] += 1
                                 fert_uses["none"] += 1
@@ -212,10 +228,17 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
                     if not ok:
                         ok, _, info = fm.plant(i, "radish", "normal", now=now)
                     if ok:
+                        if day_idx <= 30 and not info.get("free_relief"):
+                            c_obj = CFG.CROP_BY_ID[info["crop"]]
+                            s_obj = CFG.SOIL_BY_ID[info["soil"]]
+                            seed_30d += c_obj.seed_price
+                            rent_30d += int(round(c_obj.seed_price * s_obj.rent_mult))
                         soil_uses[info["soil"]] += 1
                         tier_uses[CFG.CROP_BY_ID[info["crop"]].tier] += 1
                         if fert_k and info["crop"] == crop_id:
-                            fok, _, _ = fm.fertilize_plot(i, fert_k, now=now)
+                            fok, _, finfo = fm.fertilize_plot(i, fert_k, now=now)
+                            if fok and day_idx <= 30:
+                                fert_30d += int(finfo.get("cost", 0) or 0)
                             fert_uses[fert_k if fok else "none"] += 1
                         else:
                             fert_uses["none"] += 1
@@ -225,7 +248,8 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
         avail_c = [c for c in CFG.BASE_CROPS if c.unlock_lv <= fm.level]
         for h_i in range(4 if persona != "lunch_evening" else 2):
             fm.reserve_request("water", f"f_{h_i}", 0, now=end_now)
-            fm.apply_water_response(f"f_{h_i}", "同事", {"ok": True, "plot": 0, "crop": avail_c[0].id}, now=end_now)
+            w_crop = avail_c[len(avail_c) // 2]
+            fm.apply_water_response(f"f_{h_i}", "同事", {"ok": True, "plot": 0, "crop": w_crop.id}, now=end_now)
         for s_i in range(5 if persona != "lunch_evening" else 2):
             cr = rng.choice(avail_c)
             if rng.random() < 0.16:
@@ -297,6 +321,11 @@ def simulate_persona(persona: str, *, seed: int = 20261127, max_days: int = 84, 
         "cap_weeks": round(cap_day / 7.0, 2) if cap_day else None,
         "end_level": fm.level,
         "gold_30d": day_gold_30d,
+        "sell_30d": sell_30d,
+        "seed_30d": seed_30d,
+        "rent_30d": rent_30d,
+        "fert_30d": fert_30d,
+        "net_30d": sell_30d - seed_30d - rent_30d - fert_30d,
         "xp_30d": day_xp_30d,
         "level_day": level_day,
         "soil_uses": soil_uses,
@@ -454,6 +483,64 @@ def simulate_office_steal(office_size: int, *, days: int = 21, seed: int = 20261
     }
 
 
+def simulate_alt_water_exploit(*, main_level: int = 25, alt_level: int = 1, hours: int = 4,
+                               visit_interval_s: float = 120.0, seed: int = 20261203) -> dict:
+    """4.5.3「小号刷经验」校验：小号种满最快熟作物（脆白萝卜 30s），大号每 2 分钟帮浇一遍。
+    对比大号每小时额外帮浇经验 vs 大号正常 15 分钟种地每小时经验，校验占比 < 10%。
+    """
+    t0 = _dt.datetime(2026, 12, 3, 9, 0).timestamp()
+    day_str = "2026-12-03"
+    alt = FarmModel({"v": 2, "level": alt_level, "gold": 500_000, "last_ts": t0}, now=t0, rng=random.Random(seed))
+    main_w = FarmModel({"v": 2, "level": main_level, "gold": 500_000, "last_ts": t0}, now=t0, rng=random.Random(seed + 1))
+    main_farm = FarmModel({"v": 2, "level": main_level, "gold": 500_000, "last_ts": t0}, now=t0, rng=random.Random(seed + 2))
+
+    fastest = min(CFG.BASE_CROPS, key=lambda c: c.grow_secs)
+    total_s = int(hours * 3600)
+
+    # 1) 小号种满最快熟作物，每次成熟立即重种；大号每 visit_interval_s 浇一遍
+    xp0 = main_w.total_xp
+    step = int(visit_interval_s)
+    for sec in range(0, total_s, step):
+        now = t0 + sec
+        alt.harvest_all(now=now)
+        for i in alt.unlocked_plot_indices():
+            if alt.plots[i].empty:
+                alt.plant(i, fastest.id, "normal", now=now)
+        # 大号来帮浇（单块每茬同好友限 1 次，已成熟不可浇）
+        for i in alt.unlocked_plot_indices():
+            ok_r, _ = main_w.reserve_request("water", "alt", i, now=now)
+            if not ok_r:
+                continue
+            resp = alt.handle_water_request("main", "大号", i, now=now)
+            main_w.apply_water_response("alt", "小号", resp, now=now)
+    water_xp_per_hr = (main_w.total_xp - xp0) / float(hours)
+
+    # 2) 大号正常 15 分钟种地每小时经验（同等级、同时间段）
+    fxp0 = main_farm.total_xp
+    gap_s = 900.0
+    for sec in range(0, total_s + 1, int(gap_s)):
+        now = t0 + sec
+        main_farm.harvest_all(now=now)
+        main_farm.water_all(now=now)
+        empty = [i for i in main_farm.unlocked_plot_indices() if main_farm.plots[i].empty]
+        if empty:
+            cid, sid, fk = _best_plan(main_farm, day_str, gap_s, overnight=False)
+            for i in empty:
+                ok, _, info = main_farm.plant(i, cid, sid, now=now)
+                if ok and fk:
+                    main_farm.fertilize_plot(i, fk, now=now)
+    farm_xp_per_hr = (main_farm.total_xp - fxp0) / float(hours)
+    ratio = water_xp_per_hr / max(1.0, farm_xp_per_hr)
+    return {
+        "fastest_crop": fastest.id,
+        "alt_plots": alt.unlocked_plots(),
+        "main_level": main_level,
+        "water_xp_per_hr": round(water_xp_per_hr, 1),
+        "farm_xp_per_hr": round(farm_xp_per_hr, 1),
+        "ratio": ratio,
+    }
+
+
 def main() -> None:
     names = {
         "15m": "每15分钟看一眼",
@@ -463,7 +550,7 @@ def main() -> None:
         "lunch_evening": "仅午休+下班过夜",
     }
     print("=== 🌱 萌宠小农场 2.0 · 5 画像经济模拟报告 ===")
-    print(f"{'画像':<18} | {'满级天数':>8} | {'满级周数':>6} | {'30天总收入':>11} | {'30天总XP':>9} | {'化肥率':>6}")
+    print(f"{'画像':<18} | {'满级天数':>8} | {'满级周数':>6} | {'30天净收入':>11} | {'30天总收入':>11} | {'30天总XP':>9} | {'化肥率':>6}")
     results: dict[str, dict] = {}
     for pk in ("15m", "30m", "60m", "clicker", "lunch_evening"):
         r = simulate_persona(pk)
@@ -472,11 +559,12 @@ def main() -> None:
         frate = (r["fert_uses"]["normal"] + r["fert_uses"]["super"]) / ftot * 100
         cd = f"{r['cap_day']}天" if r["cap_day"] else f"Lv.{r['end_level']}"
         cw = f"{r['cap_weeks']}w" if r["cap_weeks"] else "-"
-        print(f"{names[pk]:<18} | {cd:>8} | {cw:>6} | {r['gold_30d']:>11,} | {r['xp_30d']:>9,} | {frate:5.1f}%")
+        print(f"{names[pk]:<18} | {cd:>8} | {cw:>6} | {r['net_30d']:>11,} | {r['gold_30d']:>11,} | {r['xp_30d']:>9,} | {frate:5.1f}%")
 
+    ratio_net = results["clicker"]["net_30d"] / max(1, results["15m"]["net_30d"])
     ratio_gold = results["clicker"]["gold_30d"] / max(1, results["15m"]["gold_30d"])
     ratio_xp = results["clicker"]["xp_30d"] / max(1, results["15m"]["xp_30d"])
-    print(f"\n[反肝校验] 狂点党 / 15分钟党：金币效率 = {ratio_gold:.2f}×，经验效率 = {ratio_xp:.2f}×（目标 <= 1.30×）")
+    print(f"\n[反肝校验] 狂点党 / 15分钟党：净收入效率 = {ratio_net:.2f}×，总收入效率 = {ratio_gold:.2f}×，经验效率 = {ratio_xp:.2f}×（目标 <= 1.30×）")
 
     # 化肥自然分层校验
     c_mid = CFG.CROP_BY_ID["strawberry"]
@@ -512,6 +600,14 @@ def main() -> None:
             f"              最常被偷玩家({wv[1]}, 共被偷{wv[3]}次): 实际 {wv[5]:,} vs 无偷基线 {wv[4]:,} "
             f"(降幅 {wv[2]*100:+.1f}% · 目标<=20% [{ok_v}])"
         )
+
+    alt = simulate_alt_water_exploit()
+    ok_alt = "达标" if alt["ratio"] < 0.10 else "超标"
+    print(
+        f"\n[小号刷经验校验] 小号({alt['alt_plots']}块{alt['fastest_crop']})每2分钟帮浇："
+        f"大号(Lv.{alt['main_level']})额外 {alt['water_xp_per_hr']:.1f} XP/h vs 正常种地 {alt['farm_xp_per_hr']:.1f} XP/h "
+        f"({alt['ratio']*100:.2f}% · 目标<10% [{ok_alt}])"
+    )
 
 
 if __name__ == "__main__":

@@ -18,7 +18,20 @@ FARM_MAX_LEVEL = 40
 START_GOLD = 220                        # 初始金币（足够种满 9 块普通土快熟作物并留余量）
 BANKRUPTCY_THRESHOLD = 25               # 低于此值且无存活作物/空仓库时，Lv.1 快熟种子免费救济
 NORMAL_HARVEST_QTY = 10                 # 普通收获固定 10 份
-GIANT_VALUE_MULT = 10                   # 巨型售价 = 10 × 普通总价（即 100 份）
+GIANT_VALUE_MULT = 10                   # 默认巨型倍数（普通土 / 沃土）
+# 4.5.3 按土地划分巨型基础倍数：配合黑土/金壤/星辉土降租金，经 farm_sim 校准使各画像 30 天净收入维持在 ±3% 内
+GIANT_MULT_BY_SOIL: dict[str, float] = {
+    "normal": 10.0,
+    "fertile": 10.0,
+    "black": 9.1,
+    "gold": 6.55,
+    "starlight": 7.15,
+}
+
+
+def giant_mult(soil_id: str | None) -> float:
+    """按收获时所种土地返回巨型售价基础倍数（未知土地回退普通土 10.0）。"""
+    return float(GIANT_MULT_BY_SOIL.get(str(soil_id or "normal"), float(GIANT_VALUE_MULT)))
 MUTATION_CHANCE_OF_GIANT = 0.05         # 巨型中有 5% 升级为稀有变异
 MUTATION_VALUE_MULT = 3                 # 单词条变异售价 = 3 × 巨型（即 300 份）；4.4 起按下方倍率相加
 # 4.4 变异词条：原 3 种 + 新 4 种；一株最多叠 2 个词条，可再叠「巨大化」体型
@@ -180,8 +193,15 @@ CODEX_COMPLETE_CROP_TICKETS = 2
 WATER_SELF_BONUS = 0.10                 # 免费浇水：剩余时间 -10%（每阶段限 1 次，共 3 阶段）
 WATER_FRIEND_BONUS = 0.05               # 好友帮浇：剩余时间 -5%（每块地每茬最多 2 次，同好友限 1 次）
 MAX_FRIEND_WATER_PER_PLOT = 2
-FRIEND_WATER_XP = 5                     # 帮好友浇水单次经验
-FRIEND_WATER_XP_DAILY_CAP = 120         # 每日帮浇经验上限
+FRIEND_WATER_XP_RATIO = 0.10            # 4.5.3 帮浇经验 = max(1, round(被浇作物收获经验 × 10%))，取消每日上限
+
+
+def friend_water_xp(crop_id: str | None) -> int:
+    """帮好友浇水单次农场经验 = max(1, round(crop.xp × 10%))；不认识的作物按 1。"""
+    cr = CROP_BY_ID.get(str(crop_id or ""))
+    if cr is None:
+        return 1
+    return max(1, int(round(cr.xp * FRIEND_WATER_XP_RATIO)))
 
 FERT_NORMAL_BONUS = 0.25                # 普通化肥：剩余时间 -25%
 FERT_NORMAL_MULT = 0.15                 # 普通化肥价格 = 种子价 × 0.15（4.4 由 0.30 降价）
@@ -196,7 +216,7 @@ P2P_PROTOCOL_VERSION = 1
 RATE_LIMIT_WINDOW_S = 10.0
 RATE_LIMIT_MAX_SNAP = 10
 RATE_LIMIT_MAX_STEAL = 14
-RATE_LIMIT_MAX_WATER = 14
+RATE_LIMIT_MAX_WATER = 30
 RATE_LIMIT_MAX_PRES = 12
 
 PROTECT_MIN_SECS = 15.0                 # 动态保护期下限 15 秒
@@ -299,13 +319,13 @@ SOILS: tuple[SoilSpec, ...] = (
     SoilSpec("normal",    "普通土地", 1,  0.0, 0.75, 0.00, 0.00, 1, "#D8B37B", "#AD8552", "#8F6A3B",
              "免费使用 · 仅限普通/优良非过夜作物"),
     SoilSpec("fertile",   "沃土",     5,  0.5, 0.85, 0.05, 0.05, 2, "#C4744F", "#945033", "#E09A74",
-             "租金 0.5× 种子价 · 加速 -5% · 解锁稀有/过夜与 5% 巨型"),
-    SoilSpec("black",     "黑土",     12, 1.2, 0.92, 0.10, 0.10, 3, "#5B483E", "#3B2D26", "#876F61",
-             "租金 1.2× 种子价 · 加速 -10% · 解锁史诗作物与 10% 巨型"),
-    SoilSpec("gold",      "金壤",     20, 2.5, 0.96, 0.18, 0.15, 4, "#E9B949", "#B8861E", "#FFF3BF",
-             "租金 2.5× 种子价 · 加速 -15% · 解锁传说作物与 18% 巨型"),
-    SoilSpec("starlight", "星辉土",   30, 4.0, 0.99, 0.28, 0.20, 5, "#5E5CE6", "#3B399E", "#D0BFFF",
-             "租金 4.0× 种子价 · 加速 -20% · 99% 存活 + 28% 巨型率 · 专属解锁神话作物"),
+             "租金 0.5× 种子价 · 加速 -5% · 解锁稀有/过夜与 5% 巨型（巨型售价 10 倍）"),
+    SoilSpec("black",     "黑土",     12, 1.0, 0.92, 0.10, 0.10, 3, "#5B483E", "#3B2D26", "#876F61",
+             "租金 1.0× 种子价 · 加速 -10% · 解锁史诗作物与 10% 巨型（巨型售价 9.1 倍）"),
+    SoilSpec("gold",      "金壤",     20, 1.0, 0.96, 0.18, 0.15, 4, "#E9B949", "#B8861E", "#FFF3BF",
+             "租金 1.0× 种子价 · 加速 -15% · 解锁传说作物与 18% 巨型（巨型售价 6.55 倍）"),
+    SoilSpec("starlight", "星辉土",   30, 1.5, 0.99, 0.28, 0.20, 5, "#5E5CE6", "#3B399E", "#D0BFFF",
+             "租金 1.5× 种子价 · 加速 -20% · 99% 存活 + 28% 巨型（巨型售价 7.15 倍）· 专属解锁神话作物"),
 )
 SOIL_BY_ID: dict[str, SoilSpec] = {s.id: s for s in SOILS}
 SOIL_ORDER: tuple[str, ...] = tuple(s.id for s in SOILS)
@@ -738,7 +758,7 @@ def weekly_coop_order(day: str | None = None) -> dict:
 
 def expected_profit_per_plot(crop_id: str, soil_id: str, *, giant_bonus: float = 0.0,
                              normal_surv_delta: float = 0.0, fert_kind: str = "") -> float:
-    """理论期望利润 EV = 存活率 × 普通收获价值 × (1 + 10 × 巨型率) - 种子价 - 租金 - 化肥费。"""
+    """理论期望利润 EV = 存活率 × 普通收获价值 × (1 + giant_mult(土地) × 巨型率) - 种子价 - 租金 - 化肥费。"""
     crop = CROP_BY_ID[crop_id]
     soil = SOIL_BY_ID[soil_id]
     surv = max(0.05, min(1.0, soil.survival + (normal_surv_delta if soil.id == "normal" else 0.0)))
@@ -746,7 +766,7 @@ def expected_profit_per_plot(crop_id: str, soil_id: str, *, giant_bonus: float =
     v0 = crop.unit_price * NORMAL_HARVEST_QTY
     rent = crop.seed_price * soil.rent_mult
     fert = fertilizer_cost(crop_id, fert_kind) if fert_kind else 0
-    return surv * v0 * (1.0 + 10.0 * g_rate) - crop.seed_price - rent - fert
+    return surv * v0 * (1.0 + giant_mult(soil_id) * g_rate) - crop.seed_price - rent - fert
 
 
 # ---------------------------------------------------------------- 4.5.1 神秘种子盲盒（Lv.5 解锁，每日限 2 颗）

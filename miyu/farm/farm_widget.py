@@ -69,7 +69,7 @@ class FarmDialog(Dialog):
         # 4.4.4 偷菜反馈：正在等主人回应的地块 {(主人, 地块): 发出时间}，以及最近 10 秒发出的偷菜请求时间
         self._steal_wait: dict[tuple[str, int], float] = {}
         self._steal_sent: list[float] = []
-        # 4.5.0 排队匀速一键偷菜 / 一键帮浇（默认每 10 秒 12 次，尊重主人快照里的限流上限）
+        # 4.5.0 / 4.5.3 排队匀速一键偷菜 / 批量帮浇（带 rl_water 的新版主人一次发完，旧版主人按每 10 秒 ≤12 次排队）
         self._batch_kind: str = ""
         self._batch_pid: str = ""
         self._batch_queue: list[int] = []
@@ -77,6 +77,11 @@ class FarmDialog(Dialog):
         self._batch_sent: int = 0
         self._batch_rate: int = 12
         self._batch_win_s: float = CFG.RATE_LIMIT_WINDOW_S
+        self._water_batch_pid: str = ""
+        self._water_batch_nick: str = ""
+        self._water_batch_total: int = 0
+        self._water_batch_done: int = 0
+        self._water_batch_ok: int = 0
         self._batch_timer = QTimer(self)
         self._batch_timer.setSingleShot(True)
         self._batch_timer.timeout.connect(self._pump_batch_queue)
@@ -512,13 +517,26 @@ class FarmDialog(Dialog):
             self.status_lab.setText(f"👀 {payload.get('thief_nick', '好友')} 刚从你的农场顺走了一点收获！")
             self.canvas.update()
         elif event_kind == "water_result":
-            self.status_lab.setText(str(payload.get("msg") or ""))
             if payload.get("ok"):
                 idx = int(payload.get("plot", 0) or 0)
-                self.canvas.trigger_plot_fx(idx, f"💧帮浇 +{payload.get('xp', 0)}XP", "#22B8CF", burst=True)
+                xp_val = int(payload.get("xp", 0) or 0)
+                self.canvas.trigger_plot_fx(idx, f"💧 帮浇 +{xp_val}XP", "#22B8CF", burst=True)
                 play_game_sfx(self.win, "coin", 0.7)
             else:
                 play_game_sfx(self.win, "hurt", 0.45)
+            if self._water_batch_total > 0 and payload.get("host_id") == self._water_batch_pid:
+                self._water_batch_done += 1
+                if payload.get("ok"):
+                    self._water_batch_ok += 1
+                if self._water_batch_done >= self._water_batch_total:
+                    nick = self._water_batch_nick or str(payload.get("host_nick") or "好友")
+                    ok_cnt = self._water_batch_ok
+                    self._clear_water_batch()
+                    self.status_lab.setText(f"💧 帮 {nick} 浇完 {ok_cnt} 块地")
+                else:
+                    self.status_lab.setText(f"💧 正在帮浇 {self._water_batch_done}/{self._water_batch_total}…")
+            else:
+                self.status_lab.setText(str(payload.get("msg") or ""))
             self._sync_milestones_to_pet()
             self._sync_visit_banner()
             self._sync_hud()
@@ -613,6 +631,7 @@ class FarmDialog(Dialog):
 
     def _leave_visit(self) -> None:
         self._stop_batch_queue()
+        self._clear_water_batch()
         self.visiting_pid = None
         self.canvas.visit_snap = None
         self.visit_bar.setVisible(False)
@@ -659,8 +678,15 @@ class FarmDialog(Dialog):
         elif act == "water_all_friend":
             self._water_all_friend()
 
+    def _clear_water_batch(self) -> None:
+        self._water_batch_pid = ""
+        self._water_batch_nick = ""
+        self._water_batch_total = 0
+        self._water_batch_done = 0
+        self._water_batch_ok = 0
+
     def _host_batch_rate(self, kind: str, snap: dict) -> tuple[int, float]:
-        """从好友快照读取限流上限；旧版快照没带 rl 时默认每 10 秒 12 次。"""
+        """从好友快照读取限流上限；旧版快照没带 rl / rl_water 时默认每 10 秒 12 次（绝不超过 12）。"""
         rl = snap.get("rl") if isinstance(snap, dict) else None
         win_s = CFG.RATE_LIMIT_WINDOW_S
         rate = 12
@@ -671,8 +697,9 @@ class FarmDialog(Dialog):
                     win_s = raw_win
                 raw_lim = int(rl.get(kind, 0) or 0)
                 if raw_lim > 0:
-                    # 留 2 次余量避免临界抖动触发主人限流
-                    rate = max(1, min(30, raw_lim - 2 if raw_lim > 4 else raw_lim))
+                    # 留 2 次余量避免临界抖动触发主人限流；旧版帮浇排队上限封顶 12 次/10秒
+                    cap = 12 if (kind == "water" and not isinstance(snap.get("rl_water"), int)) else 30
+                    rate = max(1, min(cap, raw_lim - 2 if raw_lim > 4 else raw_lim))
             except (TypeError, ValueError):
                 pass
         return rate, win_s
@@ -728,14 +755,22 @@ class FarmDialog(Dialog):
         verb = "🖐 一键偷菜" if kind == "steal" else "💧 一键帮浇"
         if self._batch_queue:
             interval_ms = max(250, int((self._batch_win_s * 1000.0) / max(1, self._batch_rate)) + 30)
-            self.status_lab.setText(
-                f"{verb}排队中（{self._batch_sent}/{self._batch_total}，每 {int(self._batch_win_s)} 秒 {self._batch_rate} 次）…"
-            )
+            if kind == "water":
+                done_n = max(self._water_batch_done, self._batch_sent)
+                tot_n = self._water_batch_total or self._batch_total
+                self.status_lab.setText(f"💧 正在帮浇 {done_n}/{tot_n}…")
+            else:
+                self.status_lab.setText(
+                    f"{verb}排队中（{self._batch_sent}/{self._batch_total}，每 {int(self._batch_win_s)} 秒 {self._batch_rate} 次）…"
+                )
             self._batch_timer.start(interval_ms)
         else:
             done, total = self._batch_sent, self._batch_total
             self._stop_batch_queue()
-            if done > 0:
+            if kind == "water":
+                if self._water_batch_total > 0 and self._water_batch_done < self._water_batch_total:
+                    self.status_lab.setText(f"💧 正在帮浇 {self._water_batch_done}/{self._water_batch_total}…")
+            elif done > 0:
                 self.status_lab.setText(f"{verb}完成（已发出 {done}/{total} 块），等待主人回执…")
             else:
                 self.status_lab.setText(f"{verb}：所选地块已在等待回应或暂不可操作~")
@@ -776,6 +811,34 @@ class FarmDialog(Dialog):
         if not targets:
             self.status_lab.setText("好友当前没有可帮浇的地块啦~")
             return
+        nick = str(snap.get("nick") or self.p2p.adapter.peer_nick(self.visiting_pid) or "好友")
+        self._water_batch_pid = self.visiting_pid
+        self._water_batch_nick = nick
+        self._water_batch_total = len(targets)
+        self._water_batch_done = 0
+        self._water_batch_ok = 0
+
+        raw_rl_w = snap.get("rl_water") if isinstance(snap, dict) else None
+        if isinstance(raw_rl_w, int) and not isinstance(raw_rl_w, bool) and raw_rl_w > 0:
+            # 4.5.3 新版主人快照带 rl_water：按上限一次性发完，恢复「一下浇完」的爽快手感
+            self._stop_batch_queue()
+            burst = max(1, min(60, raw_rl_w))
+            immediate = targets[:burst]
+            rest = targets[burst:]
+            sent = 0
+            for idx in immediate:
+                if self.p2p.request_water(self.visiting_pid, idx):
+                    sent += 1
+            if rest:
+                self._start_paced_batch("water", rest, snap)
+            elif sent <= 0:
+                self._clear_water_batch()
+                self.status_lab.setText("💧 一键帮浇：所选地块已在等待回应或暂不可操作~")
+            elif self._water_batch_total > 0 and self._water_batch_done < self._water_batch_total:
+                self.status_lab.setText(f"💧 正在帮浇 {self._water_batch_done}/{self._water_batch_total}…")
+            return
+
+        # 旧版主人快照没有 rl_water：按每 10 秒 ≤12 次排队发送，绝不丢请求
         self._start_paced_batch("water", targets, snap)
 
     def _my_player_id(self) -> str:
@@ -854,6 +917,9 @@ class FarmDialog(Dialog):
         self.selected_soil = sid
         for k, b in self.soil_btns.items():
             b.setChecked(k == sid)
+        if sid is not None and sid in CFG.SOIL_BY_ID:
+            s = CFG.SOIL_BY_ID[sid]
+            self.status_lab.setText(f"已选 {s.name}：{s.desc}")
         play_game_sfx(self.win, "click", 0.55)
 
     def _pick_tier(self, tid: str) -> None:

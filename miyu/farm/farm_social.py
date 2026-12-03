@@ -215,6 +215,7 @@ class SocialMixin:
                 "water": CFG.RATE_LIMIT_MAX_WATER,
                 "win": CFG.RATE_LIMIT_WINDOW_S,
             },
+            "rl_water": CFG.RATE_LIMIT_MAX_WATER,
             "ts": round(t_now, 2),
             "plots": plots_pub,
             "gal": [self._exhibit_pub(e) for e in self.gallery[:CFG.GALLERY_SLOTS]],
@@ -415,6 +416,9 @@ class SocialMixin:
                 return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "empty", "plot": plot_idx,
                         "msg": "地块已收获或为空，不需要浇水啦"}
             if pl.is_mature(t_now):
+                if pl.outcome == "dead":
+                    return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "dead", "plot": plot_idx,
+                            "msg": "作物已经枯死，不需要浇水啦"}
                 return {"pv": CFG.P2P_PROTOCOL_VERSION, "ok": False, "code": "mature", "plot": plot_idx,
                         "msg": "作物已经成熟，不需要浇水啦"}
             if hid in pl.watered_by:
@@ -511,7 +515,7 @@ class SocialMixin:
 
     def apply_water_response(self, host_id: str, host_nick: str, resp: dict,
                              *, now: float | None = None) -> dict:
-        """帮浇者收到主人端确认回执后发放帮浇经验（每日上限保护）并记入热心园丁榜。"""
+        """帮浇者收到主人端确认回执后按作物经验 × 10%（至少 1，无每日上限）发放农场经验并记入热心园丁榜。"""
         t_now = time.time() if now is None else float(now)
         self._roll_day_and_week(t_now)
         if not isinstance(resp, dict) or not self._consume_pending("water", str(host_id)[:64], resp, t_now):
@@ -522,7 +526,7 @@ class SocialMixin:
         hnick = str(host_nick or "好友")[:20]
         self.stats["water_help_ok"] += 1
         self.season["water"] += 1
-        xp_gain = min(CFG.FRIEND_WATER_XP, max(0, CFG.FRIEND_WATER_XP_DAILY_CAP - self.daily_water_xp))
+        xp_gain = CFG.friend_water_xp(resp.get("crop"))
         self.daily_water_xp += xp_gain
         ups = self._add_xp(xp_gain)
         cr = CFG.CROP_BY_ID.get(resp.get("crop", ""))

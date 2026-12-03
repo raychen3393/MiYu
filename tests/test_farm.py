@@ -49,9 +49,9 @@ class FarmCoreTests(unittest.TestCase):
         # 所有作物普通收获 10 份 = 2 × 种子价
         for c in CFG.ALL_CROPS:
             self.assertEqual(c.unit_price * CFG.NORMAL_HARVEST_QTY, c.seed_price * 2)
-        # 验证 5 种土地理论期望利润（单位：种子价）
+        # 验证 5 种土地理论期望利润（单位：种子价，4.5.3 好地降租金 + 分土地巨型倍数）
         c0 = CFG.BASE_CROPS[0]
-        for sid, mult in (("normal", 0.50), ("fertile", 1.05), ("black", 1.48), ("gold", 1.876), ("starlight", 2.524)):
+        for sid, mult in (("normal", 0.50), ("fertile", 1.05), ("black", 1.5144), ("gold", 2.18368), ("starlight", 3.44396)):
             self.assertAlmostEqual(CFG.expected_profit_per_plot(c0.id, sid) / c0.seed_price, mult, places=3)
         # 2026~2035 农历节日精准公历表 + 圣诞
         self.assertIn("kumquat", CFG.active_festival_crop_ids("2026-02-17"))   # 2026 春节
