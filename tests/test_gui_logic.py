@@ -3927,8 +3927,8 @@ class FunNetTests(unittest.TestCase):
         joy = B.win.pet_growth.joy
         self.assertTrue(A.win.beat_pet(B.id, "hammer", lobby))
         self.assertTrue(pump_until(self.all, lambda: any("用玩具锤揍了你的" in t for t in B.systems("lobby"))
-                                   and any("用玩具锤揍了" in t for t in C.systems("lobby"))))
-        self.assertTrue(any("你 用玩具锤揍了" in t for t in A.systems("lobby")))
+                                   and any("用玩具锤揍了" in t for t in C.systems("lobby"))
+                                   and any("你 用玩具锤揍了" in t for t in A.systems("lobby"))))   # 三方都等到再检查
         self.assertEqual(B.win.pet._hurt[0], "hammer")
         self.assertLess(B.win.pet_growth.joy, joy + 0.001)
         self.assertEqual(A.win._beat_pending, {})

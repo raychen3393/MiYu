@@ -206,6 +206,7 @@ class WaterXpReworkTests(unittest.TestCase):
         # 5) 同一块地每茬最多 MAX_FRIEND_WATER_PER_PLOT 次；成熟和枯死不能浇、不给经验
         host = FarmModel({"v": 2, "level": 35, "gold": 500_000, "last_ts": T0}, now=T0)
         host.plant(0, "pumpkin", "fertile", now=T0)
+        host.plots[0].outcome = "normal"        # 收成是随机抽的，固定成普通，避免偶尔抽到枯死
         r1 = host.handle_water_request("u1", "甲", 0, now=T0)
         r2 = host.handle_water_request("u2", "乙", 0, now=T0)
         r3 = host.handle_water_request("u3", "丙", 0, now=T0)
