@@ -1,7 +1,7 @@
 """
 密语 · 「🎮 游乐厅 3.0」通用局域网排行榜与回放同步混入模块（挂载到现有局域网加密通道，零新 socket）。
 特性：
-  · 复用 miyu.arcade_common.leaderboard.ArcadeLeaderboardStore，同时支持 4 款 3.0 小游戏的多榜存储与合并
+  · 复用 miyu.arcade_common.leaderboard.ArcadeLeaderboardStore，同时支持合成大萌宠、云端跳跳乐等 3.0 小游戏的多榜存储与合并
   · 落盘至 AccountStore 的独立加密文件 arcade.bin（DPAPI + 可选启动密码），1.5s 防抖自动保存
   · 所有联机事件携带协议版本 pv=1（ac_lb_sub / ac_lb_req / ac_lb_sync），旧版本客户端安全忽略
   · 远端记录接收时标为 pending，打开排行榜时按需用本机纯逻辑模拟器复现回放验分
@@ -17,13 +17,11 @@ from ..arcade_common.determinism import DeterministicSimBase
 from ..arcade_common.leaderboard import ArcadeLeaderboardStore, PROTO_VERSION
 
 
+# 4.5.6 已下线的小游戏（萌宠保卫战 td / 萌宠大战捣蛋怪 pvz）：本机榜单启动时清掉，好友发来的榜单直接丢弃，也不再发出去
+RETIRED_ARCADE_GAMES: frozenset[str] = frozenset({"td", "pvz"})
+
+
 def _default_sim_factory(game: str) -> Callable[[str, dict[str, Any]], DeterministicSimBase] | None:
-    if game == "td":
-        from ..td.td_sim import make_td_sim
-        return make_td_sim
-    if game == "pvz":
-        from ..pvz.pvz_sim import make_pvz_sim
-        return make_pvz_sim
     if game == "merge":
         from ..merge.merge_sim import make_merge_sim
         return make_merge_sim
@@ -41,6 +39,10 @@ class ArcadeNetMixin:
         raw = st.load_arcade() if (st is not None and hasattr(st, "load_arcade")) else {}
         self.arcade_lb = ArcadeLeaderboardStore(raw)
         self._arcade_dirty = False
+        purged = False
+        for g in RETIRED_ARCADE_GAMES:
+            if self.arcade_lb.boards.pop(g, None) is not None:
+                purged = True
         self._arcade_sim_factories: dict[str, Callable[[str, dict[str, Any]], DeterministicSimBase]] = {}
         self._arcade_lb_listeners: list[Callable[[str, str], None]] = []
         self._arcade_live_listeners: list[Callable[[str, str, dict[str, Any]], None]] = []
@@ -50,6 +52,8 @@ class ArcadeNetMixin:
         self._arcade_save_timer.setSingleShot(True)
         self._arcade_save_timer.setInterval(1500)
         self._arcade_save_timer.timeout.connect(self.arcade_flush_save)
+        if purged:
+            self.arcade_mark_dirty()
 
     def register_arcade_sim_factory(
         self,
@@ -170,6 +174,8 @@ class ArcadeNetMixin:
         """打包最近活跃的前 max_items 条榜单记录供对等节点增量合并。"""
         raw: list[tuple[int, str, str, dict[str, Any]]] = []
         for game, gmap in self.arcade_lb.boards.items():
+            if game in RETIRED_ARCADE_GAMES:
+                continue
             for bkey, bmap in gmap.items():
                 for entry in bmap.values():
                     raw.append((int(entry.get("ts", 0)), game, bkey, entry))
@@ -205,6 +211,8 @@ class ArcadeNetMixin:
                     pass
             return
         if name == "ac_lb_sub":
+            if str(data.get("game") or "") in RETIRED_ARCADE_GAMES:
+                return
             if self.arcade_lb.merge_sync_payload(data):
                 self.arcade_mark_dirty()
                 self._notify_arcade_lb(str(data.get("game") or ""), str(data.get("board") or ""))
@@ -219,7 +227,9 @@ class ArcadeNetMixin:
                 return
             touched: set[tuple[str, str]] = set()
             for it in items[:40]:
-                if isinstance(it, dict) and self.arcade_lb.merge_sync_payload(it):
+                if not isinstance(it, dict) or str(it.get("game") or "") in RETIRED_ARCADE_GAMES:
+                    continue
+                if self.arcade_lb.merge_sync_payload(it):
                     touched.add((str(it.get("game") or ""), str(it.get("board") or "")))
             if touched:
                 self.arcade_mark_dirty()

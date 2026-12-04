@@ -1,6 +1,6 @@
 """
 密语 4.1 · 「🎮 萌宠游乐厅 2.0」统一小游戏大厅与共享系统
-  · 集中展示全部 6 款 2.5D 萌宠单人小游戏（保卫萝卜塔防 / PvZ 塔防 / 合成大萌宠 / 接零食 / 云端跳跳乐 / 🌱 萌宠小农场）
+  · 集中展示全部 4 款 2.5D 萌宠单人小游戏（合成大萌宠 / 接零食 / 云端跳跳乐 / 🌱 萌宠小农场）
   · 统一提供：3 档难度倍率（🟢普通 / 🟠困难 / 🔴噩梦）、🌱每日同种挑战（Daily Seed）、
     🔇独立游戏静音开关、Boss 老板键自动暂停联动、以及 6 款游乐厅专属限定宠物装扮展示
 """
@@ -28,16 +28,20 @@ DIFFICULTIES: tuple[tuple[str, str, float, str], ...] = (
 )
 DIFF_BY_ID: dict[str, tuple[str, str, float, str]] = {d[0]: d for d in DIFFICULTIES}
 
-# 10 款游乐厅专属限定宠物装扮: (accessory_id, emoji, 中文名, 解锁条件说明)
+# 游乐厅专属限定宠物装扮: (accessory_id, emoji, 中文名, 解锁条件说明)
+# 4.5.6：「萌宠保卫战」「萌宠大战捣蛋怪」下线，它们的 8 件装扮变成绝版：
+# 已拥有的照常佩戴；没拥有的灰色显示、不再给获取方式。定义（fun.ACCESSORIES）必须保留：
+# 好友排行卡验签时会检查对方戴的饰品都认识，删了会让戴这些饰品的好友整张卡被拒。
+RETIRED_ACC_HINT = "🏛️ 绝版（小游戏已下线）"
 ARCADE_EXCLUSIVE_ACCS: tuple[tuple[str, str, str, str], ...] = (
-    ("carrot_hat", "🥕", "萝卜头套", "保卫战通关 / 达10波"),
-    ("td_crown", "👑", "守卫金冠", "保卫战无尽50波"),
-    ("syn_halo", "✨", "羁绊星环", "点亮全部8组羁绊"),
-    ("owl_goggles", "🦉", "哨兵夜视镜", "噩梦通关/3次挑战"),
-    ("sun_shades", "🌻", "向日葵墨镜", "大战捣蛋怪通关"),
-    ("owl_lantern", "🏮", "萤火提灯", "大战捣蛋怪浓雾通关"),
-    ("pvz_helmet", "🪖", "坚果头盔", "大战捣蛋怪全场景噩梦"),
-    ("trouble_crown", "😈", "捣蛋霸主冠", "我是捣蛋怪守住20次"),
+    ("carrot_hat", "🥕", "萝卜头套", RETIRED_ACC_HINT),
+    ("td_crown", "👑", "守卫金冠", RETIRED_ACC_HINT),
+    ("syn_halo", "✨", "羁绊星环", RETIRED_ACC_HINT),
+    ("owl_goggles", "🦉", "哨兵夜视镜", RETIRED_ACC_HINT),
+    ("sun_shades", "🌻", "向日葵墨镜", RETIRED_ACC_HINT),
+    ("owl_lantern", "🏮", "萤火提灯", RETIRED_ACC_HINT),
+    ("pvz_helmet", "🪖", "坚果头盔", RETIRED_ACC_HINT),
+    ("trouble_crown", "😈", "捣蛋霸主冠", RETIRED_ACC_HINT),
     ("capy_crown", "👑", "金豚王冠", "合出金豚王 / ≥1200分"),
     ("cosmic_halo", "🌌", "宇宙光环", "合成大萌宠双金豚大团圆"),
     ("diamond_capy", "💎", "钻豚徽章", "合成大萌宠噩梦≥1500分"),
@@ -48,6 +52,7 @@ ARCADE_EXCLUSIVE_ACCS: tuple[tuple[str, str, str, str], ...] = (
     ("wheat_pin", "🌾", "丰收麦穗", "农场升到Lv.10"),
     ("harvest_ribbon", "🎀", "丰收丝带", "农场赛季任意榜前3"),
 )
+RETIRED_ACCS: frozenset[str] = frozenset(a[0] for a in ARCADE_EXCLUSIVE_ACCS if a[3] == RETIRED_ACC_HINT)
 
 
 def daily_seed_int(game_key: str, day: str | None = None) -> int:
@@ -433,16 +438,12 @@ def make_daily_btn(parent, on_toggle, checked: bool = False) -> QPushButton:
     b.setCheckable(True)
     b.setChecked(checked)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
-    b.setToolTip("开启后今日局域网全群好友刷到完全相同的掉落顺序或怪物波次，公平比拼当日最高分！")
+    b.setToolTip("开启后今日局域网全群好友刷到完全相同的掉落顺序或关卡布局，公平比拼当日最高分！")
     b.clicked.connect(lambda _=False: on_toggle(b.isChecked()))
     return b
 
 
 ARCADE_GAMES: list[dict] = [
-    {"key": "td", "ico": "🥕", "title": "萌宠保卫战", "badge": "3.0", "col": "#FF922B",
-     "sub": "8炮塔×16分支 / 8羁绊 / 每日每周词条 / 无尽强化卡 / 局域网验分榜"},
-    {"key": "pvz", "ico": "🌻", "title": "萌宠大战捣蛋怪", "badge": "3.0", "col": "#40C057",
-     "sub": "14防线×12怪深度克制 / 白天夜晚浓雾 / 传送带砸罐 / 我是捣蛋怪异步对战"},
     {"key": "merge", "ico": "🍉", "title": "合成大萌宠", "badge": "3.0", "col": "#FA5252",
      "sub": "60Hz确定性物理 / 4种容器 / 20关谜题 / 能量槽Fever / 纯净与标准双榜 / 同种对决"},
     {"key": "snack", "ico": "🐟", "title": "接零食大作战", "badge": "2.0", "col": "#339AF0",
@@ -637,7 +638,7 @@ class ArcadeHubDialog(Dialog):
             if not rows:
                 return "群榜虚位以待"
             top = rows[0]
-            fk = {"td": "tb", "pvz": "pb", "merge": "mb", "snack": "sb", "cloud": "cb"}[kind]
+            fk = {"merge": "mb", "snack": "sb", "cloud": "cb"}[kind]
             return f"👑 {top['nick'][:6]} {top.get(fk, 0):,}"
         except Exception:
             return ""
@@ -645,7 +646,7 @@ class ArcadeHubDialog(Dialog):
     def _farm_summary(self) -> str:
         fm = getattr(self.win, "farm_model", None)
         if fm is not None:
-            return f"Lv.{fm.level} · 💰{fm.gold:,}"
+            return f"Lv.{fm.level} · " + (f"欠款{-fm.gold:,}💰" if fm.gold < 0 else f"💰{fm.gold:,}")
         try:
             st = getattr(self.win, "store", None)
             if st is not None and hasattr(st, "load_farm"):
@@ -653,7 +654,7 @@ class ArcadeHubDialog(Dialog):
                 if isinstance(raw, dict) and raw:
                     lv = int(raw.get("level", 1) or 1)
                     gold = int(raw.get("gold", 0) or 0)
-                    return f"Lv.{lv} · 💰{gold:,}"
+                    return f"Lv.{lv} · " + (f"欠款{-gold:,}💰" if gold < 0 else f"💰{gold:,}")
         except Exception:
             pass
         return "尚未开垦 · 送220💰"
@@ -670,11 +671,15 @@ class ArcadeHubDialog(Dialog):
         acc_parts = []
         for aid, ico, name, hint in ARCADE_EXCLUSIVE_ACCS:
             got = g.is_unlocked(aid)
-            acc_parts.append(f"{'✅' if got else '🔒'}{ico}{name}" + ("" if got else f"({hint})"))
+            if got:
+                acc_parts.append(f"✅{ico}{name}")
+            elif aid in RETIRED_ACCS:                   # 绝版：灰色、不给获取方式
+                acc_parts.append(f"<span style='color:#9AA0A6'>🏛️{ico}{name}(绝版)</span>")
+            else:
+                acc_parts.append(f"🔒{ico}{name}({hint})")
+        self.acc_lab.setTextFormat(Qt.TextFormat.RichText)
         self.acc_lab.setText("🎁 游乐厅限定装扮：" + "  ·  ".join(acc_parts))
         bests = {
-            "td": f"最高 {g.td_best:,} 分 ({g.td_waves}波)" if g.td_best else "尚未开战",
-            "pvz": f"最高 {g.pvz_best:,} 分 ({g.pvz_waves}波)" if g.pvz_best else "尚未开战",
             "merge": f"最高 {g.merge_best:,} 分" if g.merge_best else "尚未开战",
             "snack": f"最高 {g.snack_best:,} 分" if g.snack_best else "尚未开战",
             "cloud": f"最高 {g.cloud_best:,} 分" if g.cloud_best else "尚未开战",

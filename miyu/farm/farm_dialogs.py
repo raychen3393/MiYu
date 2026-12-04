@@ -199,7 +199,8 @@ class WarehouseDialog(Dialog):
         head = QHBoxLayout()
         head.addWidget(label("📦 农场仓库 · 藏品与出售", "dialogTitle"))
         head.addStretch(1)
-        self.gold_lab = label(f"💰 {model.gold:,}", "cardTitle")
+        self.gold_lab = label(CFG.gold_text(model.gold), "cardTitle")
+        self.gold_lab.setStyleSheet(CFG.DEBT_STYLE if model.gold < 0 else "")
         head.addWidget(self.gold_lab)
         lay.addLayout(head)
 
@@ -231,7 +232,8 @@ class WarehouseDialog(Dialog):
             it = self.bl.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        self.gold_lab.setText(f"💰 {self.model.gold:,}")
+        self.gold_lab.setText(CFG.gold_text(self.model.gold))
+        self.gold_lab.setStyleSheet(CFG.DEBT_STYLE if self.model.gold < 0 else "")
         fc = CFG.daily_forecast()
         day = fc["day"]
 
@@ -729,7 +731,8 @@ class FarmShopDialog(Dialog):
             it = self.bl.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        self.gold_lab.setText(f"💰 {self.model.gold:,}")
+        self.gold_lab.setText(CFG.gold_text(self.model.gold))
+        self.gold_lab.setStyleSheet(CFG.DEBT_STYLE if self.model.gold < 0 else "")
         self.dye_bar.setVisible(self.tab == "pet")
 
         if self.tab == "pet":

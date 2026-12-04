@@ -20,7 +20,7 @@ from miyu.window import pet as win_pet, records as win_records  # noqa: E402
 
 class V30BugfixAndSecurityTests(unittest.TestCase):
     def test_version_and_changelog_synced(self):
-        self.assertEqual(version.VERSION, "4.5.5")
+        self.assertEqual(version.VERSION, "4.5.6")
         self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
 
     def test_password_change_preserves_all_encrypted_blobs(self):
@@ -320,27 +320,26 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(__file__), "..", "miyu", "petgl.py")))
 
     def test_v380_games(self):
-        from miyu import arcade, cards, core, petmerge, petpvz, petrank as PR, pettd, sound
+        from miyu import arcade, cards, core, petmerge, petrank as PR, sound
         from miyu.widgets import Msg
-        # 1. 双塔防成长记录、每日首胜双倍与持久化
-        g = fun.PetGrowth()
-        g_td, _ = g.record_td_score(1800, 10, today="2026-11-26")
-        g_pvz, _ = g.record_pvz_score(1500, 8, today="2026-11-26")
-        self.assertGreater(g_td, 0)
-        self.assertGreater(g_pvz, 0)
-        self.assertEqual((g.td_best, g.td_waves, g.pvz_best, g.pvz_waves), (1800, 10, 1500, 8))
+        # 1. 每日首胜双倍与持久化（4.5.6 双塔防下线，td_* / pvz_* 旧存档字段原样透传）
+        g = fun.PetGrowth({"td_best": 1800, "td_waves": 10, "pvz_best": 1500, "pvz_waves": 8})
+        self.assertFalse(hasattr(g, "record_td_score"))
+        self.assertFalse(hasattr(g, "record_pvz_score"))
         pts_before = g.pass_pts
         self.assertTrue(g.claim_daily_game_bonus(today="2026-11-26"))
         self.assertFalse(g.claim_daily_game_bonus(today="2026-11-26"))
         self.assertEqual(g.pass_pts, pts_before + 30)
-        g2 = fun.PetGrowth(g.to_dict())
-        self.assertEqual((g2.td_best, g2.td_waves, g2.pvz_best, g2.pvz_waves, g2.game_first_day),
-                         (1800, 10, 1500, 8, "2026-11-26"))
-        # 2. 排行榜名片新增保卫萌宠(td)与萌宠大战(pvz)签名榜单
-        c = PR.make_card("c" * 64, "塔防王", "fox", "小狐", 900, "2026-W48", 0, [], td_best=3200, pvz_best=2900)
-        self.assertEqual(PR.standings({"c" * 64: c}, None, "td")[0]["tb"], 3200)
-        self.assertEqual(PR.standings({"c" * 64: c}, None, "pvz")[0]["pb"], 2900)
-        # 3. 战绩挑战卡校验与渲染
+        d2 = g.to_dict()
+        self.assertEqual((d2["td_best"], d2["td_waves"], d2["pvz_best"], d2["pvz_waves"]), (1800, 10, 1500, 8))
+        g2 = fun.PetGrowth(d2)
+        self.assertEqual(g2.game_first_day, "2026-11-26")
+        # 2. 4.5.6：排行榜名片不再写保卫萌宠(tb) / 萌宠大战(pb)
+        c = PR.make_card("c" * 64, "塔防王", "fox", "小狐", 900, "2026-W48", 0, [], merge_best=3200)
+        self.assertNotIn("tb", c)
+        self.assertNotIn("pb", c)
+        self.assertEqual(PR.standings({"c" * 64: c}, None, "merge")[0]["mb"], 3200)
+        # 3. 战绩挑战卡校验与渲染（已下线游戏的旧卡片照常能显示）
         raw_card = {"type": "score", "g": "td", "s": 3200, "d": "金萝卜通关", "pn": "小狐", "sp": "fox", "lv": 12, "wear": []}
         self.assertIsNotNone(core.clean_card(raw_card))
         sc_w = cards.make_card(Msg("战绩", card=raw_card), {})
@@ -349,24 +348,10 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
         for k in ("pop", "merge", "combo", "coin", "shoot", "freeze", "boom", "jump", "boost", "hurt", "build", "win", "lose"):
             pcm = sound.game_sfx_pcm(k)
             self.assertGreater(len(pcm), 500)
-        # 5. 双塔防与游乐厅核心数据结构 & 建塔/种植物逻辑
-        self.assertEqual(len(pettd.TD_MAPS), 3)
-        self.assertEqual(len(pettd.TD_TOWERS), 8)
-        self.assertEqual(len(petpvz.PVZ_PLANTS), 14)
-        self.assertEqual(len(arcade.ARCADE_GAMES), 6)
-        td_stage = pettd._TDStage(None, g, "cat")
-        td_stage.stop()
-        td_stage.running = True
-        self.assertTrue(td_stage.build_at((3, 2), "cat"))
-        self.assertTrue(td_stage.upgrade_selected())
-        self.assertEqual(td_stage.towers[(3, 2)]["lv"], 2)
-        self.assertTrue(td_stage.sell_selected())
-        self.assertNotIn((3, 2), td_stage.towers)
-        pvz_stage = petpvz._PvZStage(None)
-        pvz_stage.stop()
-        pvz_stage.running = True
-        self.assertTrue(pvz_stage.plant_at(0, 0, "sun"))
-        self.assertIn((0, 0), pvz_stage.plants)
+        # 5. 游乐厅：4.5.6 双塔防下线后剩 4 款
+        self.assertEqual(len(arcade.ARCADE_GAMES), 4)
+        self.assertNotIn("td", [x["key"] for x in arcade.ARCADE_GAMES])
+        self.assertNotIn("pvz", [x["key"] for x in arcade.ARCADE_GAMES])
         # 6. 合成大萌宠 3 道具可用
         mg_stage = petmerge._MergePetStage(None)
         mg_stage.stop()
@@ -487,7 +472,7 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
 
     def test_v400_arcade_2(self):
         """4.0.0 萌宠游乐厅 2.0：3档难度 / 每日同种 / 独立静音 / 4限定装扮 / 5款小游戏新机制。"""
-        from miyu import arcade, petmerge, petpass, petpvz, pettd, sound
+        from miyu import arcade, petmerge, petpass, sound
 
         # 1. 每日同种确定性种子 & 独立静音
         s1 = arcade.daily_seed_int("td", "2026-11-27")
@@ -531,71 +516,6 @@ class V30Pet3DAndUIUpgradeTests(unittest.TestCase):
             self.assertTrue(bool(name))
             self.assertTrue(g.is_unlocked(aid))
             self.assertEqual(g.unlock_arcade_acc(aid), "")  # 幂等
-        g_norm = fun.PetGrowth()
-        g_nm = fun.PetGrowth()
-        xp_n, _ = g_norm.record_td_score(360, 5, today="2026-11-27", diff_mul=1.0)
-        xp_nm, _ = g_nm.record_td_score(360, 5, today="2026-11-27", diff_mul=2.0)
-        self.assertGreater(xp_nm, xp_n)
-        self.assertGreater(g_nm.pass_pts, g_norm.pass_pts)
-
-        # 3. 萌宠保卫战 2.0：3档难度 / 羁绊 / 冰封Boss点击破冰 / 无尽存档读档
-        st_td = pettd._TDStage(None, g, "cat", win=fw)
-        st_td.load_map(0, endless=True, diff="nightmare", daily_mode=True)
-        self.assertEqual(st_td.hearts, 3)
-        self.assertEqual(st_td.gold, 200)
-        st_td.gold = 999
-        # 找两格相邻空地建造 🐧冰霜企鹅 + 🐕雷电柴犬 验证超导连锁羁绊
-        free = [(c, r) for r in range(pettd.ROWS) for c in range(pettd.COLS)
-                if (c, r) not in st_td.path_tiles and (c, r) not in st_td.obstacles]
-        pair = next(((a, b) for a in free for b in free if a != b and max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= 1))
-        self.assertTrue(st_td.build_at(pair[0], "penguin"))
-        self.assertTrue(st_td.build_at(pair[1], "shiba"))
-        self.assertIn("superconduct", st_td.towers[pair[0]]["synergies"])
-        self.assertIn("superconduct", st_td.towers[pair[1]]["synergies"])
-        # Boss 冰封炮塔 → 点击破冰
-        st_td.towers[pair[0]]["frozen_t"] = 8.0
-        self.assertTrue(st_td.unfreeze_tower(pair[0]))
-        self.assertEqual(st_td.towers[pair[0]]["frozen_t"], 0.0)
-        # 无尽存档 → PetGrowth 序列化 → 读档恢复
-        st_td.wave = 7
-        st_td.score = 4321
-        snap = st_td.export_endless_state()
-        self.assertIsNotNone(snap)
-        g.td_save = snap
-        g2 = fun.PetGrowth(g.to_dict())
-        self.assertIsNotNone(g2.td_save)
-        st_td2 = pettd._TDStage(None, g2, "cat", win=fw)
-        self.assertTrue(st_td2.load_endless_state(g2.td_save))
-        self.assertEqual(st_td2.score, 4321)
-        self.assertEqual(len(st_td2.towers), 2)
-        st_td.stop()
-        st_td2.stop()
-        # 精英怪波次校验
-        w5 = pettd._build_wave(5, "nightmare")
-        kinds_w5 = {e["kind"] for e in w5}
-        self.assertTrue({"ghost", "turtle", "boss"}.issubset(kinds_w5))
-
-        # 4. 萌宠大战捣蛋怪 2.0：8植物 / 0推车噩梦 / 辣椒猫清整行 / 磁力小熊吸盔 / 新怪
-        self.assertIn("chili", petpvz.PVZ_BY_ID)
-        self.assertIn("magnet", petpvz.PVZ_BY_ID)
-        st_pvz = petpvz._PvZStage(None, win=fw)
-        st_pvz.reset(endless=False, diff="nightmare", daily_mode=True)
-        self.assertTrue(all(m["used"] for m in st_pvz.mowers))  # 噩梦 0 台推车
-        st_pvz.sun = 500
-        self.assertTrue(st_pvz.plant_at(2, 2, "magnet"))
-        mx, my = petpvz._cell_center(3, 2)
-        z_fb = {"kind": "football", "hp": 300, "max_hp": 300, "spd": 31.0, "pts": 70,
-                "vaulted": False, "has_metal": True, "summoned": False,
-                "lane": 2, "x": mx, "y": my, "slow_t": 0.0, "eat_cd": 0.0, "wob": 0.0, "vault_t": 0.0}
-        st_pvz.zombies.append(z_fb)
-        self.assertTrue(st_pvz._trigger_magnet(st_pvz.plants[(2, 2)]))
-        self.assertFalse(z_fb["has_metal"])
-        self.assertLess(z_fb["hp"], 300)
-        st_pvz._trigger_chili({"lane": 2})
-        self.assertLessEqual(z_fb["hp"], 0)
-        w5_pvz = petpvz._build_pvz_wave(5, "hard")
-        self.assertTrue(any(z["kind"] in ("football", "magician", "boss") for z in w5_pvz))
-        st_pvz.stop()
 
         # 5. 合成大萌宠 2.0：精准落点 / 未来2球 / 狂热微缩8% / 冰冻球解冻
         st_mg = petmerge._MergePetStage(None, win=fw)

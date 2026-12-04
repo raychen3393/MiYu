@@ -290,7 +290,7 @@ def build_specs(w) -> list[Spec]:
              keys="农场 3D 抗锯齿 闪烁 黑屏 MSAA SMAA"),
         Spec("pet", "宠物", "接零食大作战", "25 秒轻互动小游戏,赢取宠物经验、心情与通行证积分", action="开始玩…",
              set=w.show_snack_game, keys="小游戏 接零食 互动"),
-        Spec("pet", "游乐厅", "游乐厅特效强度", "控制塔防、合成、跳跳乐等小游戏的粒子、伤害数字与慢动作演出", "choice",
+        Spec("pet", "游乐厅", "游乐厅特效强度", "控制合成、跳跳乐等小游戏的粒子、伤害数字与慢动作演出", "choice",
              get=lambda: str(w.fun.get("arcade_vfx") or "full"),
              set=lambda v: w.set_fun("arcade_vfx", v),
              options=[("full", "完整特效"), ("simple", "简洁模式"), ("off", "关闭特效")],

@@ -1046,7 +1046,8 @@ class FarmDialog(Dialog):
         self.lv_lab.setText(f"Lv.{m.level}{pr_s}" + (" (满级)" if m.level >= CFG.FARM_MAX_LEVEL else ""))
         self.xp_bar.setRange(0, max(1, need))
         self.xp_bar.setValue(need if m.level >= CFG.FARM_MAX_LEVEL else min(need, m.xp))
-        self.gold_lab.setText(f"💰 {m.gold:,}")
+        self.gold_lab.setText(CFG.gold_text(m.gold))
+        self.gold_lab.setStyleSheet(CFG.DEBT_STYLE if m.gold < 0 else "")
 
         fc = CFG.daily_forecast()
         self.weather_lab.setText(f"{fc['weather_name']}")

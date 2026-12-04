@@ -115,10 +115,18 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
   let lastPan = null;
   let moved = 0;
   let panning = false;
+  // 聚焦（全息投影等）：临时把镜头移到某点，结束后回到原来的位置；聚焦期间玩家一滚轮 / 拖动就退出聚焦
+  let focusSaved = null;
+  function dropFocus() {
+    if (!focusSaved) return;
+    focusSaved = null;
+    clampTarget(goal.target, goal.dist);
+  }
 
   canvas.addEventListener('wheel', (ev) => {
     if (!enabled || ev.ctrlKey) return;            // Ctrl+滚轮留给软件做窗口缩放
     ev.preventDefault();
+    dropFocus();
     const step = Math.max(-3, Math.min(3, ev.deltaY / 100));
     zoomAt(ev.clientX, ev.clientY, Math.pow(1.12, step));
   }, { passive: false });
@@ -158,6 +166,7 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
     if (lastPan && allowed(goal.dist) > 0.01) {
       if (!panning && moved <= 3) return;          // 轻点地块时 3px 内不抖动镜头
       panning = true;
+      dropFocus();
       const p0 = groundAt(lastPan.x, lastPan.y, goal);
       const p1 = groundAt(cx, cy, goal);
       if (p0 && p1) {
@@ -186,6 +195,7 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
   return {
     /** 切换视角预设：elev / az 为角度（度 / 弧度），fitDist 为全景距离 */
     setView({ target, elev, az, fitDist, near = 0.45, far = 1.0, farTarget = null, panRadius = 3, panBox = null }, { keepZoom = false } = {}) {
+      focusSaved = null;                 // 换视图时作废聚焦
       const e = elev * Math.PI / 180;
       dir.set(Math.sin(az) * Math.cos(e), Math.sin(e), Math.cos(az) * Math.cos(e)).normalize();
       base.copy(target);
@@ -220,7 +230,23 @@ export function createFixedCam(camera, canvas, { onChange = () => {} } = {}) {
       cur.target.copy(goal.target);
       place(cur);
     },
+    /** 平滑移到 target（世界坐标，可以离地），距离 = 全景距离 × k；结束时调用 unfocus 回到原位 */
+    focus(target, k = 0.6) {
+      if (!focusSaved) focusSaved = { t: goal.target.clone(), d: goal.dist };
+      goal.target.copy(target);
+      goal.dist = fit * Math.min(maxK, Math.max(minK, k));
+      onChange();
+    },
+    unfocus() {
+      if (!focusSaved) return;
+      goal.target.copy(focusSaved.t);
+      goal.dist = focusSaved.d;
+      focusSaved = null;
+      onChange();
+    },
+    get focused() { return !!focusSaved; },
     reset() {
+      focusSaved = null;
       goal.target.copy(base);
       goal.dist = fit;
       onChange();

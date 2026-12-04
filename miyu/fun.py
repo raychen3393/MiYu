@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import copy
 import math
 import random
 import re
@@ -474,6 +475,21 @@ def diary_text(day: dict) -> str:
     return "".join(parts)
 
 
+
+_LEGACY_GAME_PREFIXES = ("td_", "pvz_")
+
+
+def _legacy_game_fields(d: dict) -> dict:
+    """收下已下线小游戏（萌宠保卫战 td_* / 萌宠大战捣蛋怪 pvz_*）的旧存档字段，原样透传。"""
+    out: dict = {}
+    for k, v in d.items():
+        if isinstance(k, str) and k.startswith(_LEGACY_GAME_PREFIXES):
+            try:
+                out[k] = copy.deepcopy(v)
+            except Exception:                           # noqa: BLE001
+                continue
+    return out
+
 class PetGrowth:
     """宠物养成数据:经验、等级、名字、装扮、累计敲击数。纯数据,方便保存和测试。"""
 
@@ -538,30 +554,10 @@ class PetGrowth:
         self.snack_best = _int("snack_best")
         self.cloud_best = _int("cloud_best")
         self.merge_best = _int("merge_best")
-        self.td_best = _int("td_best")
-        self.td_waves = _int("td_waves")
-        self.pvz_best = _int("pvz_best")
-        self.pvz_waves = _int("pvz_waves")
+        # 4.5.6：「萌宠保卫战」「萌宠大战捣蛋怪」已下线。旧存档里所有 td_* / pvz_* 字段原样收着、原样写回，
+        # 游戏里任何地方都不读取、不显示；这样万一退回旧版本，这些数据也不会丢。
+        self._legacy_games: dict = _legacy_game_fields(d)
         self.game_first_day = str(d.get("game_first_day", ""))[:12]
-        raw_td_save = d.get("td_save")
-        self.td_save: dict | None = dict(raw_td_save) if isinstance(raw_td_save, dict) and raw_td_save.get("wave") else None
-        raw_td_syn = d.get("td_synergies")
-        self.td_synergies: set[str] = {str(x) for x in raw_td_syn if isinstance(x, str)} if isinstance(raw_td_syn, (list, set)) else set()
-        raw_td_mon = d.get("td_monsters")
-        self.td_monsters: set[str] = {str(x) for x in raw_td_mon if isinstance(x, str)} if isinstance(raw_td_mon, (list, set)) else set()
-        raw_td_ach = d.get("td_achievements")
-        self.td_achievements: set[str] = {str(x) for x in raw_td_ach if isinstance(x, str)} if isinstance(raw_td_ach, (list, set)) else set()
-        self.td_challenges_done = _int("td_challenges_done")
-        raw_pvz_save = d.get("pvz_save")
-        self.pvz_save: dict | None = dict(raw_pvz_save) if isinstance(raw_pvz_save, dict) and raw_pvz_save.get("wave") else None
-        raw_pvz_mon = d.get("pvz_monsters")
-        self.pvz_monsters: set[str] = {str(x) for x in raw_pvz_mon if isinstance(x, str)} if isinstance(raw_pvz_mon, (list, set)) else set()
-        raw_pvz_ach = d.get("pvz_achievements")
-        self.pvz_achievements: set[str] = {str(x) for x in raw_pvz_ach if isinstance(x, str)} if isinstance(raw_pvz_ach, (list, set)) else set()
-        raw_pvz_nm = d.get("pvz_nm_scenes")
-        self.pvz_nm_scenes: set[str] = {str(x) for x in raw_pvz_nm if isinstance(x, str)} if isinstance(raw_pvz_nm, (list, set)) else set()
-        self.pvz_challenges_done = _int("pvz_challenges_done")
-        self.pvz_defends_won = _int("pvz_defends_won")
         raw_mg_cnt = d.get("merge_counts")
         self.merge_counts: dict[str, int] = (
             {str(k): max(0, int(v)) for k, v in raw_mg_cnt.items() if isinstance(v, (int, float))}
@@ -1072,48 +1068,6 @@ class PetGrowth:
         self._check(day)
         return True
 
-    def record_td_score(self, score: int, waves: int = 0, today: str | None = None,
-                        diff_mul: float = 1.0) -> tuple[int, int]:
-        """记录「萌宠保卫战(保卫萝卜风)」成绩,返回 (获得经验, 升了几级)。每天上限 300 经验。"""
-        self._roll_day(today)
-        score = max(0, int(score))
-        waves = max(0, int(waves))
-        mul = max(1.0, min(2.5, float(diff_mul)))
-        if score > self.td_best:
-            self.td_best = score
-        if waves > self.td_waves:
-            self.td_waves = waves
-        used = int(self.daily.get("td_xp", 0))
-        gain = min(max(0, 300 - used), int(round(max(25, score // 12) * mul))) if score > 0 else 0
-        self.daily["td_xp"] = used + gain
-        self.pass_pts += min(80, int(round(min(40, max(10, score // 45)) * mul)))
-        self.joy = clamp(self.joy + 18)
-        before = self.level
-        self.xp += gain
-        self._check(today)
-        return gain, self.level - before
-
-    def record_pvz_score(self, score: int, waves: int = 0, today: str | None = None,
-                         diff_mul: float = 1.0) -> tuple[int, int]:
-        """记录「萌宠大战捣蛋怪(植物大战僵尸风)」成绩,返回 (获得经验, 升了几级)。每天上限 300 经验。"""
-        self._roll_day(today)
-        score = max(0, int(score))
-        waves = max(0, int(waves))
-        mul = max(1.0, min(2.5, float(diff_mul)))
-        if score > self.pvz_best:
-            self.pvz_best = score
-        if waves > self.pvz_waves:
-            self.pvz_waves = waves
-        used = int(self.daily.get("pvz_xp", 0))
-        gain = min(max(0, 300 - used), int(round(max(25, score // 12) * mul))) if score > 0 else 0
-        self.daily["pvz_xp"] = used + gain
-        self.pass_pts += min(80, int(round(min(40, max(10, score // 45)) * mul)))
-        self.joy = clamp(self.joy + 18)
-        before = self.level
-        self.xp += gain
-        self._check(today)
-        return gain, self.level - before
-
     def save_preset(self, slot: str, name: str = "", species: str = "") -> bool:
         """保存当前装扮、染色、毛色、瞳色、小窝、表情到指定穿搭方案槽位("1"~"6")。"""
         sk = str(slot)
@@ -1217,7 +1171,7 @@ class PetGrowth:
         return min(1.0, 0.80 + 0.02 * (self.level - 1))
 
     def to_dict(self) -> dict:
-        return {"xp": self.xp, "taps": self.taps, "messages": self.messages, "name": self.name,
+        out = {"xp": self.xp, "taps": self.taps, "messages": self.messages, "name": self.name,
                 "wear": list(self.wear), "born": self.born, "daily": dict(self.daily), "streak": self.streak,
                 "last_day": self.last_day, "streak_got": list(self.streak_got), "owned": sorted(self.owned),
                 "tickets": self.tickets, "gacha_day": self.gacha_day, "pity": self.pity, "counts": dict(self.counts),
@@ -1228,19 +1182,7 @@ class PetGrowth:
                 "checkin_days": self.checkin_days, "checkin_last": self.checkin_last,
                 "pass_pts": self.pass_pts, "pass_claimed": sorted(self.pass_claimed),
                 "snack_best": self.snack_best, "cloud_best": self.cloud_best, "merge_best": self.merge_best,
-                "td_best": self.td_best, "td_waves": self.td_waves,
-                "pvz_best": self.pvz_best, "pvz_waves": self.pvz_waves,
-                "game_first_day": self.game_first_day, "td_save": dict(self.td_save) if self.td_save else None,
-                "td_synergies": sorted(self.td_synergies),
-                "td_monsters": sorted(self.td_monsters),
-                "td_achievements": sorted(self.td_achievements),
-                "td_challenges_done": self.td_challenges_done,
-                "pvz_save": dict(self.pvz_save) if self.pvz_save else None,
-                "pvz_monsters": sorted(self.pvz_monsters),
-                "pvz_achievements": sorted(self.pvz_achievements),
-                "pvz_nm_scenes": sorted(self.pvz_nm_scenes),
-                "pvz_challenges_done": self.pvz_challenges_done,
-                "pvz_defends_won": self.pvz_defends_won,
+                "game_first_day": self.game_first_day,
                 "merge_counts": dict(self.merge_counts),
                 "merge_shinies": sorted(self.merge_shinies),
                 "merge_cosmic": self.merge_cosmic,
@@ -1256,6 +1198,9 @@ class PetGrowth:
                 "presets": {k: dict(v) for k, v in self.presets.items()},
                 "aura": self.aura, "material": self.material, "render3d": self.render3d,
                 "custom_lines": list(self.custom_lines), "off_work": self.off_work}
+        for k, v in self._legacy_games.items():        # 已下线小游戏的旧字段：原样写回
+            out.setdefault(k, copy.deepcopy(v))
+        return out
 
 
 SPARK_COLORS = {

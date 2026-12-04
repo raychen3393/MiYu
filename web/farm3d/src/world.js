@@ -11,6 +11,7 @@ import { buildIsland, EXPAND_SX, EXPAND_SZ } from './island.js';
 import { createAmbient } from './ambient.js';
 import { createGallery } from './gallery.js';
 import { createRevealFX } from './reveal-fx.js';
+import { createHologram } from './hologram.js';
 
 // ---------------------------------------------------------------- 路径工具（按距离采样，朝向前后看）
 export function makePath(points, speed, tStart) {
@@ -158,11 +159,24 @@ export function createWorld(K, look, opts = {}) {
     showcaseSlots.push({ idx: i, group: g, hit: hb, body: null, crop: null, glowMat: null, item: null, topY: 1.25 });
   }
 
+  // 展台全息投影（点击展台展开 / 收起）
+  const holo = createHologram(K);
+  scene.add(holo.root);
+  let holoT = 0;
+  function toggleHolo(i, t = holoT) {
+    const slot = showcaseSlots[i];
+    if (!slot || !slot.item || !slot.group.visible) { holo.hide(t); return false; }
+    if (holo.open && holo.slot === i) { holo.hide(t); return false; }
+    return holo.show(t, i, slot.item, slot.group.position, slot.topY - 0.12, { gold: !!cur.showcaseGold });
+  }
+
   function rebuildShowcases(list, goldMode, expanded) {
     const arr = Array.isArray(list) ? list.slice(0, SHOWCASE_SLOTS) : [];
     const key = `${expanded ? 1 : 0}|${goldMode ? 1 : 0}|` + arr.map(e => `${e.crop}:${e.size}:${(e.traits || []).join(',')}:${e.mystery ? 1 : 0}`).join(';');
     if (key === cur.showcaseKey) return;
     cur.showcaseKey = key;
+    cur.showcaseGold = !!goldMode;
+    holo.hide(holoT);
 
     for (let i = 0; i < SHOWCASE_SLOTS; i++) {
       const slot = showcaseSlots[i];
@@ -633,6 +647,8 @@ export function createWorld(K, look, opts = {}) {
         sl.glowMat.emissiveIntensity = 0.1 + nightK * 0.95 + 0.06 * Math.sin(t * 2.0 + i);
       }
     }
+    holoT = t;
+    holo.update(t, dt, camera, { day: 1 - nightK });
     if (revealFx.active) {
       const rFx = revealFx.updateAt(Math.max(0, t - revealT0), camera);
       cur.revealGlow = rFx.screenGlow || 0;
@@ -767,6 +783,7 @@ export function createWorld(K, look, opts = {}) {
 
   function busy(t) {
     if (revealFx.active) return true;
+    if (holo.active) return true;
     if (S.chase && t <= S.chase.tEnd + 0.1) return true;
     return S.events.some(e => t - e.t0 < 1.7 && e.t0 <= t + 0.5);
   }
@@ -795,5 +812,8 @@ export function createWorld(K, look, opts = {}) {
       return gallery;
     },
     setHover(i) { S.hover = i; },
+    toggleHolo,
+    closeHolo() { holo.hide(holoT); },
+    holo,
   };
 }

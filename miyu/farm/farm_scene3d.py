@@ -285,11 +285,13 @@ def showcase_state(model, visit_snap: dict | None) -> list[dict]:
         for e in raw[:CFG.FARM_SHOWCASE_SLOTS]:
             if isinstance(e, dict) and e.get("c") in CFG.CROP_BY_ID:
                 out.append({"crop": e["c"], "size": "giant" if e.get("z") == "g" else "normal",
-                            "traits": CFG.clean_traits(e.get("t")), "mystery": bool(e.get("ms"))})
+                            "traits": CFG.clean_traits(e.get("t")), "mystery": bool(e.get("ms")),
+                            "rarity": CFG.CROP_BY_ID[e["c"]].rarity})
     else:
         for e in model.showcase_exhibits()[:CFG.FARM_SHOWCASE_SLOTS]:
             out.append({"crop": e["crop"], "size": "giant" if e.get("size") == "giant" else "normal",
-                        "traits": CFG.clean_traits(e.get("traits")), "mystery": bool(e.get("mystery"))})
+                        "traits": CFG.clean_traits(e.get("traits")), "mystery": bool(e.get("mystery")),
+                        "rarity": CFG.CROP_BY_ID[e["crop"]].rarity if e.get("crop") in CFG.CROP_BY_ID else ""})
     return out
 
 

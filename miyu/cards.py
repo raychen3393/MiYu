@@ -665,6 +665,17 @@ class _LevelView(QWidget):
         p.end()
 
 
+# 4.5.6：已下线的小游戏。它们的旧聊天卡片照常显示标题和成绩，但不画任何按钮，底部一行灰字提示已下线。
+RETIRED_GAMES: frozenset[str] = frozenset({"td", "pvz", "td_map", "pvz_def"})
+RETIRED_GAME_TIP = "该小游戏已下线"
+
+
+def _retired_note() -> QLabel:
+    lab = label(RETIRED_GAME_TIP, "faint", center=True)
+    lab.setStyleSheet("color: #9AA0A6; padding: 2px 0;")
+    return lab
+
+
 class GameScoreCard(CardBase):
     """3.8 游乐厅小游戏战绩挑战卡:展示萌宠头像、游戏名称、最高分/波次,群友可点「不服来战」直接开玩。"""
     W = 278
@@ -718,7 +729,9 @@ class GameScoreCard(CardBase):
 
         btn_txt = "🌱 去我的农场" if gk == "farm" else "🔥 不服来战"
         has_rep = bool(c.get("rep"))
-        if has_rep and gk != "farm":
+        if gk in RETIRED_GAMES:
+            self.lay.addWidget(_retired_note())
+        elif has_rep and gk != "farm":
             brow = QHBoxLayout()
             brow.setSpacing(6)
             b_watch = button("▶ 看回放", "", lambda _=False, card=dict(c): self.act.emit("watch_replay", card))
@@ -735,7 +748,7 @@ class GameScoreCard(CardBase):
 
 
 class TDMapCard(CardBase):
-    """保卫战 3.0 玩家共创自制地图卡：展示地图名、主题与路径规模，群友一键挑战或查看该图排行榜。"""
+    """已下线的「萌宠保卫战」自制地图卡：只显示地图信息和「该小游戏已下线」，没有按钮。"""
     W = 286
 
     def __init__(self, msg, state: dict) -> None:
@@ -756,19 +769,11 @@ class TDMapCard(CardBase):
         stat.setStyleSheet("padding: 5px 8px; border-radius: 9px; background: rgba(255,146,43,0.12); color: #E8590C; font-weight: 700;")
         self.lay.addWidget(stat)
 
-        brow = QHBoxLayout()
-        brow.setSpacing(6)
-        b_play = button("🔥 挑战此图", "primary", lambda _=False, spec=dict(m): self.act.emit("play_td_map", spec))
-        b_play.setMinimumHeight(32)
-        b_lb = button("🏆 地图榜", "", lambda _=False, spec=dict(m): self.act.emit("td_map_lb", spec))
-        b_lb.setMinimumHeight(32)
-        brow.addWidget(b_play, 1)
-        brow.addWidget(b_lb, 1)
-        self.lay.addLayout(brow)
+        self.lay.addWidget(_retired_note())
 
 
 class PvZDefCard(CardBase):
-    """大战捣蛋怪 3.0「我是捣蛋怪」异步防守布阵卡：群友花 900 捣蛋币来攻破，带确定性回放验分与守住率。"""
+    """已下线的「萌宠大战捣蛋怪」防守布阵卡：只显示布阵信息和「该小游戏已下线」，没有按钮。"""
     W = 286
 
     def __init__(self, msg, state: dict) -> None:
@@ -784,19 +789,8 @@ class PvZDefCard(CardBase):
 
         self.lay.addWidget(label(f"😈 我是捣蛋怪 · {name}", "cardTitle"))
         self.lay.addWidget(label(f"布阵者：{author}  ·  防线 {cnt} 株（☀️{spent}）", "fileSub"))
-        stat = label("你有 900 捣蛋币，能否冲破左侧小窝防线？", "hint", center=True)
-        stat.setStyleSheet("padding: 5px 8px; border-radius: 9px; background: rgba(64,192,87,0.12); color: #2B8A3E; font-weight: 700;")
-        self.lay.addWidget(stat)
 
-        brow = QHBoxLayout()
-        brow.setSpacing(6)
-        b_atk = button("😈 发起进攻", "primary", lambda _=False, spec=dict(d): self.act.emit("play_pvz_def", spec))
-        b_atk.setMinimumHeight(32)
-        b_lb = button("🛡️ 守住榜", "", lambda _=False, spec=dict(d): self.act.emit("pvz_def_lb", spec))
-        b_lb.setMinimumHeight(32)
-        brow.addWidget(b_atk, 1)
-        brow.addWidget(b_lb, 1)
-        self.lay.addLayout(brow)
+        self.lay.addWidget(_retired_note())
 
 
 def make_card(msg, state: dict) -> CardBase | None:

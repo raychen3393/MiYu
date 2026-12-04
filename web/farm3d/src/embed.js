@@ -9,6 +9,7 @@ import { createPainterlyLook } from './look-painterly.js';
 import { makeKit, CAM_AZIMUTH } from './kit.js';
 import { createWorld } from './world.js';
 import { layoutBadges } from './badges.js';
+import { variantName } from './crops.js';
 
 const PREFIX = 'MIYU3D:';
 const send = (msg) => { try { console.log(PREFIX + JSON.stringify(msg)); } catch (e) { /* 忽略 */ } };
@@ -111,6 +112,7 @@ function resetView() {
 function setView(v) {
   if (v === view || !VIEWS[v]) return;
   view = v;
+  world.closeHolo();                    // 切到展览馆 / 回农场时收起全息投影（resetView 会顺带取消镜头聚焦）
   fitDist = computeFit(camera.aspect);
   if (view === 'gallery') world.gallery();
   galBtn.textContent = view === 'gallery' ? '🌾 回农场' : '🏛️ 展览馆';
@@ -205,10 +207,35 @@ canvas.addEventListener('pointerup', (ev) => {
   downAt = null;
   if (moved > 6 || fcam.dragged > 6 || ev.button !== 0) return;
   const i = pick(ev);
-  if (i >= 0) { send({ t: 'click', i }); return; }
+  if (i >= 0) { closeHolo(); send({ t: 'click', i }); return; }
   const sc = pickShowcase(ev);
-  if (sc >= 0) send({ t: 'showcase_click', i: sc });
+  if (sc >= 0) {
+    toggleHolo(sc);                     // 农场展台：点一下展开全息投影，再点一下收起（详情卡改为点全息信息卡打开）
+  } else {
+    closeHolo();
+  }
+  poke();
 });
+// 全息投影开 / 关时，镜头平滑飞到展台上空把全息体框进画面，关掉后回到原来的视角
+const holoFocusPt = new THREE.Vector3();
+function toggleHolo(i) {
+  const opened = world.toggleHolo(i, t);
+  const h = world.holo;
+  if (opened && h.open) {
+    h.focusPoint(holoFocusPt);
+    fcam.focus(holoFocusPt, 0.55);
+  } else if (fcam.focused) {
+    fcam.unfocus();
+  }
+  poke();
+  return opened;
+}
+function closeHolo() {
+  world.closeHolo();
+  if (fcam.focused) fcam.unfocus();
+  poke();
+}
+window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeHolo(); });
 canvas.addEventListener('dblclick', (ev) => { if (pick(ev) < 0 && pickShowcase(ev) < 0) { fcam.reset(); poke(); } });
 quick.addEventListener('click', () => {
   const act = quick.dataset.act || '';
@@ -249,8 +276,62 @@ function syncGalleryLabels() {
     it.el.style.transform = `translate(${it.x.toFixed(1)}px, ${it.y.toFixed(1)}px) translate(-50%, -100%)`;
   }
 }
+// 全息投影信息卡（跟随全息体顶部）
+const holoCard = document.createElement('div');
+holoCard.id = 'holoCard';
+stage.appendChild(holoCard);
+(function injectHoloCss() {
+  const css = document.createElement('style');
+  css.textContent = `#holoCard{position:absolute;left:0;top:0;pointer-events:none;cursor:pointer;opacity:0;transition:opacity .25s ease;
+    padding:.32rem .75rem .36rem;border-radius:.55rem;white-space:nowrap;text-align:center;font-weight:800;
+    color:#e6fcff;background:linear-gradient(180deg,rgba(8,40,56,.78),rgba(6,26,40,.82));
+    border:.07rem solid rgba(120,235,255,.85);box-shadow:0 0 .9rem rgba(90,220,255,.55),inset 0 0 .6rem rgba(90,220,255,.25);
+    text-shadow:0 0 .35rem rgba(120,235,255,.9);letter-spacing:.02rem}
+  #holoCard.show{opacity:1;pointer-events:auto}
+  #holoCard .h{font-size:.5rem;font-weight:700;opacity:.7;margin-top:.1rem}
+  #holoCard .n{font-size:.82rem}
+  #holoCard .m{font-size:.58rem;font-weight:700;opacity:.92;margin-top:.08rem}
+  #holoCard.r-mythic{border-color:rgba(255,160,215,.95);box-shadow:0 0 1rem rgba(255,140,205,.6),inset 0 0 .6rem rgba(255,140,205,.25)}
+  #holoCard.r-legendary{border-color:rgba(255,214,90,.95)}
+  #holoCard.gold{color:#fff6d6;border-color:rgba(255,214,90,.95);background:linear-gradient(180deg,rgba(56,40,8,.78),rgba(40,26,6,.82));
+    box-shadow:0 0 .9rem rgba(255,200,80,.55),inset 0 0 .6rem rgba(255,200,80,.25);text-shadow:0 0 .35rem rgba(255,214,90,.9)}
+  #stage.gal #holoCard{display:none}`;
+  document.head.appendChild(css);
+})();
+const RARITY_NAME = { common: '普通', uncommon: '优良', rare: '稀有', epic: '史诗', legendary: '传说', mythic: '🌟 神话' };
+let holoCardKey = '';
+// 点全息信息卡 → 打开原来的展品详情卡（自家可撤下，串门只读）
+holoCard.addEventListener('pointerup', (ev) => {
+  ev.stopPropagation();
+  const h = world.holo;
+  if (h && h.open && h.slot >= 0) send({ t: 'showcase_click', i: h.slot });
+});
+holoCard.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+const holoTop = new THREE.Vector3();
+function syncHoloCard() {
+  const h = world.holo;
+  const inf = h && h.open ? h.info : null;
+  if (!inf || view !== 'farm') { holoCard.classList.remove('show'); return; }
+  const key = `${h.slot}|${inf.name}`;
+  if (key !== holoCardKey) {
+    holoCardKey = key;
+    const meta = [inf.rarity ? RARITY_NAME[inf.rarity] : '', variantName(inf.giant ? 'giant' : 'normal', inf.traits), inf.mystery ? '🎁 神秘种子' : '']
+      .filter(Boolean).join(' · ');
+    holoCard.innerHTML = '';
+    const n = document.createElement('div'); n.className = 'n'; n.textContent = `${inf.ico} ${inf.name}`;
+    const m = document.createElement('div'); m.className = 'm'; m.textContent = meta;
+    const hint = document.createElement('div'); hint.className = 'h'; hint.textContent = '点这里查看详情';
+    holoCard.append(n, m, hint);
+    holoCard.className = (inf.rarity ? `r-${inf.rarity}` : '') + (lastState && lastState.showcaseGold ? ' gold' : '');
+  }
+  const p = toScreen(h.topWorld(holoTop));
+  holoCard.style.transform = `translate(${(p.x - holoCard.offsetWidth / 2).toFixed(1)}px, ${(p.y - holoCard.offsetHeight - 6).toFixed(1)}px)`;
+  holoCard.classList.toggle('show', p.vis);
+}
+
 function syncOverlays() {
   syncGalleryLabels();
+  syncHoloCard();
   if (view !== 'farm') return;          // 展览馆里农场的气泡 / 飘字 / 铭牌由 CSS（#stage.gal）整体隐藏
   layoutBadges(badgeLayer, world.badgeAnchors(), new Set([hover, selected]), toScreen, badgeEls);
 
@@ -352,6 +433,7 @@ window.MIYU3D = {
     if (!state || typeof state !== 'object') return;
     lastState = state;
     world.apply(state);
+    if (fcam.focused && !world.holo.open) fcam.unfocus();   // 展台内容变了（换展品 / 串门）投影已收起：镜头也回去
     const ng = world.grid >= 5 ? 5 : 4;
     if (ng !== curFarmGrid) {
       curFarmGrid = ng;

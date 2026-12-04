@@ -383,7 +383,7 @@ class FarmModel(SocialMixin, SeasonMixin):
         self.level = max(1, min(CFG.FARM_MAX_LEVEL, int(d.get("level", 1) or 1)))
         self.xp = max(0, int(d.get("xp", 0) or 0))
         self.total_xp = max(0, int(d.get("total_xp", CFG.total_xp_for_level(self.level) + self.xp) or 0))
-        self.gold = max(0, int(d.get("gold", CFG.START_GOLD) or 0))
+        self.gold = max(-CFG.MAX_DEBT, int(d.get("gold", CFG.START_GOLD) or 0))   # 4.5.6：允许欠款
         self.total_gold_earned = max(0, int(d.get("earned", 0) or 0))
         self.total_gold_spent = max(0, int(d.get("spent", 0) or 0))
 
@@ -801,7 +801,7 @@ class FarmModel(SocialMixin, SeasonMixin):
 
         free_relief = (crop_id == "radish" and chosen == "normal" and self.is_bankrupt())
         total_cost = 0 if free_relief else (crop.seed_price + self.rent_cost(crop_id, chosen))
-        if self.gold < total_cost:
+        if total_cost > 0 and self.gold < total_cost:           # 免费救济（cost 0）欠款时也能种
             return False, f"金币不足（需 {total_cost:,} 💰，当前 {self.gold:,} 💰）", total_cost, chosen
         return True, "", total_cost, chosen
 

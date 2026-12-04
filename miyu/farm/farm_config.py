@@ -291,11 +291,24 @@ def guard_catch_prob(pet_level: int) -> float:
     return min(0.35, 0.05 + lv * 0.003)
 
 
+GUARD_FINE_CAP = 450                    # 单次偷菜被抓的最高罚款
+MAX_DEBT = GUARD_FINE_CAP               # 4.5.6：金币最低只能到 -450（欠款期间不能再偷菜，所以最多欠一次罚款）
+
+
+def gold_text(gold: int) -> str:
+    """金币显示：欠款时写成「欠款 450💰」。"""
+    g = int(gold)
+    return f"欠款 {-g:,}💰" if g < 0 else f"💰 {g:,}"
+
+
+DEBT_STYLE = "color: #E03131;"          # 欠款时金币标签用红色
+
+
 def guard_fine_amount(crop_id: str) -> int:
     cr = CROP_BY_ID.get(crop_id)
     if cr is None:
         return 20
-    return max(12, min(450, cr.unit_price * 2))
+    return max(12, min(GUARD_FINE_CAP, cr.unit_price * 2))
 
 
 # ---------------------------------------------------------------- 5 档土地与租金（含土地加速）

@@ -92,7 +92,9 @@ class SocialMixin:
         return max(0, CFG.MAX_STEAL_DAILY_TOTAL - used)
 
     def can_attempt_steal(self, *, now: float | None = None) -> tuple[bool, str]:
-        """偷菜前本机检查每日总次数上限。"""
+        """偷菜前本机检查：欠款时不能偷；再检查每日总次数上限。"""
+        if self.gold < 0:
+            return False, f"先还清欠款再去偷菜吧（当前欠款 {-self.gold:,}💰）"
         rem = self.remaining_daily_steal_total(now=now)
         if rem <= 0:
             return False, f"今日已偷满 {CFG.MAX_STEAL_DAILY_TOTAL} 次啦，明天再来顺菜吧！"
@@ -523,11 +525,13 @@ class SocialMixin:
             except (TypeError, ValueError):
                 fine_raw = 0
             fine = max(0, min(fine_raw, fine_cap))
-            paid = min(self.gold, fine)
+            # 4.5.6：罚款按全额扣，金币不够就变成欠款（最低 -MAX_DEBT）；欠款期间不能再偷菜
+            paid = min(fine, max(0, self.gold + CFG.MAX_DEBT))
             self.gold -= paid
             self.total_gold_spent += paid
             gname = str(resp.get("guard_name") or "守护宠")[:10]
-            self.add_log("caught_by_host", f"🐾 去 {hnick} 家偷菜被「{gname}」抓住，赔付 {paid}💰",
+            debt_txt = f"（欠款 {-self.gold:,}💰）" if self.gold < 0 else ""
+            self.add_log("caught_by_host", f"🐾 去 {hnick} 家偷菜被「{gname}」抓住，赔付 {paid}💰{debt_txt}",
                          peer_id=hid, nick=hnick, now=t_now)
             return {"ok": False, "caught": True, "paid": paid, "msg": str(resp.get("msg") or "被看门宠抓住了！")}
 
