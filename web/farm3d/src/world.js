@@ -644,7 +644,8 @@ export function createWorld(K, look, opts = {}) {
         sl.crop.rotation.y = Math.sin(t * 0.45 + i * 1.3) * 0.48;
       }
       if (sl.glowMat) {
-        sl.glowMat.emissiveIntensity = 0.1 + nightK * 0.95 + 0.06 * Math.sin(t * 2.0 + i);
+        const projecting = holo.open && holo.slot === i ? 1.15 + 0.25 * Math.sin(t * 4.8) : 0;
+        sl.glowMat.emissiveIntensity = 0.1 + nightK * 0.95 + 0.06 * Math.sin(t * 2.0 + i) + projecting;
       }
     }
     holoT = t;

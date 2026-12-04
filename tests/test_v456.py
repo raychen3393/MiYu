@@ -289,6 +289,12 @@ class ShowcaseHologramTests(unittest.TestCase):
         for bad in ("PointLight", "SpotLight", "DirectionalLight", "pow(", "OrbitControls"):
             self.assertNotIn(bad, holo)
         self.assertNotRegex(holo, r"https?://")
+        # 4.5.7 全息特效升级守卫：深度预通防穿插、柔光星尘、品质与变异色板、姿态同步、信息卡边界保护
+        for feat in ("DEPTH_VS", "polygonOffset", "syncPose", "RARITY_THEME", "TRAIT_OVERRIDE",
+                     "makeSparkleTexture", "makeOuterRingTexture", "scanRing", "orbitGroup", "emitterFlare"):
+            self.assertIn(feat, holo)
+        self.assertIn("isGold ? 1 : 0", embed)
+        self.assertIn("isRainbow ? 'rainbow' : ''", embed)
 
     def test_showcase_state_carries_rarity(self):
         from miyu.farm import farm_scene3d as S3

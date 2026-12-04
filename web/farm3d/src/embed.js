@@ -223,7 +223,7 @@ function toggleHolo(i) {
   const h = world.holo;
   if (opened && h.open) {
     h.focusPoint(holoFocusPt);
-    fcam.focus(holoFocusPt, 0.55);
+    fcam.focus(holoFocusPt, 0.68);
   } else if (fcam.focused) {
     fcam.unfocus();
   }
@@ -282,19 +282,29 @@ holoCard.id = 'holoCard';
 stage.appendChild(holoCard);
 (function injectHoloCss() {
   const css = document.createElement('style');
-  css.textContent = `#holoCard{position:absolute;left:0;top:0;pointer-events:none;cursor:pointer;opacity:0;transition:opacity .25s ease;
-    padding:.32rem .75rem .36rem;border-radius:.55rem;white-space:nowrap;text-align:center;font-weight:800;
-    color:#e6fcff;background:linear-gradient(180deg,rgba(8,40,56,.78),rgba(6,26,40,.82));
-    border:.07rem solid rgba(120,235,255,.85);box-shadow:0 0 .9rem rgba(90,220,255,.55),inset 0 0 .6rem rgba(90,220,255,.25);
-    text-shadow:0 0 .35rem rgba(120,235,255,.9);letter-spacing:.02rem}
+  css.textContent = `#holoCard{position:absolute;left:0;top:0;pointer-events:none;cursor:pointer;opacity:0;transition:opacity .22s ease,filter .18s ease;
+    padding:.36rem .82rem .40rem;border-radius:.62rem;white-space:nowrap;text-align:center;font-weight:800;
+    color:#eafcff;background:linear-gradient(180deg,rgba(8,36,56,.82),rgba(5,20,36,.88));
+    border:.08rem solid rgba(110,235,255,.88);box-shadow:0 0 1.05rem rgba(72,220,255,.55),inset 0 0 .7rem rgba(90,225,255,.22);
+    text-shadow:0 0 .35rem rgba(120,235,255,.88);letter-spacing:.02rem;backdrop-filter:blur(6px)}
+  #holoCard::before,#holoCard::after{content:'';position:absolute;width:.42rem;height:.42rem;border-color:currentColor;border-style:solid;opacity:.75;pointer-events:none}
+  #holoCard::before{left:.2rem;top:.2rem;border-width:.09rem 0 0 .09rem;border-top-left-radius:.22rem}
+  #holoCard::after{right:.2rem;bottom:.2rem;border-width:0 .09rem .09rem 0;border-bottom-right-radius:.22rem}
   #holoCard.show{opacity:1;pointer-events:auto}
-  #holoCard .h{font-size:.5rem;font-weight:700;opacity:.7;margin-top:.1rem}
-  #holoCard .n{font-size:.82rem}
-  #holoCard .m{font-size:.58rem;font-weight:700;opacity:.92;margin-top:.08rem}
-  #holoCard.r-mythic{border-color:rgba(255,160,215,.95);box-shadow:0 0 1rem rgba(255,140,205,.6),inset 0 0 .6rem rgba(255,140,205,.25)}
-  #holoCard.r-legendary{border-color:rgba(255,214,90,.95)}
-  #holoCard.gold{color:#fff6d6;border-color:rgba(255,214,90,.95);background:linear-gradient(180deg,rgba(56,40,8,.78),rgba(40,26,6,.82));
-    box-shadow:0 0 .9rem rgba(255,200,80,.55),inset 0 0 .6rem rgba(255,200,80,.25);text-shadow:0 0 .35rem rgba(255,214,90,.9)}
+  #holoCard.show:hover{filter:brightness(1.14)}
+  #holoCard .h{font-size:.5rem;font-weight:700;opacity:.72;margin-top:.12rem}
+  #holoCard .n{font-size:.84rem}
+  #holoCard .m{font-size:.58rem;font-weight:700;opacity:.95;margin-top:.08rem}
+  #holoCard.r-rare{border-color:rgba(92,196,255,.92);box-shadow:0 0 1rem rgba(70,180,255,.58),inset 0 0 .6rem rgba(80,190,255,.22)}
+  #holoCard.r-epic{color:#f6ebff;border-color:rgba(195,140,255,.95);background:linear-gradient(180deg,rgba(36,16,58,.84),rgba(22,10,40,.88));
+    box-shadow:0 0 1.05rem rgba(180,120,255,.6),inset 0 0 .65rem rgba(190,130,255,.25);text-shadow:0 0 .35rem rgba(210,160,255,.9)}
+  #holoCard.r-legendary{color:#fff8dc;border-color:rgba(255,212,82,.96);background:linear-gradient(180deg,rgba(54,34,8,.84),rgba(36,20,4,.88));
+    box-shadow:0 0 1.1rem rgba(255,195,66,.62),inset 0 0 .65rem rgba(255,205,80,.26);text-shadow:0 0 .35rem rgba(255,215,96,.92)}
+  #holoCard.r-mythic{color:#fff2fa;border-color:rgba(255,154,214,.96);background:linear-gradient(180deg,rgba(56,16,46,.84),rgba(28,14,48,.88));
+    box-shadow:0 0 1.25rem rgba(255,126,202,.65),0 0 .65rem rgba(110,240,255,.35),inset 0 0 .7rem rgba(255,150,215,.26);
+    text-shadow:0 0 .38rem rgba(255,165,220,.95)}
+  #holoCard.gold{border-color:rgba(255,216,96,.98);box-shadow:0 0 1.25rem rgba(255,204,76,.68),inset 0 0 .7rem rgba(255,214,96,.28)}
+  #holoCard.rainbow{box-shadow:0 0 1.2rem rgba(110,235,255,.65),0 0 1.5rem rgba(255,135,210,.55),inset 0 0 .7rem rgba(255,230,130,.28)}
   #stage.gal #holoCard{display:none}`;
   document.head.appendChild(css);
 })();
@@ -312,7 +322,9 @@ function syncHoloCard() {
   const h = world.holo;
   const inf = h && h.open ? h.info : null;
   if (!inf || view !== 'farm') { holoCard.classList.remove('show'); return; }
-  const key = `${h.slot}|${inf.name}`;
+  const isGold = !!(lastState && lastState.showcaseGold);
+  const isRainbow = Array.isArray(inf.traits) && inf.traits.includes('rainbow');
+  const key = `${h.slot}|${inf.crop}|${inf.rarity || ''}|${inf.giant ? 1 : 0}|${(inf.traits || []).join(',')}|${inf.mystery ? 1 : 0}|${isGold ? 1 : 0}`;
   if (key !== holoCardKey) {
     holoCardKey = key;
     const meta = [inf.rarity ? RARITY_NAME[inf.rarity] : '', variantName(inf.giant ? 'giant' : 'normal', inf.traits), inf.mystery ? '🎁 神秘种子' : '']
@@ -320,12 +332,16 @@ function syncHoloCard() {
     holoCard.innerHTML = '';
     const n = document.createElement('div'); n.className = 'n'; n.textContent = `${inf.ico} ${inf.name}`;
     const m = document.createElement('div'); m.className = 'm'; m.textContent = meta;
-    const hint = document.createElement('div'); hint.className = 'h'; hint.textContent = '点这里查看详情';
+    const hint = document.createElement('div'); hint.className = 'h'; hint.textContent = '🔍 点击查看详情';
     holoCard.append(n, m, hint);
-    holoCard.className = (inf.rarity ? `r-${inf.rarity}` : '') + (lastState && lastState.showcaseGold ? ' gold' : '');
+    holoCard.className = [inf.rarity ? `r-${inf.rarity}` : '', isGold ? 'gold' : '', isRainbow ? 'rainbow' : ''].filter(Boolean).join(' ');
   }
   const p = toScreen(h.topWorld(holoTop));
-  holoCard.style.transform = `translate(${(p.x - holoCard.offsetWidth / 2).toFixed(1)}px, ${(p.y - holoCard.offsetHeight - 6).toFixed(1)}px)`;
+  const cw = holoCard.offsetWidth || 120;
+  const ch = holoCard.offsetHeight || 52;
+  const x = Math.max(8, Math.min(stage.clientWidth - cw - 8, p.x - cw / 2));
+  const y = Math.max(10, Math.min(stage.clientHeight - ch - 10, p.y - ch - 8));
+  holoCard.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
   holoCard.classList.toggle('show', p.vis);
 }
 
