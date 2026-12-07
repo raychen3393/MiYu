@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>萌宠骗子酒馆 3D</title>
+<style>
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0c0706;
+  font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#f8efe2}
+#stage{position:relative;width:100%;height:100%;overflow:hidden;background:#0c0706}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block}
+#flashOverlay{position:absolute;inset:0;pointer-events:none;opacity:0;
+  background:radial-gradient(circle at 50% 50%, rgba(255,60,30,0.08) 20%, rgba(220,24,24,0.82) 100%)}
+#vignette{position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 52%, rgba(8,4,3,0.62) 100%)}
+
+/* 3D 投影头顶霓虹铭牌（还原图二 Bad Dog (0|6) 气质） */
+#tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.seat-tag{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;
+  padding:4px 12px 5px;border-radius:10px;white-space:nowrap;
+  background:linear-gradient(180deg,rgba(16,10,9,0.72),rgba(10,6,6,0.56));
+  border:1px solid rgba(255,220,175,0.22);backdrop-filter:blur(4px);
+  text-shadow:0 2px 8px rgba(0,0,0,0.95);transition:border-color .2s,box-shadow .2s,opacity .3s}
+.seat-tag.turn{border-color:rgba(255,196,78,0.95);
+  box-shadow:0 0 18px rgba(255,168,54,0.55),inset 0 0 10px rgba(255,196,78,0.18)}
+.seat-tag.dead{opacity:0.46;filter:grayscale(0.7)}
+.st-name{font-size:15px;font-weight:900;letter-spacing:.3px;color:#fff7ea}
+.st-meta{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:12.5px;font-weight:800;color:#ffd8a8}
+.cyl-ico{width:15px;height:15px;flex-shrink:0;color:#ffb863;filter:drop-shadow(0 0 4px rgba(255,168,64,0.6))}
+.st-shot{color:#fff0d4}
+.st-cards{padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.12);color:#e9d8c0;font-size:11px}
+
+.seat-bubble{position:absolute;left:0;top:0;padding:5px 12px;border-radius:14px;
+  background:rgba(255,248,236,0.95);color:#241612;font-size:13px;font-weight:800;white-space:nowrap;
+  box-shadow:0 6px 20px rgba(0,0,0,0.55);border:1.5px solid #e6be7e}
+
+/* 顶部透明 HUD 条 */
+.topbar{position:absolute;left:14px;right:14px;top:12px;display:flex;align-items:center;gap:10px;pointer-events:none;z-index:10}
+.topbar > *{pointer-events:auto}
+.top-pill{display:flex;align-items:center;gap:10px;padding:7px 14px;border-radius:14px;
+  background:rgba(16,10,9,0.72);border:1px solid rgba(255,214,160,0.22);backdrop-filter:blur(8px);
+  box-shadow:0 8px 24px rgba(0,0,0,0.45)}
+#topTitle{font-size:16px;font-weight:900;color:#ffeed6;letter-spacing:.4px}
+.table-badge{padding:2px 10px;border-radius:8px;font-size:14px;font-weight:900;letter-spacing:.5px}
+.table-badge.r-K{background:rgba(76,110,245,0.28);color:#91a7ff;border:1px solid rgba(116,143,252,0.6)}
+.table-badge.r-Q{background:rgba(230,73,128,0.28);color:#ff9ec4;border:1px solid rgba(240,101,149,0.6)}
+.table-badge.r-A{background:rgba(12,166,120,0.28);color:#63e6be;border:1px solid rgba(56,217,169,0.6)}
+#topHint{font-size:12.5px;color:#dfc8ac;max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spacer{flex:1;pointer-events:none!important}
+
+#timerRing{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:conic-gradient(#51cf66 var(--pct,360deg), rgba(255,255,255,0.14) 0);
+  box-shadow:0 4px 16px rgba(0,0,0,0.45);position:relative}
+#timerRing::before{content:'';position:absolute;inset:4px;border-radius:50%;background:#170f0d}
+#timerRing.urgent{background:conic-gradient(#ff4d4f var(--pct,90deg), rgba(255,255,255,0.14) 0)}
+#timerVal{position:relative;font-size:14px;font-weight:900;color:#fff4e2}
+
+.hud-btn{height:38px;padding:0 13px;border-radius:11px;border:1px solid rgba(255,214,160,0.26);
+  background:rgba(20,12,10,0.74);color:#f6e5cf;font-size:13px;font-weight:700;cursor:pointer;
+  backdrop-filter:blur(8px);transition:background .15s,border-color .15s,transform .1s}
+.hud-btn:hover{background:rgba(48,28,20,0.88);border-color:rgba(255,196,105,0.6)}
+.hud-btn.active{background:rgba(196,110,36,0.42);border-color:#ffb85c}
+.hud-btn:active{transform:scale(0.97)}
+
+/* 中央戏剧事件横幅（喊骗子 / 轮盘扣扳机结果） */
+.banner{position:absolute;left:50%;top:72px;transform:translateX(-50%) translateY(-8px);
+  padding:9px 22px;border-radius:14px;font-size:16px;font-weight:900;letter-spacing:.4px;
+  pointer-events:none;opacity:0;transition:opacity .22s,transform .22s;z-index:12;white-space:nowrap;
+  background:rgba(18,11,9,0.88);border:1.5px solid rgba(255,200,115,0.7);color:#fff5e0;
+  box-shadow:0 10px 30px rgba(0,0,0,0.65);backdrop-filter:blur(8px)}
+.banner.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.banner.red{background:rgba(110,14,18,0.92);border-color:#ff6b6b;color:#fff0f0;box-shadow:0 0 26px rgba(230,45,45,0.55)}
+.banner.green{background:rgba(12,72,46,0.90);border-color:#51cf66;color:#ebfff0;box-shadow:0 0 22px rgba(64,192,87,0.45)}
+.banner.warn{background:rgba(82,42,10,0.90);border-color:#ffa94d;color:#fff4db;box-shadow:0 0 22px rgba(255,150,45,0.5)}
+
+/* 左下自己弹巢 HUD + 自己表情气泡 */
+.self-hud{position:absolute;left:16px;bottom:16px;display:flex;align-items:center;gap:8px;
+  padding:8px 14px;border-radius:12px;font-size:13px;font-weight:700;z-index:10;
+  background:rgba(16,10,9,0.76);border:1px solid rgba(255,210,150,0.28);backdrop-filter:blur(8px)}
+.self-hud.danger{border-color:rgba(255,107,107,0.8);color:#ffd8d8}
+.self-hud.dead{opacity:0.65;border-color:rgba(180,180,180,0.3)}
+#myBubble{position:absolute;left:16px;bottom:64px;padding:6px 14px;border-radius:14px;
+  background:rgba(255,248,236,0.96);color:#241612;font-size:13.5px;font-weight:800;
+  box-shadow:0 6px 20px rgba(0,0,0,0.55);border:1.5px solid #e6be7e;
+  opacity:0;pointer-events:none;transition:opacity .2s;z-index:11}
+#myBubble.show{opacity:1}
+
+/* 底部第一人称交互手牌扇形 + 操作按钮 */
+.bottom-dock{position:absolute;left:0;right:0;bottom:12px;display:flex;align-items:flex-end;justify-content:center;
+  gap:18px;pointer-events:none;z-index:10;padding:0 18px;transition:transform .28s ease,opacity .28s ease}
+.bottom-dock.cinema{transform:translateY(104px);opacity:0.06}
+#handWrap{display:flex;align-items:flex-end;justify-content:center;gap:8px;min-height:118px;pointer-events:auto}
+.hand-empty{padding:12px 24px;border-radius:12px;background:rgba(16,10,9,0.72);
+  border:1px solid rgba(255,214,160,0.24);color:#d7bfa2;font-size:14px;font-weight:700;margin-bottom:14px}
+
+.card-btn{position:relative;width:76px;height:108px;border-radius:10px;border:2px solid #c6a877;
+  background:linear-gradient(160deg,#fffaf0,#efe0c2);cursor:pointer;padding:0;
+  transform:translateY(var(--drop,0px)) rotate(var(--rot,0deg));
+  transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease,opacity .16s ease;
+  box-shadow:0 8px 22px rgba(0,0,0,0.58)}
+.card-btn:hover:not(.dim){transform:translateY(calc(var(--drop,0px) - 16px)) rotate(var(--rot,0deg)) scale(1.05);
+  box-shadow:0 14px 28px rgba(0,0,0,0.72)}
+.card-btn.sel{transform:translateY(calc(var(--drop,0px) - 24px)) rotate(var(--rot,0deg)) scale(1.07)!important;
+  border-color:#ffd43b;box-shadow:0 0 0 2px rgba(255,212,59,0.5),0 16px 30px rgba(0,0,0,0.78)}
+.card-btn.dim{opacity:0.56;cursor:default}
+.card-btn.match{background:linear-gradient(160deg,#fffdf6,#f6ebd4)}
+.c-tl{position:absolute;left:6px;top:4px;font-size:15px;font-weight:900}
+.c-mid{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:38px;font-weight:900}
+.c-sub{position:absolute;left:0;right:0;bottom:7px;text-align:center;font-size:11px;font-weight:800;opacity:0.75}
+.card-btn.r-K{color:#2c4fc9}
+.card-btn.r-Q{color:#c92a5e}
+.card-btn.r-A{color:#0c855e}
+.card-btn.r-J{color:#d97706}
+
+.act-col{display:flex;flex-direction:column;gap:8px;pointer-events:auto;margin-bottom:4px}
+.act-btn{width:176px;height:44px;border-radius:12px;font-size:14.5px;font-weight:900;letter-spacing:.4px;
+  cursor:pointer;border:1.5px solid transparent;transition:transform .12s,filter .15s,opacity .15s;
+  box-shadow:0 8px 22px rgba(0,0,0,0.55)}
+.act-btn:hover:not(:disabled){filter:brightness(1.12)}
+.act-btn:active:not(:disabled){transform:scale(0.97)}
+.act-btn:disabled{opacity:0.38;cursor:not-allowed;filter:grayscale(0.5)}
+#btnPlay{background:linear-gradient(180deg,#f0a63a,#c4741c);border-color:#ffd68a;color:#1d0e05}
+#btnLiar{background:linear-gradient(180deg,#e03131,#9c1414);border-color:#ff9494;color:#fff4f4}
+
+/* 右侧可收起暗色毛玻璃抽屉（牌桌记录 + 完整不截断的快捷表情） */
+#drawer{position:absolute;right:14px;top:62px;bottom:136px;width:276px;z-index:15;
+  display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:16px;
+  background:rgba(16,10,9,0.84);border:1px solid rgba(255,210,150,0.24);backdrop-filter:blur(12px);
+  box-shadow:0 12px 32px rgba(0,0,0,0.62);
+  transform:translateX(310px);opacity:0;pointer-events:none;transition:transform .24s ease,opacity .22s ease}
+#drawer.open{transform:translateX(0);opacity:1;pointer-events:auto}
+.dr-title{font-size:13px;font-weight:900;color:#ffd8a2;letter-spacing:.5px}
+#logBox{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding-right:4px}
+#logBox::-webkit-scrollbar{width:5px}
+#logBox::-webkit-scrollbar-thumb{background:rgba(255,210,150,0.26);border-radius:4px}
+.log-item{font-size:12.5px;line-height:1.45;color:#e7d5be;padding:3px 6px;border-radius:6px;background:rgba(255,255,255,0.04)}
+.log-item.k-round{text-align:center;color:#ffb863;font-weight:800;background:rgba(255,172,72,0.12);margin-top:4px}
+.log-item.k-liar,.log-item.k-reveal,.log-item.k-drink{color:#fff0dc;font-weight:800;background:rgba(220,52,52,0.18)}
+#emoGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.emo-btn{padding:6px 8px;border-radius:9px;border:1px solid rgba(255,214,160,0.22);
+  background:rgba(255,255,255,0.07);color:#f5e6d2;font-size:12px;font-weight:700;cursor:pointer;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;transition:background .15s}
+.emo-btn:hover{background:rgba(255,180,95,0.24);border-color:rgba(255,196,110,0.55)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="scene"></canvas>
+  <div id="vignette"></div>
+  <div id="flashOverlay"></div>
+  <div id="tags"></div>
+
+  <div class="topbar">
+    <div class="top-pill">
+      <span id="topTitle">萌宠骗子酒馆</span>
+      <span id="topBadge" class="table-badge r-K">桌牌 K</span>
+      <span id="topHint">准备中…</span>
+    </div>
+    <div class="spacer"></div>
+    <div id="timerRing"><span id="timerVal">30</span></div>
+    <button id="btnMute" class="hud-btn" type="button" title="音效开关">🔊</button>
+    <button id="btnDrawer" class="hud-btn" type="button">📜 记录 / 表情</button>
+    <button id="btnQuit" class="hud-btn" type="button">退出游戏</button>
+  </div>
+
+  <div id="banner" class="banner"></div>
+
+  <div id="drawer">
+    <div class="dr-title">📜 牌桌记录</div>
+    <div id="logBox"></div>
+    <div class="dr-title">💬 快捷表情</div>
+    <div id="emoGrid"></div>
+  </div>
+
+  <div id="myBubble"></div>
+  <div id="selfHud" class="self-hud">我的弹巢 0 / 6</div>
+
+  <div class="bottom-dock">
+    <div id="handWrap"></div>
+    <div class="act-col">
+      <button id="btnPlay" class="act-btn" type="button" disabled>选 1~3 张扣牌</button>
+      <button id="btnLiar" class="act-btn" type="button" disabled>🚨 骗子! 翻牌</button>
+    </div>
+  </div>
+</div>
+<script src="liar3d.bundle.js"></script>
+</body>
+</html>

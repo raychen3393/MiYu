@@ -19,13 +19,14 @@ from ..gomoku.widgets import Segmented, elide
 from ..gomoku.window import clear_layout, scroll_list
 from ..spy.window import TimerRing
 from ..ui import button, label
+from . import canvas3d as C3
 from . import rules as R
 
-HOW_TO = ("· 2~4 人。一副牌 20 张:K、Q、A 各 6 张,大王 2 张(大王是万能牌)。每人面前 6 杯饮料,其中 1 杯是魔鬼辣椒。\n"
+HOW_TO = ("· 2~4 人。一副牌 20 张:K、Q、A 各 6 张,大王 2 张(大王是万能牌)。每人一把 6 发左轮,里面藏着 1 发实弹。\n"
           "· 每轮每人发 5 张,系统翻一张「桌牌」(比如 Q)。轮到你时扣着出 1~3 张,声称都是桌牌——可以说真话,也可以骗。\n"
           "· 下一位可以相信(接着出自己的牌),也可以喊「骗子」翻开上一手:有一张不是桌牌(大王算桌牌),出牌的人输;"
           "全是真的,喊的人输。\n"
-          "· 输的人喝一杯,喝到辣椒就出局。最后活下来的人获胜。\n"
+          "· 输的人扣动左轮轮盘 1 次,空弹逃过一劫,中弹立刻出局。最后活下来的人获胜。\n"
           "· 手里没牌的人轮到时只能喊骗子;思考超时会自动帮你出 1 张。")
 CARD_COL = {R.K: "#4C6EF5", R.Q: "#E64980", R.A: "#0CA678", R.JOKER: "#F59F00"}
 SEAT_TINT = ("#FFD43B", "#74C0FC", "#FF8787", "#69DB7C")
@@ -130,7 +131,7 @@ class LiarLobby(QWidget):
         hl = QVBoxLayout(hero)
         hl.setContentsMargins(20, 16, 20, 16)
         hl.addWidget(label("🍺 萌宠骗子酒馆", "gmHello"))
-        hl.addWidget(label("2~4 人局域网派对游戏 · 扣牌吹牛、互相拆穿,输了喝一杯,喝到辣椒就出局", "gmHeroSub", wrap=True))
+        hl.addWidget(label("2~4 人第一人称 3D 酒馆派对游戏 · 扣牌吹牛、互相拆穿，输了扣动 6 发左轮轮盘，中弹即出局", "gmHeroSub", wrap=True))
         left.addWidget(hero)
         left.addWidget(label("房间列表", "section"))
         self.area, self.list = scroll_list()
@@ -599,24 +600,20 @@ class HandBar(QWidget):
 
 
 # ====================================================================== 游戏页
-LOG_FMT = {
-    "play": lambda c, e: f"🂠 {c.nick(e.get('by'))} 扣了 {e.get('n')} 张",
-    "trust": lambda c, e: f"👌 {c.nick(e.get('by'))} 选择相信",
-    "liar": lambda c, e: f"🚨 {c.nick(e.get('by'))}:骗子!",
-    "reveal": lambda c, e: ("🃏 翻开:" + " ".join(R.CARD_NAME.get(x, "?") for x in e.get("cards") or [])
-                            + ("  → 有假牌" if e.get("lie") else "  → 全是真的")),
-    "drink": lambda c, e: (f"🥤 {c.nick(e.get('by'))} 喝下第 {e.get('n')} 杯:"
-                           + ("🌶️ 魔鬼辣椒,出局!" if e.get("chili") else "甜的")),
-    "auto": lambda c, e: f"⏳ {c.nick(e.get('by'))} 超时了,自动处理",
-    "leave": lambda c, e: f"🚪 {c.nick(e.get('by'))} 离开了",
-}
+LOG_FMT = C3.LOG_FMT_ROULETTE
 
 
 class LiarGame(QWidget):
     def __init__(self, lw: "LiarWindow") -> None:
         super().__init__()
         self.lw, self.w = lw, lw.w
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self._stack = QStackedWidget(self)
+        outer.addWidget(self._stack, 1)
+        self._page2d = QWidget(self)
+        root = QVBoxLayout(self._page2d)
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(8)
         top = QHBoxLayout()
@@ -636,7 +633,7 @@ class LiarGame(QWidget):
         mid.addWidget(self.table, 1)
         side = QFrame()
         side.setObjectName("gmSide")
-        side.setFixedWidth(250)
+        side.setFixedWidth(258)
         sl = QVBoxLayout(side)
         sl.setContentsMargins(12, 10, 12, 10)
         sl.setSpacing(6)
@@ -670,7 +667,10 @@ class LiarGame(QWidget):
         col.addWidget(self.liar_btn)
         bottom.addLayout(col)
         root.addLayout(bottom)
-        # 结算
+        self._stack.addWidget(self._page2d)
+        self._stage3d = None
+        self._use3d = False
+        # 结算（悬浮于 3D / 2D 舞台最顶层）
         self.result = QFrame(self)
         self.result.setObjectName("dkPanel")
         rl = QVBoxLayout(self.result)
@@ -707,7 +707,38 @@ class LiarGame(QWidget):
         rw, rh = min(680, w - 40), min(500, h - 40)
         self.result.setGeometry((w - rw) // 2, (h - rh) // 2, rw, rh)
 
+    def _ensure_3d(self) -> None:
+        if self._stage3d is not None:
+            return
+        st3 = C3.create_liar_3d_stage(self.w, self)
+        if st3 is None:
+            self._use3d = False
+            self._stack.setCurrentWidget(self._page2d)
+            return
+        st3.play_requested.connect(lambda idx: self.w.lr_play(idx))
+        st3.liar_requested.connect(lambda: self.w.lr_call_liar())
+        st3.emote_requested.connect(lambda e: self.w.lr_emote(e))
+        st3.quit_requested.connect(lambda: self.w.lr_quit_game())
+        st3.fell_back.connect(self._on_3d_fallback)
+        self._stage3d = st3
+        self._stack.addWidget(st3)
+        self._use3d = True
+        self._stack.setCurrentWidget(st3)
+
+    def _on_3d_fallback(self, reason: str) -> None:
+        self._use3d = False
+        self._stack.setCurrentWidget(self._page2d)
+        if reason:
+            self.lw.toast(f"3D 酒馆暂不可用（{reason}），已自动切回 2D 牌桌")
+
     def start(self, c) -> None:
+        self._ensure_3d()
+        if self._stage3d is not None and self._use3d:
+            self._stage3d.reset_cache()
+            self._stage3d.set_paused(False)
+            self._stack.setCurrentWidget(self._stage3d)
+        else:
+            self._stack.setCurrentWidget(self._page2d)
         self.table.set_client(c)
         self._log_key = None
         self._over_key = None
@@ -717,6 +748,8 @@ class LiarGame(QWidget):
 
     def stop(self) -> None:
         self.timer.stop()
+        if self._stage3d is not None:
+            self._stage3d.set_paused(True)
 
     def _play(self) -> None:
         idx = self.hand.selected()
@@ -728,13 +761,17 @@ class LiarGame(QWidget):
         if c is None:
             return
         now = time.monotonic()
-        self.table.tick()
+        if self._use3d and self._stage3d is not None:
+            muted = bool(getattr(self.w, "fun", {}).get("arcade_muted")) if isinstance(getattr(self.w, "fun", None), dict) else False
+            self._stage3d.push_state(C3.liar_scene_state(c, now, muted=muted))
+        else:
+            self.table.tick()
         left = c.phase_left(now)
         total = {"play": c.s.get("think", 30), "reveal": R.REVEAL_SECS, "drink": R.DRINK_SECS}.get(c.phase, 1)
         self.ring.set_value(left, total)
         self.ring.setVisible(c.phase == "play")
         title = {"play": f"第 {c.round} 轮 · 桌牌 {c.table}", "reveal": f"第 {c.round} 轮 · 翻牌!",
-                 "drink": f"第 {c.round} 轮 · 喝一杯", "over": "这局结束了"}.get(c.phase, "")
+                 "drink": f"第 {c.round} 轮 · 左轮轮盘", "over": "这局结束了"}.get(c.phase, "")
         self.phase_lab.setText(title)
         alive = c.me in c.alive
         my_turn = c.phase == "play" and c.turn == c.me and alive
@@ -756,7 +793,7 @@ class LiarGame(QWidget):
         elif c.phase == "reveal":
             hint = "翻牌中……"
         elif c.phase == "drink":
-            hint = "喝杯中……"
+            hint = "左轮轮盘惩罚中……"
         else:
             hint = ""
         self.hint.setText(hint)
@@ -827,9 +864,9 @@ class LiarGame(QWidget):
             t = label("", "gmRowTitle")
             elide(t, c.nick(pid) + ("(我)" if pid == c.me else "") + (" 🏆" if pid == win else ""), 120)
             bl.addWidget(t, 1)
-            sub = f"喝了 {drunk.get(pid, 0)} 杯"
+            sub = f"扣了 {drunk.get(pid, 0)} 枪"
             if type(chili.get(pid)) is int:
-                sub += f" · 辣椒在第 {chili[pid]} 杯"
+                sub += f" · 子弹在第 {chili[pid]} 发"
             bl.addWidget(label(sub, "gmRowSub"))
             self.res_grid.addWidget(box, i // 2, i % 2)
         self.back_btn.setVisible(self.w.lr_room is not None)

@@ -332,8 +332,8 @@ class WiringTests(unittest.TestCase):
         self.assertIn("open_liar", read("miyu", "window", "games.py"))
         self.assertIn("tests.test_liar", read("test.bat"))
         from miyu import changelog, version
-        self.assertEqual(version.VERSION, "4.6.0")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.6.0")
+        self.assertEqual(version.VERSION, "4.6.1")
+        self.assertEqual(changelog.CHANGELOG[0][0], "4.6.1")
         rules_src = read("miyu", "liar", "rules.py")
         self.assertNotIn("PySide6", rules_src)                                   # 规则层不依赖界面
         self.assertNotIn("PySide6", read("miyu", "liar", "client.py"))
@@ -348,6 +348,93 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(p["wear"], ["td_crown"])
         self.assertEqual((p["coat"], p["eyes"]), ("classic", "obsidian"))
         self.assertEqual(len(p["pn"]), 10)
+
+
+class Liar3DCanvasTests(unittest.TestCase):
+    def test_bridge_whitelist_validation(self):
+        from miyu.liar import canvas3d as C3
+        self.assertEqual(C3.parse_liar_bridge('LIAR3D:{"t":"ready","webgl":true}'), {"t": "ready"})
+        self.assertEqual(C3.parse_liar_bridge('LIAR3D:{"t":"error","msg":"oom"}'), {"t": "error", "msg": "oom"})
+        self.assertEqual(C3.parse_liar_bridge('LIAR3D:{"t":"lost"}'), {"t": "lost"})
+        self.assertEqual(C3.parse_liar_bridge('LIAR3D:{"t":"liar"}'), {"t": "liar"})
+        self.assertEqual(C3.parse_liar_bridge('LIAR3D:{"t":"quit"}'), {"t": "quit"})
+        self.assertEqual(C3.parse_liar_bridge('LIAR3D:{"t":"play","c":[0,2,4]}'), {"t": "play", "c": [0, 2, 4]})
+        self.assertEqual(C3.parse_liar_bridge('LIAR3D:{"t":"emote","e":0}'), {"t": "emote", "e": 0})
+        # 非法前缀、坏 JSON、类型伪造（bool）、越界、重复出牌、未知指令必须全部拦截
+        for bad in (
+            'OTHER:{"t":"liar"}',
+            'LIAR3D:not-json',
+            'LIAR3D:[]',
+            'LIAR3D:{"t":"eval","code":"1+1"}',
+            'LIAR3D:{"t":"play","c":[]}',
+            'LIAR3D:{"t":"play","c":[0,1,2,3]}',
+            'LIAR3D:{"t":"play","c":[1,1]}',
+            'LIAR3D:{"t":"play","c":[True]}',
+            'LIAR3D:{"t":"play","c":[-1]}',
+            'LIAR3D:{"t":"play","c":[9]}',
+            'LIAR3D:{"t":"emote","e":99}',
+            'LIAR3D:{"t":"emote","e":false}',
+            'LIAR3D:' + 'x' * 5000,
+        ):
+            self.assertIsNone(C3.parse_liar_bridge(bad), bad)
+
+    def test_scene_state_privacy_seating_and_fakeqt_fallback(self):
+        from miyu.liar import canvas3d as C3
+        # fakeqt 环境下应安全跳过 QtWebEngine，自动回退 2D 牌桌
+        ok, reason = C3.liar3d_available()
+        self.assertFalse(ok)
+        self.assertTrue(reason)
+
+        g = R.Game(roster(4), {"think": 30}, seed=42, now=0)
+        me = g.seats[2]
+        c = CL.LiarClient(g.start_info_for(me), me, g.seats[0], 0)
+        p0 = g.turn
+        g.hands[p0] = ["K", "Q", "A", "J", "K"]
+        g.act(p0, "play", {"c": [0, 1]}, 1)
+        c.apply_state(g.state_for(me, 1), 1)
+
+        st = C3.liar_scene_state(c, 1.5, muted=True)
+        self.assertEqual(st["me"], me)
+        self.assertEqual(st["seats"][0]["id"], me)                      # 顺时针排座以自己为 0 号位
+        self.assertEqual(len(st["seats"]), 4)
+        self.assertEqual(st["hand"], g.hands[me])
+        self.assertTrue(st["muted"])
+        # 序列化给 3D 网页的 JSON 绝不包含他人暗牌
+        raw = C3.dumps_liar_state(st)
+        self.assertNotIn("hands", raw)
+        self.assertEqual(st["last"], {"by": p0, "n": 2})
+        self.assertNotIn("cards", st["last"])
+
+    def test_static_3d_offline_shader_and_packaging_guards(self):
+        import re
+        root = os.path.dirname(HERE)
+
+        def _read(*parts):
+            with open(os.path.join(root, *parts), encoding="utf-8") as fh:
+                return fh.read()
+
+        liar_html = _read("assets", "liar3d", "index.html")
+        self.assertNotRegex(liar_html, re.compile(r"https?://", re.I))
+        self.assertIn("liar3d.bundle.js", liar_html)
+
+        src_dir = os.path.join(root, "web", "farm3d", "src", "liar3d")
+        js_files = sorted(f for f in os.listdir(src_dir) if f.endswith(".js"))
+        self.assertGreaterEqual(len(js_files), 5)
+        for name in js_files:
+            code = _read("web", "farm3d", "src", "liar3d", name)
+            self.assertNotRegex(code, re.compile(r"https?://", re.I), name)
+            if name == "tavern.js":
+                self.assertNotIn("pow(", code)                          # GLSL 护栏：避免负数基底 pow() NaN
+            if name == "embed.js":
+                self.assertIn("SanitizeShader", code)                   # Bloom 前 NaN/Inf 净化护栏
+                self.assertIn("UnrealBloomPass", code)
+                self.assertIn("window.LIAR3D", code)
+
+        spec = _read("MiYu.spec")
+        self.assertIn("miyu.liar.canvas3d", spec)
+        self.assertIn("miyu.liar.window", spec)
+        build_mjs = _read("web", "farm3d", "build.mjs")
+        self.assertIn("liar3d.bundle.js", build_mjs)
 
 
 if __name__ == "__main__":
