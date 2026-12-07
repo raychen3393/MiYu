@@ -66,6 +66,9 @@ EVENTS = {
     # 谁是卧底(spy.py),同样点对点私聊加密
     **{name: (True, "peer+name", "_ev_sp") for name in (
         "sp_room", "sp_join", "sp_roster", "sp_leave", "sp_end", "sp_inv", "sp_err", "sp_start", "sp_st", "sp_act")},
+    # 萌宠骗子酒馆(liar.py),同样点对点私聊加密,房主当裁判
+    **{name: (True, "peer+name", "_ev_lr") for name in (
+        "lr_room", "lr_join", "lr_roster", "lr_leave", "lr_end", "lr_inv", "lr_err", "lr_start", "lr_st", "lr_act")},
     # 萌宠小农场(farm.py),点对点私聊加密,农场主本机权威裁判
     **{name: (True, "peer+name", "_ev_farm") for name in (
         "farm_pres", "farm_snap_req", "farm_snap_resp", "farm_steal_req", "farm_steal_resp",

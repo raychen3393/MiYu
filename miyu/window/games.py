@@ -617,6 +617,7 @@ class GamesMixin:
         m.addAction("🏆  五子棋大厅(排行榜对战)…", lambda: self.open_gomoku())
         m.addAction("🦆  谁是坏鸭(多人推理)…", lambda: self.open_duck())
         m.addAction("🕵  谁是卧底(说一句话猜身份)…", lambda: self.open_spy())
+        m.addAction("🍺  萌宠骗子酒馆(扣牌吹牛)…", lambda: self.open_liar())
         if conv.kind in ("lobby", "room"):
             m.addAction("🐾  宠物等级排行榜…", lambda: self.open_pet_rank(conv))
         w = getattr(self, "video_win", None)
@@ -664,6 +665,7 @@ class GamesMixin:
             ("🏆", "五子棋大厅", "2.5D 立体棋盘对弈", lambda: self.open_gomoku()),
             ("🦆", "谁是坏鸭", "2.5D 潮玩跑图推理", lambda: self.open_duck()),
             ("🕵", "谁是卧底", "一句话描述找卧底", lambda: self.open_spy()),
+            ("🍺", "骗子酒馆", "扣牌吹牛喝辣椒杯", lambda: self.open_liar()),
         ]
         if conv.kind in ("lobby", "room"):
             party_tiles.append(("🐾", "宠物等级榜", "等级/周榜/小游戏局域网榜", lambda c=conv: self.open_pet_rank(c)))

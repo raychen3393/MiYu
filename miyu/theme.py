@@ -1009,6 +1009,9 @@ QPushButton#dkAct_kill {{ background: #E03131; }}
 QPushButton#dkAct_sabo {{ background: #5F3DC4; }}
 QPushButton#dkAct_use:disabled, QPushButton#dkAct_report:disabled, QPushButton#dkAct_kill:disabled,
 QPushButton#dkAct_sabo:disabled {{ background: {_rgba('#495057', 0.75)}; color: {_rgba('#FFFFFF', 0.55)}; }}
+QPushButton#lrLiar {{ background: #E03131; color: #FFFFFF; font-weight: 800; border: none; border-radius: 10px; }}
+QPushButton#lrLiar:hover {{ background: #C92A2A; }}
+QPushButton#lrLiar:disabled {{ background: {t['btn2']}; color: {t['faint']}; }}
 QPushButton#dkColor {{ background: {t['btn2']}; border: 2px solid transparent; border-radius: 17px; }}
 QPushButton#dkColor[sel="true"] {{ border: 2px solid {acc}; background: {t['select']}; }}
 QPushButton#dkColor:disabled {{ background: transparent; }}

@@ -4416,6 +4416,139 @@ class SpyNetTests(unittest.TestCase):
         self.assertTrue(pump_until(self.hs, lambda: B.win.sp_room is None))
 
 
+class LiarNetTests(unittest.TestCase):
+    """萌宠骗子酒馆:三个人联机。房间、宠物样子、设置、开局每人只拿到自己的手牌、出牌、喊骗子、翻牌、喝杯、
+    冒充房主无效、冒充别人出牌无效、表情、结算核对、离开。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from miyu.window import liar as L
+        cls.L = L
+        cls._ask = L.ask
+        L.ask = lambda *a, **k: True
+        ports = [BASE + 101, BASE + 102, BASE + 103]
+        mk = lambda i: [("127.0.0.1", p) for j, p in enumerate(ports) if j != i]  # noqa: E731
+        cls.hs = [Harness(n, ports[i], mk(i)) for i, n in enumerate(("酒馆老板", "酒客乙", "酒客丙"))]
+        assert pump_until(cls.hs, lambda: all(len([p for p in h.win.peers.values() if p.get("online")]) >= 2
+                                              for h in cls.hs), timeout=40), "三个节点没连上"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.L.ask = cls._ask
+        for h in cls.hs:
+            h.core.stop()
+
+    def pump(self, cond, timeout=10.0):
+        A = self.hs[0]
+        def step():
+            A.win._lr_host_step()
+            return cond()
+        return pump_until(self.hs, step, timeout=timeout)
+
+    def _room_ready(self):
+        A, B, C = self.hs
+        if A.win.lr_room is not None and len(A.win.lr_room["members"]) == 3:
+            return
+        self.assertTrue(A.win.lr_create_room("测试酒馆"))
+        rid = A.win.lr_room["id"]
+        self.assertTrue(pump_until(self.hs, lambda: all(rid in h.win.lr_rooms for h in self.hs[1:])))
+        for h in self.hs[1:]:
+            h.win.lr_join(rid)
+        self.assertTrue(pump_until(self.hs, lambda: all(h.win.lr_room and len(h.win.lr_room["members"]) == 3
+                                                        for h in self.hs)))
+
+    def test_1_full_game(self):
+        A, B, C = self.hs
+        self._room_ready()
+        for h in self.hs:                                             # 每个人都看得到所有人的宠物样子
+            for m in h.win.lr_room["members"]:
+                self.assertIn(m["pet"]["sp"], ("cat", "bunny", "bear", "capy", "shiba", "fox", "penguin"))
+        B.win.lr_set_setting("think", 45)                              # 不是房主:改不了
+        A.win.lr_set_setting("think", 20)
+        self.assertTrue(pump_until(self.hs, lambda: all(h.win.lr_room["s"]["think"] == 20 for h in self.hs)))
+        self.assertTrue(A.win.lr_start())
+        self.assertTrue(self.pump(lambda: all(h.win.lr_client is not None and h.win.lr_client.states >= 1
+                                              for h in self.hs)))
+        g = A.win.lr_game
+        by = {h.id: h for h in self.hs}
+        for h in self.hs:                                             # 每个人只拿到自己的手牌
+            c = h.win.lr_client
+            self.assertEqual(c.hand, g.hands[h.id])
+            self.assertEqual(c.commit, g.commit)
+            self.assertEqual(c.s["think"], 20)
+            h.win.lr_win.pages["game"].frame()
+        # 冒充房主发局面:不理
+        cb = B.win.lr_client
+        C.win.core.send_event("dm", B.id, "lr_st", {"v": 999, "ph": "over", "over": {"win": C.id}})
+        pump_until(self.hs, lambda: False, timeout=0.4)
+        self.assertNotEqual(cb.phase, "over")
+        # 冒充别人出牌:房主不理(只认当前轮到的人)
+        turn = g.turn
+        wrong = next(h for h in self.hs if h.id != turn and h is not A)
+        wrong.win.lr_action("play", {"c": [0]})
+        pump_until(self.hs, lambda: False, timeout=0.4)
+        self.assertIsNone(g.last_play)
+        # 轮到的人出 2 张,下一个人相信再出 1 张,再下一个人喊骗子
+        h = by[turn]
+        self.assertTrue(self.pump(lambda: h.win.lr_client.turn == turn))
+        h.win.lr_play([0, 1])
+        self.assertTrue(self.pump(lambda: g.last_play is not None and g.last_play["by"] == turn))
+        nxt = by[g.turn]
+        self.assertTrue(self.pump(lambda: nxt.win.lr_client.turn == nxt.id and nxt.win.lr_client.last is not None))
+        nxt.win.lr_win.pages["game"].frame()
+        nxt.win.lr_play([0])
+        self.assertTrue(self.pump(lambda: g.last_play["by"] == nxt.id))
+        caller = by[g.turn]
+        self.assertTrue(self.pump(lambda: caller.win.lr_client.turn == caller.id))
+        caller.win.lr_call_liar()
+        self.assertTrue(self.pump(lambda: all(x.win.lr_client.phase in ("reveal", "drink", "play", "over")
+                                              and x.win.lr_client.rev is not None for x in self.hs)
+                                  or g.phase == "drink"))
+        loser = g.reveal["loser"]
+        self.assertIn(loser, (nxt.id, caller.id))
+        g.phase_end = 0                                                # 跳过翻牌动画
+        self.assertTrue(self.pump(lambda: g.phase == "drink" or g.over))
+        self.assertEqual(g.drunk[loser], 1)
+        # 表情
+        B.win.lr_emote(1)
+        self.assertTrue(self.pump(lambda: any(e["by"] == B.id for e in A.win.lr_client.emo)))
+        # 快进到结束:剩下的人一直超时托管
+        for _ in range(400):
+            if g.over:
+                break
+            g.phase_end = 0
+            A.win._lr_host_step()
+            pump_until(self.hs, lambda: False, timeout=0.02)
+        self.assertTrue(g.over)
+        self.assertTrue(self.pump(lambda: all(x.win.lr_client.over is not None for x in self.hs)))
+        for x in self.hs:
+            c = x.win.lr_client
+            self.assertEqual(c.over["win"], g.winner)
+            self.assertIs(c.verified, True)                           # 结算核对通过
+            x.win.lr_win.pages["game"].frame()
+        A.win._lr_over_t = time.monotonic() - 10
+        A.win._lr_host_step()
+        self.assertTrue(pump_until(self.hs, lambda: all(x.win.lr_room["st"] == "wait" for x in self.hs)))
+        for x in self.hs:
+            x.win.lr_back_to_room()
+
+    def test_2_leave(self):
+        A, B, C = self.hs
+        self._room_ready()
+        self.assertTrue(A.win.lr_start())
+        self.assertTrue(self.pump(lambda: all(h.win.lr_client is not None and h.win.lr_client.gid == A.win.lr_game.gid
+                                              for h in self.hs)))
+        g = A.win.lr_game
+        C.win.lr_leave_room()
+        self.assertTrue(self.pump(lambda: C.id in g.left))
+        self.assertNotIn(C.id, g.alive)
+        self.assertTrue(self.pump(lambda: len(A.win.lr_room["members"]) == 2))
+        B.win.lr_leave_room()
+        self.assertTrue(self.pump(lambda: g.over or A.win.lr_game is None))
+        A.win.lr_leave_room(quiet=True)
+        self.assertIsNone(A.win.lr_room)
+
+
 class VideoPlayerTests(unittest.TestCase):
     """2.5:播放器的画面比例 / 透明度 / 置顶 / 鼠标穿透,以及视频还在下载时边下边看。"""
 

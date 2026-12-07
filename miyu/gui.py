@@ -49,6 +49,7 @@ from .window.arcade_net import ArcadeNetMixin
 from .window.chat import ChatMixin
 from .window.duck import DuckMixin
 from .window.spy import SpyMixin
+from .window.liar import LiarMixin
 from .window.enter import EnterMixin
 from .window.events import EventsMixin
 from .window.farm import FarmMixin
@@ -95,10 +96,10 @@ STICKER_GIF_MAX = 2 * 1024 * 1024     # 动图表情包最大 2MB(太大的动�
 
 class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMixin, GamesMixin, PetMixin, PetLifeMixin,
                  LookMixin, StyleMixin, UxMixin, RecordsMixin, SystemMixin, SettingsMixin, GomokuMixin, ThrowsMixin,
-                 PetRankMixin, DuckMixin, SpyMixin, EnterMixin, FarmMixin, ArcadeNetMixin, QMainWindow):
+                 PetRankMixin, DuckMixin, SpyMixin, LiarMixin, EnterMixin, FarmMixin, ArcadeNetMixin, QMainWindow):
     # 各功能模块(window/ 文件夹)的钩子按这个顺序调用,见 window/__init__.py
     TOPICS = ("security", "chat", "files", "games", "pet", "petlife", "look", "style", "ux", "records", "system",
-              "gomoku", "throws", "petrank", "duck", "spy", "enter", "farm", "arcade")
+              "gomoku", "throws", "petrank", "duck", "spy", "liar", "enter", "farm", "arcade")
 
     def _hooks(self, kind: str, *args) -> list:
         """调用每个功能模块的 _<kind>_<模块> 钩子(没有就跳过),返回结果列表。"""
@@ -282,11 +283,12 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
         self.gomoku_btn = tool("gomoku", 32, "round", "五子棋:大厅、排行榜、我的战绩")
         self.gomoku_btn.clicked.connect(lambda: self.open_gomoku())
         head.addWidget(self.gomoku_btn)
-        self.duck_btn = tool("duck", 32, "round", "派对游戏:谁是坏鸭、谁是卧底(4~10 人联机)")
+        self.duck_btn = tool("duck", 32, "round", "派对游戏:谁是坏鸭、谁是卧底、骗子酒馆(2~10 人联机)")
         self.duck_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         party = make_menu(self)
         self._menu_icon(party.addAction("谁是坏鸭(地图上跑动的推理游戏)", lambda: self.open_duck()), "duck")
         self._menu_icon(party.addAction("谁是卧底(说一句话猜身份)", lambda: self.open_spy()), "user")
+        party.addAction("🍺  萌宠骗子酒馆(扣牌吹牛,输了喝辣椒杯)", lambda: self.open_liar())
         self.duck_btn.setMenu(party)
         head.addWidget(self.duck_btn)
         self.theme_btn = tool("", 32, "round", "外观")
@@ -1751,6 +1753,8 @@ class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMix
             m.addAction("🦆  邀请来玩谁是坏鸭", lambda: self.dk_invite(pid))
         if self.sp_room is not None:
             m.addAction("🕵  邀请来玩谁是卧底", lambda: self.sp_invite(pid))
+        if self.lr_room is not None:
+            m.addAction("🍺  邀请来骗子酒馆", lambda: self.lr_invite(pid))
         popup(m, self.member_list.viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------ 阅后即焚按钮
