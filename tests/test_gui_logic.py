@@ -4532,6 +4532,30 @@ class LiarNetTests(unittest.TestCase):
         for x in self.hs:
             x.win.lr_back_to_room()
 
+    def test_3_old_version_cannot_join(self):
+        """4.6.0/4.6.1 加入时不带规则版本:房主拒绝,并告诉对方升级。"""
+        A, B, C = self.hs
+        for h in self.hs:
+            if h.win.lr_room is not None:
+                h.win.lr_leave_room(quiet=True)
+        self.assertTrue(A.win.lr_create_room("新牌堆"))
+        rid = A.win.lr_room["id"]
+        self.assertTrue(pump_until(self.hs, lambda: rid in C.win.lr_rooms))
+        C.win._lr_joining = (rid, time.monotonic() + 8)
+        toasts = []
+        orig = C.win._lr_toast
+        C.win._lr_toast = lambda text: toasts.append(text)
+        try:
+            C.win.core.send_event("dm", A.id, "lr_join", {"id": rid, "pet": {"sp": "cat"}})   # 旧版:没有 rv
+            self.assertTrue(pump_until(self.hs, lambda: any("版本太旧" in x for x in toasts)))
+        finally:
+            C.win._lr_toast = orig
+        self.assertEqual(len(A.win.lr_room["members"]), 1)
+        B.win.lr_join(rid)                                            # 新版照常进
+        self.assertTrue(pump_until(self.hs, lambda: len(A.win.lr_room["members"]) == 2))
+        for h in self.hs:
+            h.win.lr_leave_room(quiet=True)
+
     def test_2_leave(self):
         A, B, C = self.hs
         self._room_ready()

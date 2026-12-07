@@ -12,6 +12,8 @@ class LiarClient:
         self.gid = str(info.get("gid") or "")[:24]
         self.s = R.clean_settings(info.get("s"))
         self.commit = str(info.get("commit") or "")[:64]
+        rv = info.get("rv")
+        self.rv = rv if type(rv) is int and 1 <= rv <= R.RULE_VERSION else 1   # 旧房主没有 rv:旧牌堆
         self.roster: list[dict] = []
         for r in info.get("roster") or []:
             if isinstance(r, dict) and isinstance(r.get("id"), str):
@@ -117,7 +119,7 @@ class LiarClient:
         if R.commit_of(self.gid, seed) != self.commit:
             return False
         for rd, info in self._rounds.items():
-            hands, table = R.deal_round(seed, rd, info["o"])
+            hands, table = R.deal_round(seed, rd, info["o"], self.rv)
             if table != info["t"]:
                 return False
             if rd in self._dealt and hands.get(self.me) != self._dealt[rd]:

@@ -1,6 +1,6 @@
 // 萌宠骗子酒馆 3D · 拟人酷飒酒馆动物角色（7 物种 + 毛色/瞳色/饰品）+ 3D 金属 6 发左轮 + 第一人称玩家双手
 import * as THREE from 'three';
-import { getCardTexture, makeSoftGlowTexture } from './textures.js';
+import { getCardTexture, makeSoftGlowTexture, makeFurTextures, makeFabricTextures } from './textures.js';
 
 const SPECIES_PRESET = {
   shiba:   { fur: 0xc97d3c, muzzle: 0xf0d5b5, outfit: 0x201d22, shirt: 0x161418, chain: true,  ears: 'pointed', snout: 'long',  bulk: 1.04 },
@@ -170,11 +170,14 @@ export function buildAnthroCharacter(pet = {}) {
   const muzHex = coat ? coat.muzzle : preset.muzzle;
   const wear = Array.isArray(pet.wear) ? pet.wear : [];
 
-  const furM = makeMat(furHex, 0.78, 0.03);
-  const muzM = makeMat(muzHex, 0.74, 0.03);
+  // 4.6.2:毛和衣服加上纹理和凹凸,告别光滑塑料感
+  const fur = makeFurTextures();
+  const cloth = makeFabricTextures();
+  const furM = makeMat(furHex, 0.86, 0.02, { map: fur.map, bumpMap: fur.bump, bumpScale: 0.9 });
+  const muzM = makeMat(muzHex, 0.8, 0.02, { map: fur.map, bumpMap: fur.bump, bumpScale: 0.5 });
   const darkM = makeMat(0x231a16, 0.65, 0.05);
-  const outfitM = makeMat(preset.outfit, 0.84, 0.06);
-  const shirtM = makeMat(preset.shirt, 0.82, 0.04);
+  const outfitM = makeMat(preset.outfit, 0.8, 0.06, { map: cloth.map, bumpMap: cloth.bump, bumpScale: 0.6 });
+  const shirtM = makeMat(preset.shirt, 0.82, 0.04, { map: cloth.map, bumpMap: cloth.bump, bumpScale: 0.35 });
   const chairM = makeMat(0x361d11, 0.78, 0.05);
   const goldM = makeMat(0xe5b84b, 0.25, 0.88);
 
@@ -273,9 +276,11 @@ export function buildAnthroCharacter(pet = {}) {
   head.add(cranium);
 
   for (const sx of [-1, 1]) {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), spKey === 'fox' || spKey === 'shiba' ? muzM : furM);
-    cheek.scale.set(1.15, 0.78, 0.92);
-    cheek.position.set(sx * 0.13, -0.055, 0.085);
+    // 4.6.2:腮毛收小、往后贴,不再像两团棉花
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.092, 18, 14), spKey === 'fox' || spKey === 'shiba' ? muzM : furM);
+    cheek.scale.set(1.08, 0.72, 0.8);
+    cheek.position.set(sx * 0.128, -0.06, 0.065);
+    cheek.rotation.z = sx * 0.35;
     head.add(cheek);
   }
 
@@ -337,6 +342,7 @@ export function buildAnthroCharacter(pet = {}) {
   const eyes = [];
   const brows = [];
   const eyeWhiteM = makeMat(0xf4ecdf, 0.3, 0.0, { emissive: 0x3b2d1d, emissiveIntensity: 0.25 });
+  const glintM = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
   for (const s of [-1, 1]) {
     const eyeGrp = new THREE.Group();
@@ -355,6 +361,11 @@ export function buildAnthroCharacter(pet = {}) {
     const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 6), darkM);
     pupil.position.set(0, 0, 0.024);
     eyeGrp.add(pupil);
+
+    // 眼神光:一个小亮点,眼睛立刻有神
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 6), glintM);
+    glint.position.set(0.009, 0.01, 0.03);
+    eyeGrp.add(glint);
 
     head.add(eyeGrp);
     eyes.push(eyeGrp);
@@ -534,7 +545,7 @@ export function buildFirstPersonHands(pet = {}) {
 
   // 右前臂 + 手握 3D 金属左轮（斜置右下，清晰露出 6 孔弹巢，不遮按钮）
   const right = new THREE.Group();
-  right.position.set(0.56, -0.44, -0.82);
+  right.position.set(0.58, -0.52, -0.82);
   right.rotation.set(0.14, -0.48, 0.12);
   const rArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.36, 6, 10), furM);
   rArm.rotation.x = Math.PI * 0.45;

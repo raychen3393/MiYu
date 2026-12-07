@@ -180,6 +180,7 @@ const CARD_STYLE = {
   K: { label: 'K', sub: 'KING', col: '#2c4fc9', accent: '#6284f5', glyph: '♛' },
   Q: { label: 'Q', sub: 'QUEEN', col: '#c92a5e', accent: '#f06595', glyph: '♦' },
   A: { label: 'A', sub: 'ACE', col: '#0c855e', accent: '#38d9a9', glyph: '♠' },
+  T: { label: '10', sub: 'TEN', col: '#6741d9', accent: '#9775fa', glyph: '♣' },
   J: { label: '王', sub: 'JOKER', col: '#d97706', accent: '#ffd43b', glyph: '★' },
 };
 
@@ -255,7 +256,7 @@ export function getCardTexture(rank, { bad = false } = {}) {
 
     // 左上 & 右下角标
     g.fillStyle = st.col;
-    g.font = '900 42px "Microsoft YaHei", sans-serif';
+    g.font = `900 ${st.label.length > 1 ? 34 : 42}px "Microsoft YaHei", sans-serif`;
     g.textAlign = 'left';
     g.textBaseline = 'top';
     g.fillText(st.label, 26, 24);
@@ -265,7 +266,7 @@ export function getCardTexture(rank, { bad = false } = {}) {
     g.save();
     g.translate(w - 26, h - 24);
     g.rotate(Math.PI);
-    g.font = '900 42px "Microsoft YaHei", sans-serif';
+    g.font = `900 ${st.label.length > 1 ? 34 : 42}px "Microsoft YaHei", sans-serif`;
     g.fillText(st.label, 0, 0);
     g.restore();
 
@@ -278,7 +279,7 @@ export function getCardTexture(rank, { bad = false } = {}) {
     g.globalAlpha = 1;
 
     g.fillStyle = st.col;
-    g.font = `900 ${rank === 'J' ? 112 : 132}px "Microsoft YaHei", sans-serif`;
+    g.font = `900 ${rank === 'J' ? 112 : (st.label.length > 1 ? 104 : 132)}px "Microsoft YaHei", sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText(st.label, w / 2, h / 2 - 4);
@@ -346,7 +347,7 @@ export function makeTableSignTexture(rank) {
   g.fillStyle = st.accent;
   g.shadowColor = st.accent;
   g.shadowBlur = 18;
-  g.font = '900 156px "Microsoft YaHei", sans-serif';
+  g.font = `900 ${st.label.length > 1 ? 118 : 156}px "Microsoft YaHei", sans-serif`;
   g.textBaseline = 'middle';
   g.fillText(st.label, 128, 182);
 
@@ -374,4 +375,94 @@ export function makeSoftGlowTexture(inner = 'rgba(255,245,215,1)', mid = 'rgba(2
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+
+// ---------------------------------------------------------------- 4.6.2 角色材质细节:毛发纹理与布料纹理
+// 都是接近白色的灰度图(乘到材质颜色上),再配一张凹凸图,让毛和衣服有细碎的明暗,不再像光滑塑料。
+let furCache = null;
+let fabricCache = null;
+
+/** 毛发:密集的短毛丝 + 少量深色毛根,可平铺 */
+export function makeFurTextures() {
+  if (furCache) return furCache;
+  const n = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgb(236,236,236)';
+  g.fillRect(0, 0, n, n);
+  const b = document.createElement('canvas');
+  b.width = b.height = n;
+  const gb = b.getContext('2d');
+  gb.fillStyle = 'rgb(128,128,128)';
+  gb.fillRect(0, 0, n, n);
+  let seed = 1;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 5200; i++) {
+    const x = rnd() * n, y = rnd() * n;
+    const len = 4 + rnd() * 9;
+    const ang = Math.PI / 2 + (rnd() - 0.5) * 0.7;          // 毛大致朝下顺
+    const dx = Math.cos(ang) * len, dy = Math.sin(ang) * len;
+    const v = rnd();
+    const shade = v < 0.18 ? 168 + rnd() * 30 : 225 + rnd() * 30;
+    for (const [ox, oy] of [[0, 0], [n, 0], [-n, 0], [0, n], [0, -n]]) {   // 边缘也画一遍,平铺无缝
+      g.strokeStyle = `rgba(${shade},${shade},${shade},0.55)`;
+      g.lineWidth = 0.9 + rnd() * 0.6;
+      g.beginPath(); g.moveTo(x + ox, y + oy); g.lineTo(x + ox + dx, y + oy + dy); g.stroke();
+      const bv = v < 0.18 ? 70 : 150 + rnd() * 60;
+      gb.strokeStyle = `rgba(${bv},${bv},${bv},0.6)`;
+      gb.lineWidth = 1.0;
+      gb.beginPath(); gb.moveTo(x + ox, y + oy); gb.lineTo(x + ox + dx, y + oy + dy); gb.stroke();
+    }
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bump = new THREE.CanvasTexture(b);
+  for (const t of [map, bump]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(3, 2);
+    t.anisotropy = 4;
+  }
+  furCache = { map, bump };
+  return furCache;
+}
+
+/** 布料:细斜纹 + 轻微杂色,用于马甲、外套、衬衫 */
+export function makeFabricTextures() {
+  if (fabricCache) return fabricCache;
+  const n = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d');
+  const b = document.createElement('canvas');
+  b.width = b.height = n;
+  const gb = b.getContext('2d');
+  const img = g.createImageData(n, n);
+  const imgB = gb.createImageData(n, n);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const twill = ((x + y) % 4 < 2) ? 1 : 0;               // 斜纹
+      const noise = hash2(x, y);
+      const v = 222 + twill * 18 + noise * 15;
+      const bv = 110 + twill * 60 + noise * 40;
+      const i = (y * n + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.min(255, v);
+      img.data[i + 3] = 255;
+      imgB.data[i] = imgB.data[i + 1] = imgB.data[i + 2] = bv;
+      imgB.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  gb.putImageData(imgB, 0, 0);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bump = new THREE.CanvasTexture(b);
+  for (const t of [map, bump]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(6, 6);
+    t.anisotropy = 4;
+  }
+  fabricCache = { map, bump };
+  return fabricCache;
 }

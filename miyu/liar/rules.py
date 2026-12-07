@@ -1,8 +1,11 @@
 """
 萌宠骗子酒馆 · 规则和房主裁判(纯逻辑,不依赖界面)。
 
-一副牌 20 张:K、Q、A 各 6 张,大王 2 张(大王是万能牌,永远算桌牌)。每人面前 6 杯饮料,其中 1 杯是魔鬼辣椒。
-每一轮  1) 洗牌,每人发 5 张;从 K、Q、A 里随机翻一张当「桌牌」;
+一副牌 26 张:K、Q、A、10 各 6 张,大王 2 张(大王是万能牌,永远算桌牌)。每人 6 次惩罚机会里藏 1 次「中招」
+(代码里沿用 4.6.0 的「辣椒杯」叫法:drink / chili;4.6.1 起界面演成 6 发左轮)。
+4.6.2 起加了 10,桌牌不那么好凑,更要骗;4.6.0/4.6.1 的旧牌堆是 20 张(没有 10),开局信息里的规则版本 rv
+区分两者,新客户端也能核对旧房主的牌。
+每一轮  1) 洗牌,每人发 5 张;从 K、Q、A、10 里随机翻一张当「桌牌」;
         2) 轮到的人扣着出 1~3 张,声称都是桌牌(可以说真话,也可以混假牌);
         3) 下一位二选一:相信(接着自己出牌),或者喊「骗子」翻开上一手;
         4) 翻开后只要有一张既不是桌牌也不是大王,出牌的人输;全是真的,喊骗子的人输;
@@ -20,11 +23,14 @@ import os
 import random
 from collections import Counter
 
-K, Q, A, JOKER = "K", "Q", "A", "J"
-RANKS = (K, Q, A)
-DECK = (K,) * 6 + (Q,) * 6 + (A,) * 6 + (JOKER,) * 2
-CARD_ORDER = {K: 0, Q: 1, A: 2, JOKER: 3}
-CARD_NAME = {K: "K", Q: "Q", A: "A", JOKER: "王"}
+K, Q, A, T, JOKER = "K", "Q", "A", "T", "J"
+RULE_VERSION = 2                                         # 2 = 26 张(4.6.2 起);1 = 旧的 20 张
+RANKS = (K, Q, A, T)
+DECK = (K,) * 6 + (Q,) * 6 + (A,) * 6 + (T,) * 6 + (JOKER,) * 2
+LEGACY_RANKS = (K, Q, A)
+LEGACY_DECK = (K,) * 6 + (Q,) * 6 + (A,) * 6 + (JOKER,) * 2
+CARD_ORDER = {K: 0, Q: 1, A: 2, T: 3, JOKER: 4}
+CARD_NAME = {K: "K", Q: "Q", A: "A", T: "10", JOKER: "王"}
 HAND = 5
 CUPS = 6
 MAX_PLAY = 3
@@ -60,13 +66,13 @@ def sort_hand(cards) -> list[str]:
     return sorted(cards, key=lambda c: CARD_ORDER.get(c, 9))
 
 
-def deal_round(seed_hex: str, rd: int, order: list[str]) -> tuple[dict[str, list[str]], str]:
-    """第 rd 轮:按 order(本轮还活着的人,座位顺序)发牌,并翻出桌牌。"""
+def deal_round(seed_hex: str, rd: int, order: list[str], rv: int = RULE_VERSION) -> tuple[dict[str, list[str]], str]:
+    """第 rd 轮:按 order(本轮还活着的人,座位顺序)发牌,并翻出桌牌。rv=1 是 4.6.0/4.6.1 的旧牌堆。"""
     rng = _rng(seed_hex, "deal", rd)
-    deck = list(DECK)
+    deck = list(DECK if rv >= 2 else LEGACY_DECK)
     rng.shuffle(deck)
     hands = {pid: sort_hand(deck[i * HAND:(i + 1) * HAND]) for i, pid in enumerate(order[:MAX_PLAYERS])}
-    return hands, rng.choice(RANKS)
+    return hands, rng.choice(RANKS if rv >= 2 else LEGACY_RANKS)
 
 
 def chili_cup(seed_hex: str, pid: str) -> int:
@@ -311,7 +317,7 @@ class Game:
 
     # ---------------------------------------------------------------- 发给每个人的画面
     def start_info_for(self, pid: str) -> dict:
-        return {"gid": self.gid, "s": self.s, "commit": self.commit,
+        return {"gid": self.gid, "s": self.s, "commit": self.commit, "rv": RULE_VERSION,
                 "roster": [{"id": p, "nick": self.nick[p], "pet": self.pets.get(p) or {}} for p in self.seats]}
 
     def state_for(self, pid: str, now: float) -> dict:

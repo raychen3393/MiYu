@@ -20,7 +20,7 @@ from PySide6.QtCore import QTimer
 
 from ..dialogs import ask
 from ..liar.client import LiarClient
-from ..liar.rules import DEFAULTS, MAX_PLAYERS, MIN_PLAYERS, Game, clean_settings
+from ..liar.rules import DEFAULTS, MAX_PLAYERS, MIN_PLAYERS, RULE_VERSION, Game, clean_settings
 
 ROOM_EVERY = 5.0
 ROOM_TTL = 16.0
@@ -235,7 +235,7 @@ class LiarMixin:
                 return True
             self.lr_leave_room(quiet=True)
         self._lr_joining = (rid, time.monotonic() + JOIN_TTL)
-        return self._lr_send(info["host"], "lr_join", {"id": rid, "pet": self.lr_my_pet()})
+        return self._lr_send(info["host"], "lr_join", {"id": rid, "pet": self.lr_my_pet(), "rv": RULE_VERSION})
 
     def lr_leave_room(self, quiet: bool = False) -> None:
         r = self.lr_room
@@ -461,6 +461,12 @@ class LiarMixin:
             return
         if any(m["id"] == pid for m in r["members"]):
             self._lr_send_roster()
+            return
+        rv = data.get("rv")
+        if type(rv) is not int or rv < RULE_VERSION:                # 4.6.0/4.6.1:牌堆不一样,不能同桌
+            self._lr_send(pid, "lr_err", {"text": "你的密语版本太旧(骗子酒馆换了 26 张的新牌堆),升级到最新版再来吧。",
+                                          "join": True})
+            self._lr_toast(f"{self.lr_nick(pid)} 的密语版本太旧,进不了房间。")
             return
         if r["st"] != "wait":
             self._lr_send(pid, "lr_err", {"text": "这个房间已经开始游戏了。", "join": True})

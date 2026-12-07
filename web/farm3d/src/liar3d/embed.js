@@ -155,12 +155,11 @@ function startRevealCards(cards, tableRank, nowT) {
     const tc = tableCards[i];
     const rank = arr[i];
     const bad = rank !== tableRank && rank !== 'J';
-    const faceMat = new THREE.MeshStandardMaterial({
+    // 4.6.2:翻开的牌面不受灯光影响(MeshBasic),亮度压在泛光阈值以下:特写时正上方吊灯不会把牌面打白,
+    // 点数和「假牌!」红章始终清楚
+    const faceMat = new THREE.MeshBasicMaterial({
       map: getCardTexture(rank, { bad }),
-      color: 0x968c7c,                      // 匹配顶灯照度压低纸面亮度，彻底消除 Bloom 发白，牌面数字与「假牌!」红章高对比锐利
-      roughness: 0.95, metalness: 0.0,
-      emissive: bad ? 0x2b0505 : 0x000000,
-      emissiveIntensity: bad ? 0.14 : 0.0,
+      color: 0xd6cdbd,
     });
     // BoxGeometry face 2 = +Y (扣着时朝上=牌背), face 3 = -Y (绕 X 翻起后正立面对镜头=牌面)
     tc.mesh.material = [cardSideMat, cardSideMat, cardBackMat, faceMat, cardSideMat, cardSideMat];
@@ -184,9 +183,10 @@ let fpPetKey = '';
 // 根据对手数量（1~3 人）按图二经典圆弧座位布置（面对玩家）
 function seatCoordsFor(nOpponents) {
   const R = 1.66;
+  // 4.6.2:两侧收拢(以前 ±70° 坐在镜头边缘,只露半个身子)
   const angles = nOpponents === 1 ? [0]
-    : nOpponents === 2 ? [-0.88, 0.88]
-    : [-1.22, 0, 1.22];
+    : nOpponents === 2 ? [-0.70, 0.70]
+    : [-0.98, 0, 0.98];
   return angles.map((a) => ({
     x: Math.sin(a) * R,
     z: -Math.cos(a) * R,
@@ -296,6 +296,22 @@ stage.addEventListener('pointermove', (ev) => {
   mouseNy = ((ev.clientY - r.top) / Math.max(1, r.height)) * 2 - 1;
 });
 
+// 手牌只在「牌、桌牌、能不能选」变了的时候才重建；平时只切换选中样式。
+// (以前每 0.1 秒倒计时一变就把整排牌删掉重画：悬停抬起被打断、按下和松开落在两张不同的牌上，点击就丢了)
+let handDomKey = '';
+let handBtns = [];
+
+function cardLabel(rank) {
+  return rank === 'J' ? '王' : (rank === 'T' ? '10' : rank);
+}
+
+function refreshHandClasses(canPick) {
+  handBtns.forEach((btn, idx) => {
+    btn.classList.toggle('sel', selectedIdx.has(idx));
+    btn.classList.toggle('dim', !canPick);
+  });
+}
+
 function renderHandUI() {
   if (!S) return;
   const hand = S.hand || [];
@@ -308,38 +324,46 @@ function renderHandUI() {
   }
   if (!canPick && selectedIdx.size) selectedIdx.clear();
 
-  handWrap.innerHTML = '';
-  if (!hand.length) {
-    const empty = document.createElement('div');
-    empty.className = 'hand-empty';
-    empty.textContent = S.meAlive ? '手里没牌了 · 只能喊骗子' : '💀 你已出局 · 观战中';
-    handWrap.appendChild(empty);
-  } else {
-    const n = hand.length;
-    hand.forEach((rank, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      const sel = selectedIdx.has(idx);
-      const isMatch = rank === S.table || rank === 'J';
-      btn.className = `card-btn r-${rank}` + (sel ? ' sel' : '') + (!canPick ? ' dim' : '') + (isMatch ? ' match' : '');
-      const u = n > 1 ? (idx / (n - 1) - 0.5) : 0;
-      const rot = (u * 14).toFixed(1);
-      const drop = (Math.abs(u) * 14).toFixed(1);
-      btn.style.setProperty('--rot', `${rot}deg`);
-      btn.style.setProperty('--drop', `${drop}px`);
-      const disp = rank === 'J' ? '王' : rank;
-      const sub = rank === 'J' ? '万能' : (rank === S.table ? '桌牌' : '');
-      btn.innerHTML = `<span class="c-tl">${disp}</span><span class="c-mid">${disp}</span><span class="c-sub">${sub}</span>`;
-      btn.addEventListener('click', () => {
-        if (!canPick) return;
-        if (selectedIdx.has(idx)) selectedIdx.delete(idx);
-        else if (selectedIdx.size < 3) selectedIdx.add(idx);
-        renderHandUI();
-        syncActionButtons();
+  const domKey = `${rKey}|${S.table}|${S.meAlive ? 1 : 0}`;
+  if (domKey !== handDomKey) {
+    handDomKey = domKey;
+    handWrap.innerHTML = '';
+    handBtns = [];
+    if (!hand.length) {
+      const empty = document.createElement('div');
+      empty.className = 'hand-empty';
+      empty.textContent = S.meAlive ? '手里没牌了 · 只能喊骗子' : '💀 你已出局 · 观战中';
+      handWrap.appendChild(empty);
+    } else {
+      const n = hand.length;
+      hand.forEach((rank, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isMatch = rank === S.table || rank === 'J';
+        btn.className = `card-btn r-${rank}` + (isMatch ? ' match' : '');
+        const u = n > 1 ? (idx / (n - 1) - 0.5) : 0;
+        btn.style.setProperty('--rot', `${(u * 14).toFixed(1)}deg`);
+        btn.style.setProperty('--drop', `${(Math.abs(u) * 14).toFixed(1)}px`);
+        const disp = cardLabel(rank);
+        const sub = rank === 'J' ? '万能' : (rank === S.table ? '桌牌' : '');
+        btn.innerHTML = `<span class="c-tl">${disp}</span><span class="c-mid">${disp}</span><span class="c-sub">${sub}</span>`;
+        // pointerdown 立刻响应：不等 click(按下松开必须落在同一个元素上)
+        btn.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0 || !S) return;
+          const ok = S.phase === 'play' && S.turn === S.me && S.meAlive && (S.hand || []).length > 0;
+          if (!ok) return;
+          ev.preventDefault();
+          if (selectedIdx.has(idx)) selectedIdx.delete(idx);
+          else if (selectedIdx.size < 3) selectedIdx.add(idx);
+          refreshHandClasses(true);
+          syncActionButtons();
+        });
+        handWrap.appendChild(btn);
+        handBtns.push(btn);
       });
-      handWrap.appendChild(btn);
-    });
+    }
   }
+  refreshHandClasses(canPick);
   syncActionButtons();
 }
 
@@ -411,7 +435,7 @@ function applyState(st) {
     over: '本局结束',
   }[st.phase] || '';
   topTitle.textContent = phaseTitle;
-  topBadge.textContent = st.table ? `桌牌 ${st.table}` : '';
+  topBadge.textContent = st.table ? `桌牌 ${cardLabel(st.table)}` : '';
   topBadge.className = `table-badge r-${st.table || 'K'}`;
   topHint.textContent = st.hint || '';
 
@@ -543,14 +567,23 @@ function projectToScreen(worldPos) {
   };
 }
 
+// 按窗口宽高比算基础视角:保证左右至少各看到 37°,窄窗口也能把两侧对手完整框进来
+function baseFov() {
+  const aspect = Math.max(0.6, stage.clientWidth / Math.max(1, stage.clientHeight));
+  const v = 2 * Math.atan(Math.tan(37 * Math.PI / 180) / aspect) * 180 / Math.PI;
+  return Math.min(64, Math.max(48, v));
+}
+
 function updateCameraAndActors(dt) {
-  let fovGoal = 50;
+  const fovBase = baseFov();
+  const fovK = fovBase / 50;
+  let fovGoal = fovBase;
   camPosGoal.set(0 + mouseNx * 0.08, 1.54 - mouseNy * 0.04, 1.88);
   camLookGoal.set(mouseNx * 0.36, 1.14 - mouseNy * 0.14, -0.38);
 
   // 动态事件运镜
   if (S && S.phase === 'reveal') {
-    fovGoal = 42;
+    fovGoal = 42 * fovK;
     camPosGoal.set(0, 1.56, 1.15);
     camLookGoal.set(0, tavern.TABLE_Y + 0.20, 0.06);
   } else if (rouletteAnim) {
@@ -586,11 +619,11 @@ function updateCameraAndActors(dt) {
         const dir = faceW.clone().sub(new THREE.Vector3(0, 1.48, 0)).normalize();
         camPosGoal.set(-dir.x * 0.35, 1.56, 1.38 - dir.z * 0.22);
         camLookGoal.copy(faceW);
-        fovGoal = 39;
+        fovGoal = 39 * fovK;
       }
     } else {
       // 轮到自己受罚：微微压低视角，第一人称右手左轮抬到眼前！
-      fovGoal = 46;
+      fovGoal = 46 * fovK;
       camPosGoal.set(0, 1.50, 1.78);
       camLookGoal.set(0.14, 1.18, -0.35);
     }
@@ -715,7 +748,8 @@ function syncProjectedTags() {
   for (const [, entry] of seatMap) {
     entry.char.userData.tagAnchor.getWorldPosition(tagW);
     const p = projectToScreen(tagW);
-    if (!p.vis) {
+    // 4.6.2:角色在画面外(特写镜头时)就藏起名牌,不再被夹到屏幕角落
+    if (!p.vis || p.x < -20 || p.x > sw + 20 || p.y < -20 || p.y > sh) {
       entry.tagEl.style.display = 'none';
       entry.bubbleEl.style.display = 'none';
       continue;

@@ -22,13 +22,13 @@ from ..ui import button, label
 from . import canvas3d as C3
 from . import rules as R
 
-HOW_TO = ("· 2~4 人。一副牌 20 张:K、Q、A 各 6 张,大王 2 张(大王是万能牌)。每人一把 6 发左轮,里面藏着 1 发实弹。\n"
+HOW_TO = ("· 2~4 人。一副牌 26 张:K、Q、A、10 各 6 张,大王 2 张(大王是万能牌)。每人一把 6 发左轮,里面藏着 1 发实弹。\n"
           "· 每轮每人发 5 张,系统翻一张「桌牌」(比如 Q)。轮到你时扣着出 1~3 张,声称都是桌牌——可以说真话,也可以骗。\n"
           "· 下一位可以相信(接着出自己的牌),也可以喊「骗子」翻开上一手:有一张不是桌牌(大王算桌牌),出牌的人输;"
           "全是真的,喊的人输。\n"
           "· 输的人扣动左轮轮盘 1 次,空弹逃过一劫,中弹立刻出局。最后活下来的人获胜。\n"
           "· 手里没牌的人轮到时只能喊骗子;思考超时会自动帮你出 1 张。")
-CARD_COL = {R.K: "#4C6EF5", R.Q: "#E64980", R.A: "#0CA678", R.JOKER: "#F59F00"}
+CARD_COL = {R.K: "#4C6EF5", R.Q: "#E64980", R.A: "#0CA678", R.T: "#7048E8", R.JOKER: "#F59F00"}
 SEAT_TINT = ("#FFD43B", "#74C0FC", "#FF8787", "#69DB7C")
 THINK_OPTS = [(t, f"{t} 秒") for t in R.THINK_CHOICES]
 
@@ -397,7 +397,7 @@ class LiarTable(QWidget):
         if c.table:
             p.setPen(QColor(CARD_COL.get(c.table, "#FFFFFF")).lighter(150))
             p.setFont(_font(base, 50, QFont.Weight.Black))
-            p.drawText(QRectF(plaque.left(), plaque.top() + 22, plaque.width(), 70), c.table,
+            p.drawText(QRectF(plaque.left(), plaque.top() + 22, plaque.width(), 70), R.CARD_NAME.get(c.table, c.table),
                        QTextOption(Qt.AlignmentFlag.AlignCenter))
         # 桌上那一手(扣着)/ 翻开的牌
         pile_x = cx - 14
@@ -770,7 +770,7 @@ class LiarGame(QWidget):
         total = {"play": c.s.get("think", 30), "reveal": R.REVEAL_SECS, "drink": R.DRINK_SECS}.get(c.phase, 1)
         self.ring.set_value(left, total)
         self.ring.setVisible(c.phase == "play")
-        title = {"play": f"第 {c.round} 轮 · 桌牌 {c.table}", "reveal": f"第 {c.round} 轮 · 翻牌!",
+        title = {"play": f"第 {c.round} 轮 · 桌牌 {R.CARD_NAME.get(c.table, c.table)}", "reveal": f"第 {c.round} 轮 · 翻牌!",
                  "drink": f"第 {c.round} 轮 · 左轮轮盘", "over": "这局结束了"}.get(c.phase, "")
         self.phase_lab.setText(title)
         alive = c.me in c.alive
@@ -784,10 +784,10 @@ class LiarGame(QWidget):
                 if not has_cards:
                     hint = "你手里没牌了,只能喊骗子。"
                 elif c.last:
-                    hint = (f"轮到你!{c.nick(c.last.get('by'))} 扣了 {c.last.get('n')} 张说是 {c.table}。"
+                    hint = (f"轮到你!{c.nick(c.last.get('by'))} 扣了 {c.last.get('n')} 张说是 {R.CARD_NAME.get(c.table, c.table)}。"
                             "信就选 1~3 张接着出,不信就喊骗子。")
                 else:
-                    hint = f"轮到你先出!选 1~3 张扣下去,说它们都是 {c.table}(可以骗人)。"
+                    hint = f"轮到你先出!选 1~3 张扣下去,说它们都是 {R.CARD_NAME.get(c.table, c.table)}(可以骗人)。"
             else:
                 hint = f"等 {c.nick(c.turn)} 出牌……"
         elif c.phase == "reveal":
@@ -815,7 +815,7 @@ class LiarGame(QWidget):
             for e in c.log[-40:]:
                 kind = e.get("k")
                 if kind == "round":
-                    self.log_list.addWidget(label(f"—— 第 {e.get('r')} 轮 · 桌牌 {e.get('t')} ——", "spRound",
+                    self.log_list.addWidget(label(f"—— 第 {e.get('r')} 轮 · 桌牌 {R.CARD_NAME.get(e.get('t'), e.get('t'))} ——", "spRound",
                                                   center=True))
                 elif kind in LOG_FMT:
                     try:

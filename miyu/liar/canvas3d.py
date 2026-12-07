@@ -107,9 +107,9 @@ def liar_scene_state(c, now: float, *, muted: bool = False) -> dict:
             if not has_cards:
                 hint = "你手里没牌了，只能喊骗子！"
             elif c.last:
-                hint = f"轮到你！{c.nick(c.last.get('by'))} 扣了 {c.last.get('n')} 张说是 {c.table}，信就选牌跟出，不信就喊骗子"
+                hint = f"轮到你！{c.nick(c.last.get('by'))} 扣了 {c.last.get('n')} 张说是 {R.CARD_NAME.get(c.table, c.table)}，信就选牌跟出，不信就喊骗子"
             else:
-                hint = f"轮到你先出！选 1~3 张扣下去，声称都是 {c.table}（可以骗人）"
+                hint = f"轮到你先出！选 1~3 张扣下去，声称都是 {R.CARD_NAME.get(c.table, c.table)}（可以骗人）"
         else:
             hint = f"等 {c.nick(c.turn)} 出牌…"
     elif c.phase == "reveal":
@@ -164,7 +164,7 @@ def liar_scene_state(c, now: float, *, muted: bool = False) -> dict:
     for e in (c.log or [])[-40:]:
         kind = e.get("k")
         if kind == "round":
-            logs.append({"kind": "round", "text": f"—— 第 {e.get('r')} 轮 · 桌牌 {e.get('t')} ——"})
+            logs.append({"kind": "round", "text": f"—— 第 {e.get('r')} 轮 · 桌牌 {R.CARD_NAME.get(e.get('t'), e.get('t'))} ——"})
         elif kind in LOG_FMT_ROULETTE:
             try:
                 logs.append({"kind": kind, "text": LOG_FMT_ROULETTE[kind](c, e)})

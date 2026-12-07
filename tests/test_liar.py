@@ -59,13 +59,32 @@ def play_random_game(seed, n=4, liar_p=0.35, cs=None):
 
 class DeckTests(unittest.TestCase):
     def test_deck_deal_and_settings(self):
-        self.assertEqual(len(R.DECK), 20)
-        self.assertEqual(Counter(R.DECK), {"K": 6, "Q": 6, "A": 6, "J": 2})
+        self.assertEqual(len(R.DECK), 26)                              # 4.6.2:加了 10
+        self.assertEqual(Counter(R.DECK), {"K": 6, "Q": 6, "A": 6, "T": 6, "J": 2})
+        self.assertEqual(R.RANKS, ("K", "Q", "A", "T"))
+        self.assertEqual(R.CARD_NAME["T"], "10")
+        self.assertEqual(R.RULE_VERSION, 2)
         order = [p["id"] for p in roster(4)]
         hands, table = R.deal_round("ab" * 16, 3, order)
         self.assertIn(table, R.RANKS)
         self.assertEqual([len(hands[p]) for p in order], [5, 5, 5, 5])
-        self.assertEqual(Counter(c for h in hands.values() for c in h), Counter(R.DECK))   # 4 人刚好发完
+        dealt = Counter(c for h in hands.values() for c in h)
+        self.assertTrue(all(dealt[c] <= n for c, n in Counter(R.DECK).items()))   # 4 人发 20 张,剩 6 张不用
+        # 旧牌堆(4.6.0/4.6.1)照样能算出来:新客户端核对旧房主用
+        old, old_t = R.deal_round("ab" * 16, 3, order, rv=1)
+        self.assertEqual(Counter(c for h in old.values() for c in h), Counter(R.LEGACY_DECK))
+        self.assertIn(old_t, R.LEGACY_RANKS)
+        # 桌牌 4 种都会出现,且每手平均真牌明显比旧牌堆少
+        tables = Counter(R.deal_round("%032x" % s_, 1, order)[1] for s_ in range(400))
+        self.assertEqual(set(tables), {"K", "Q", "A", "T"})
+        def avg_true(rv):
+            tot = 0
+            for s_ in range(300):
+                hs, t_ = R.deal_round("%032x" % s_, 1, order, rv=rv)
+                tot += sum(1 for h in hs.values() for c in h if c in (t_, "J"))
+            return tot / (300 * 4)
+        self.assertLess(avg_true(2), 1.75)
+        self.assertGreater(avg_true(1), 1.8)
         self.assertEqual(R.deal_round("ab" * 16, 3, order), (hands, table))                 # 同一个种子结果一样
         self.assertNotEqual(R.deal_round("ab" * 16, 4, order), (hands, table))
         h2, _ = R.deal_round("cd" * 16, 1, order[:2])
@@ -292,12 +311,51 @@ class FairnessTests(unittest.TestCase):
         c._drinks[key] = fake
         self.assertFalse(c.verify(g2.seed_hex))
 
+    def test_new_client_verifies_old_host(self):
+        """4.6.2 的客户端进了 4.6.1 房主的房间:开局信息没有 rv,按旧牌堆核对,不会误报。"""
+        old_deal = R.deal_round
+        # 模拟旧房主:用旧牌堆发牌,开局信息里没有 rv
+        R.deal_round = lambda seed, rd, order, rv=1: old_deal(seed, rd, order, 1)
+        try:
+            g = R.Game(roster(3), {}, seed=55, now=0)
+            for h in g.hands.values():
+                self.assertNotIn("T", h)
+            infos = {p: {k: v for k, v in g.start_info_for(p).items() if k != "rv"} for p in g.seats}
+            cs = {p: CL.LiarClient(infos[p], p, g.seats[0], 0) for p in g.seats}
+            self.assertEqual({c.rv for c in cs.values()}, {1})
+            rng = random.Random(1)
+            t = 0.0
+            for _ in range(3000):
+                if g.over:
+                    break
+                t += 0.1
+                sync(g, cs, t)
+                if g.phase == "play":
+                    p = g.turn
+                    hand = g.hands.get(p) or []
+                    if g.last_play is not None and (not hand or rng.random() < 0.4):
+                        g.act(p, "liar", {}, t)
+                    else:
+                        g.act(p, "play", {"c": [0]}, t)
+                else:
+                    t = finish_phase(g, t)
+            sync(g, cs, t)
+        finally:
+            R.deal_round = old_deal
+        self.assertTrue(g.over)
+        self.assertEqual({c.verified for c in cs.values()}, {True})
+        # 同样的旧局面,如果客户端误以为是新牌堆,就会核对失败(说明 rv 真的起作用)
+        c0 = next(iter(cs.values()))
+        c0.rv = 2
+        self.assertFalse(c0.verify(g.seed_hex))
+
     def test_client_state(self):
         g = R.Game(roster(3), {"think": 45}, seed=8, now=0)
         me = g.seats[1]
         c = CL.LiarClient(g.start_info_for(me), me, g.seats[0], 0)
         self.assertEqual(c.s, {"think": 45})
         self.assertEqual(len(c.commit), 64)
+        self.assertEqual(c.rv, 2)
         self.assertEqual(c.pet(me), {"sp": "cat"})
         self.assertTrue(c.apply_state(g.state_for(me, 0), 0))
         self.assertEqual(c.hand, g.hands[me])
@@ -332,8 +390,8 @@ class WiringTests(unittest.TestCase):
         self.assertIn("open_liar", read("miyu", "window", "games.py"))
         self.assertIn("tests.test_liar", read("test.bat"))
         from miyu import changelog, version
-        self.assertEqual(version.VERSION, "4.6.1")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.6.1")
+        self.assertEqual(version.VERSION, "4.6.2")
+        self.assertEqual(changelog.CHANGELOG[0][0], "4.6.2")
         rules_src = read("miyu", "liar", "rules.py")
         self.assertNotIn("PySide6", rules_src)                                   # 规则层不依赖界面
         self.assertNotIn("PySide6", read("miyu", "liar", "client.py"))
