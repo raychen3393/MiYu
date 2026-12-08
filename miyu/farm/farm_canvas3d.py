@@ -123,6 +123,7 @@ class _FarmUnavailable(QWidget):
     plot_hovered = Signal(int)
     showcase_clicked = Signal(int)
     quick_action_clicked = Signal(str)
+    decor_layout_saved = Signal(dict)
     retry_requested = Signal()
     idle_ticked = Signal()
 
@@ -322,6 +323,7 @@ class FarmStage3D(QWidget):
     plot_hovered = Signal(int)
     showcase_clicked = Signal(int)
     quick_action_clicked = Signal(str)
+    decor_layout_saved = Signal(dict)
     fell_back = Signal(str)
     retry_requested = Signal()
     diag_updated = Signal(dict)
@@ -578,6 +580,9 @@ class FarmStage3D(QWidget):
             q = quick_action(self.model, self._visit_snap, time.time(), self.model.remaining_daily_steal_total())
             if q and not q["disabled"] and q["act"] == msg["act"]:
                 self.quick_action_clicked.emit(q["act"])
+        elif kind == "decor_layout":
+            if self._visit_snap is None:
+                self.decor_layout_saved.emit(dict(msg["pos"]))
         elif kind == "wheel":
             tools = getattr(self.window(), "_arcade_tools", None)
             if isinstance(tools, dict) and callable(tools.get("apply_scale")):
@@ -610,6 +615,8 @@ class FarmStage3D(QWidget):
         c.plot_hovered.connect(self.plot_hovered.emit)
         c.showcase_clicked.connect(self.showcase_clicked.emit)
         c.quick_action_clicked.connect(self.quick_action_clicked.emit)
+        if hasattr(c, "decor_layout_saved") and hasattr(c.decor_layout_saved, "connect"):
+            c.decor_layout_saved.connect(self.decor_layout_saved.emit)
         if hasattr(c, "retry_requested") and hasattr(c.retry_requested, "connect"):
             c.retry_requested.connect(self.retry_requested.emit)
         self._fallback = c

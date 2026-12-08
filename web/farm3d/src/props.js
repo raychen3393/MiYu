@@ -206,10 +206,18 @@ export function buildCottage(K, reg, { thatch = false } = {}) {
   const chimney = K.toon(0xc95a43);
   g.add(K.mesh(K.box(0.22, 0.55, 0.22, 0.04), chimney, -0.42, 1.62, -0.25));
   g.add(K.mesh(K.box(0.28, 0.08, 0.28, 0.03), K.toon(0x9c3f2e), -0.42, 1.92, -0.25));
-  // 门、窗、花箱
+  // 门、窗、遮阳雨棚、门口暖灯、花箱
   g.add(K.mesh(K.box(0.36, 0.58, 0.06, 0.04), K.toon(0xa0623a), 0.3, 0.42, 0.61));
   g.add(K.mesh(K.sph(0.03, 8, 6), K.toon(0xffd43b), 0.42, 0.42, 0.65));
   g.add(K.mesh(K.box(0.5, 0.06, 0.24, 0.03), K.toon(0xd9d2c5), 0.3, 0.13, 0.74));
+  if (!thatch) {
+    // 门廊条纹小雨棚 + 夜间暖黄门灯（入门顶配辨识度）
+    g.add(K.mesh(K.box(0.56, 0.05, 0.28, 0.015), K.toon(0xe8735a), 0.3, 0.80, 0.72, { r: [0.32, 0, 0] }));
+    g.add(K.mesh(K.box(0.54, 0.03, 0.08, 0.01), K.toon(0xfff4e0), 0.3, 0.75, 0.84));
+    const doorLamp = K.toon(0xfff3bf, { emissive: 0xffc864, emissiveIntensity: 0.08, noBrush: true }).clone();
+    reg.night(doorLamp, 0.08, 2.0);
+    g.add(K.mesh(K.sph(0.045, 8, 6), doorLamp, 0.54, 0.66, 0.66, { shadow: false }));
+  }
   const w1 = windowPane(K, reg, 0.32, 0.28);
   w1.position.set(-0.32, 0.66, 0.61);
   g.add(w1);
@@ -275,110 +283,448 @@ export function buildFountain(K, reg) {
   return g;
 }
 
+/** 4.6.3 商店豪华版「⛲ 喷泉花坛」（13.5 万进阶顶配：三层金边大理石 + 金莲顶冠 + 双层 28 水柱 + 夜景流光彩池） */
+export function buildDeluxeFountain(K, reg) {
+  const g = new THREE.Group();
+  const marble = K.toon(0xf8f5ef, { roughness: 0.45 });
+  const marbleDark = K.toon(0xded6c8, { roughness: 0.55 });
+  const gold = K.toon(0xffcf52, { metalness: 0.72, roughness: 0.24 });
+
+  // 八角阶梯石基 + 主水池 + 金边饰圈
+  g.add(K.mesh(K.cyl(1.06, 1.12, 0.10, 8), marbleDark, 0, 0.05, 0));
+  g.add(K.mesh(K.lathe('dfbowl', [[0, 0], [0.96, 0], [1.02, 0.08], [1.02, 0.34], [0.92, 0.36], [0.88, 0.14], [0, 0.14]]), marble, 0, 0.08, 0));
+  g.add(K.mesh(K.tor(0.98, 0.03, 24), gold, 0, 0.43, 0, { r: [Math.PI / 2, 0, 0] }));
+
+  // 夜景流转彩光水面（零真实光源，全自发光 + reg.night）
+  const waterM = K.toon(0x74d8ff, { outline: false, roughness: 0.12, emissive: 0x38c9ff, emissiveIntensity: 0.18, noBrush: true }).clone();
+  reg.night(waterM, 0.18, 1.45);
+  g.add(K.mesh(K.cyl(0.88, 0.88, 0.04, 24), waterM, 0, 0.34, 0, { shadow: false }));
+
+  // 二层、三层雕花水盘与金边
+  g.add(K.mesh(K.cyl(0.14, 0.22, 0.58, 12), marble, 0, 0.56, 0));
+  g.add(K.mesh(K.lathe('dfmid', [[0, 0], [0.56, 0], [0.60, 0.11], [0.52, 0.14], [0.46, 0.05], [0, 0.05]]), marble, 0, 0.80, 0));
+  g.add(K.mesh(K.tor(0.56, 0.022, 20), gold, 0, 0.93, 0, { r: [Math.PI / 2, 0, 0] }));
+  g.add(K.mesh(K.cyl(0.48, 0.48, 0.03, 18), waterM, 0, 0.90, 0, { shadow: false }));
+
+  g.add(K.mesh(K.cyl(0.09, 0.13, 0.42, 10), marble, 0, 1.08, 0));
+  g.add(K.mesh(K.lathe('dftop', [[0, 0], [0.30, 0], [0.33, 0.08], [0.27, 0.10], [0.23, 0.04], [0, 0.04]]), marble, 0, 1.24, 0));
+  g.add(K.mesh(K.tor(0.30, 0.018, 16), gold, 0, 1.33, 0, { r: [Math.PI / 2, 0, 0] }));
+
+  // 顶冠金莲喷嘴 + 4 座池沿金狮/锦鲤喷水口
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU;
+    g.add(K.mesh(K.cone(0.05, 0.14, 5), gold, Math.cos(a) * 0.07, 1.38, Math.sin(a) * 0.07, { r: [0.45, -a, 0] }));
+  }
+  const orbM = K.toon(0xfff0b8, { emissive: 0xffe066, emissiveIntensity: 0.25, noBrush: true }).clone();
+  reg.night(orbM, 0.25, 1.9);
+  g.add(K.mesh(K.sph(0.075, 10, 8), orbM, 0, 1.48, 0, { shadow: false }));
+
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + Math.PI / 4;
+    g.add(K.mesh(K.box(0.14, 0.18, 0.14, 0.03), gold, Math.cos(a) * 0.94, 0.46, Math.sin(a) * 0.94, { r: [0, -a, 0] }));
+  }
+
+  // 外圈繁花锦簇
+  const fCols = [0xff8fa3, 0xffd43b, 0xffffff, 0xc7a4ff, 0x74c0fc];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU;
+    g.add(K.mesh(K.sph(0.07, 8, 6), K.toon(GRASS_DARK), Math.cos(a) * 1.12, 0.07, Math.sin(a) * 1.12));
+    g.add(K.mesh(K.sph(0.048, 7, 5), K.toon(fCols[i % fCols.length]), Math.cos(a) * 1.12, 0.15, Math.sin(a) * 1.12));
+  }
+
+  // 28 颗实例化双层水柱水珠（1 个 DrawCall + 夜间变色流光）
+  const ND = 28;
+  const dropMat = K.toon(0xe0f7ff, { emissive: 0x74e0ff, emissiveIntensity: 0.22, noBrush: true }).clone();
+  reg.night(dropMat, 0.22, 1.85);
+  const drops = new THREE.InstancedMesh(K.sph(0.038, 7, 5), dropMat, ND);
+  drops.frustumCulled = false;
+  g.add(drops);
+
+  const h = K.halo(0x88e6ff, 2.2, 0.0);
+  h.position.set(0, 0.85, 0);
+  reg.haloNight(h, 0.06, 0.62);
+  g.add(h);
+  g.userData.billboards = [h];
+  g.add(K.contactShadow(1.18, 0.26));
+
+  const dummy = new THREE.Object3D();
+  const cA = new THREE.Color(0x38c9ff);
+  const cB = new THREE.Color(0xff7eb6);
+  const cC = new THREE.Color(0xffd452);
+  const tmpC = new THREE.Color();
+  g.userData.anim = (t) => {
+    // 夜间水光在冰蓝 / 樱粉 / 暖金间柔和渐变循环
+    const cyc = (t * 0.16) % 3;
+    if (cyc < 1) tmpC.copy(cA).lerp(cB, cyc);
+    else if (cyc < 2) tmpC.copy(cB).lerp(cC, cyc - 1);
+    else tmpC.copy(cC).lerp(cA, cyc - 2);
+    waterM.emissive.copy(tmpC);
+    dropMat.emissive.copy(tmpC);
+    h.material.color.copy(tmpC);
+
+    for (let i = 0; i < ND; i++) {
+      if (i < 16) {
+        // 顶冠高抛水幕
+        const a = (i / 16) * TAU + t * 0.25;
+        const u = (t * 0.78 + (i % 4) / 4) % 1;
+        const r = 0.08 + u * 0.72;
+        dummy.position.set(Math.cos(a) * r, 1.50 + u * 0.56 - u * u * 1.65, Math.sin(a) * r);
+        dummy.scale.setScalar(0.8 + Math.sin(u * Math.PI) * 0.45);
+      } else {
+        // 外圈 4 座喷口向心拱形水柱
+        const j = i - 16;
+        const nozzle = j % 4;
+        const a = (nozzle / 4) * TAU + Math.PI / 4;
+        const u = (t * 0.92 + Math.floor(j / 4) / 3) % 1;
+        const r = 0.88 - u * 0.52;
+        dummy.position.set(Math.cos(a) * r, 0.50 + Math.sin(u * Math.PI) * 0.56, Math.sin(a) * r);
+        dummy.scale.setScalar(0.7 + Math.sin(u * Math.PI) * 0.45);
+      }
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      drops.setMatrixAt(i, dummy.matrix);
+    }
+    drops.instanceMatrix.needsUpdate = true;
+  };
+  return g;
+}
+
 export function buildGoldMill(K, reg) {
   const g = new THREE.Group();
-  g.add(K.mesh(K.cyl(0.72, 0.78, 0.14, 10), K.toon(0xd9d2c5), 0, 0.07, 0));
-  g.add(K.mesh(K.cyl(0.36, 0.6, 1.9, 10), K.toon(CREAM), 0, 1.09, 0));
-  const gold = K.toon(0xffc94d);
-  g.add(K.mesh(K.tor(0.5, 0.04, 10), gold, 0, 0.6, 0, { r: [Math.PI / 2, 0, 0] }));
-  g.add(K.mesh(K.tor(0.4, 0.04, 10), gold, 0, 1.55, 0, { r: [Math.PI / 2, 0, 0] }));
-  g.add(K.mesh(K.cone(0.5, 0.6, 10), gold, 0, 2.33, 0));
-  g.add(K.mesh(K.sph(0.07, 10, 8), K.toon(0xfff3bf), 0, 2.66, 0));
-  g.add(K.mesh(K.box(0.34, 0.5, 0.08, 0.05), K.toon(0xa0623a), 0, 0.36, 0.6));
-  const w = windowPane(K, reg, 0.2, 0.22);
-  w.position.set(0, 1.25, 0.47);
+  const stone = K.toon(0xe6dfd3);
+  const cream = K.toon(CREAM);
+  const gold = K.toon(0xffcf52, { metalness: 0.72, roughness: 0.24 });
+  const woodD = K.toon(WOOD_DARK);
+
+  // 阶梯石砌花坛基座 + 围绕小花丛（高级档底座细节）
+  g.add(K.mesh(K.cyl(0.84, 0.92, 0.14, 12), stone, 0, 0.07, 0));
+  g.add(K.mesh(K.cyl(0.72, 0.76, 0.10, 12), K.toon(0xd6cbb8), 0, 0.18, 0));
+  const fCols = [0xffd43b, 0xff8fa3, 0xffffff, 0xffa94d];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU + 0.35;
+    g.add(K.mesh(K.sph(0.065, 7, 5), K.toon(GRASS_DARK), Math.cos(a) * 0.84, 0.14, Math.sin(a) * 0.84));
+    g.add(K.mesh(K.sph(0.042, 6, 5), K.toon(fCols[i % 4]), Math.cos(a) * 0.84, 0.21, Math.sin(a) * 0.84));
+  }
+
+  // 主塔身 + 双金腰环 + 华丽穹顶金冠
+  g.add(K.mesh(K.cyl(0.38, 0.62, 1.92, 12), cream, 0, 1.18, 0));
+  g.add(K.mesh(K.tor(0.54, 0.042, 16), gold, 0, 0.68, 0, { r: [Math.PI / 2, 0, 0] }));
+  g.add(K.mesh(K.tor(0.43, 0.042, 16), gold, 0, 1.62, 0, { r: [Math.PI / 2, 0, 0] }));
+  g.add(K.mesh(K.cone(0.54, 0.68, 12), gold, 0, 2.46, 0));
+  const crownOrb = K.toon(0xfff5c0, { emissive: 0xffd43b, emissiveIntensity: 0.28, noBrush: true }).clone();
+  reg.night(crownOrb, 0.28, 2.2);
+  g.add(K.mesh(K.octa(0.11), crownOrb, 0, 2.88, 0, { shadow: false }));
+
+  // 拱门 + 门口暖灯 + 二楼暖光窗
+  g.add(K.mesh(K.box(0.34, 0.52, 0.08, 0.05), K.toon(0xa0623a), 0, 0.48, 0.60));
+  g.add(K.mesh(K.sph(0.045, 7, 5), crownOrb, 0.24, 0.68, 0.62, { shadow: false }));
+  const w = windowPane(K, reg, 0.22, 0.24);
+  w.position.set(0, 1.32, 0.49);
   w.rotation.x = -0.1;
   g.add(w);
+
+  // 侧面外露联动黄铜齿轮（多段联动动画）
+  const gear = new THREE.Group();
+  gear.position.set(0.52, 1.05, 0.06);
+  gear.rotation.y = Math.PI / 2;
+  gear.add(K.mesh(K.tor(0.16, 0.028, 12), gold, 0, 0, 0));
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU;
+    gear.add(K.mesh(K.box(0.045, 0.36, 0.03, 0.008), gold, 0, 0, 0, { r: [0, 0, a] }));
+  }
+  g.add(gear);
+
+  // 4 翼流光黄金大风帆（翼梢自发光灯珠，夜转流光星轨！）
   const hub = new THREE.Group();
-  hub.position.set(0, 1.85, 0.5);
-  hub.add(K.mesh(K.cyl(0.09, 0.09, 0.18, 12), gold, 0, 0, 0, { r: [Math.PI / 2, 0, 0] }));
+  hub.position.set(0, 1.94, 0.52);
+  hub.add(K.mesh(K.cyl(0.11, 0.11, 0.20, 12), gold, 0, 0, 0, { r: [Math.PI / 2, 0, 0] }));
   const blades = new THREE.Group();
-  const lattice = K.toon(WOOD);
+  const lattice = woodD;
   const sail = K.toon(0xfff3bf);
+  const tipGlow = K.toon(0xffe885, { emissive: 0xffc83b, emissiveIntensity: 0.32, noBrush: true }).clone();
+  reg.night(tipGlow, 0.32, 2.5);
   for (let i = 0; i < 4; i++) {
     const b = new THREE.Group();
     b.rotation.z = (i / 4) * TAU;
-    b.add(K.mesh(K.box(0.06, 1.05, 0.04, 0.015), lattice, 0, 0.58, 0.06));
-    b.add(K.mesh(K.box(0.28, 0.8, 0.025, 0.01), sail, 0.15, 0.66, 0.08));
+    b.add(K.mesh(K.box(0.065, 1.15, 0.045, 0.015), lattice, 0, 0.62, 0.06));
+    b.add(K.mesh(K.box(0.32, 0.86, 0.025, 0.01), sail, 0.17, 0.68, 0.08));
+    b.add(K.mesh(K.box(0.34, 0.04, 0.035, 0.008), gold, 0.17, 1.10, 0.085));
+    b.add(K.mesh(K.sph(0.055, 8, 6), tipGlow, 0.02, 1.18, 0.09, { shadow: false }));
     blades.add(b);
   }
   hub.add(blades);
   g.add(hub);
-  g.add(K.contactShadow(1.1, 0.25));
-  g.userData.anim = (t) => { blades.rotation.z = -t * 0.9; };
+
+  // 14 颗漂浮金色麦芒星尘（InstancedMesh，1 DrawCall）
+  const NM = 14;
+  const motes = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.042, 0), tipGlow, NM);
+  motes.frustumCulled = false;
+  g.add(motes);
+
+  const hl = K.halo(0xffd870, 2.2, 0.0);
+  hl.position.set(0, 1.94, 0.45);
+  reg.haloNight(hl, 0.06, 0.48);
+  g.add(hl);
+  g.userData.billboards = [hl];
+  g.add(K.contactShadow(1.15, 0.25));
+
+  const dummy = new THREE.Object3D();
+  g.userData.anim = (t) => {
+    blades.rotation.z = -t * 0.92;
+    gear.rotation.x = t * 1.84;
+    for (let i = 0; i < NM; i++) {
+      const a = t * (0.55 + (i % 3) * 0.15) + (i / NM) * TAU;
+      const u = (t * 0.2 + i / NM) % 1;
+      const rad = 0.65 + Math.sin(t + i) * 0.22;
+      dummy.position.set(Math.cos(a) * rad, 0.55 + u * 2.15, Math.sin(a) * rad);
+      dummy.rotation.set(t + i, t * 1.4, 0);
+      dummy.scale.setScalar(0.45 + Math.sin(u * Math.PI) * 0.8);
+      dummy.updateMatrix();
+      motes.setMatrixAt(i, dummy.matrix);
+    }
+    motes.instanceMatrix.needsUpdate = true;
+  };
   return g;
 }
 
+/** 4.6.3 全面重做「🌌 星空温室」（32 万高级档顶配：八角大理石星阶 + 金蓝穹顶星带 + 内部旋转黄金浑天仪 + 7 朵发光星花 + 上升紫金星尘） */
 export function buildStarHouse(K, reg) {
   const g = new THREE.Group();
-  g.add(K.mesh(K.box(1.6, 0.14, 1.3, 0.05), K.toon(0xd9d2c5), 0, 0.07, 0));
-  const glass = new THREE.MeshToonMaterial({ color: 0xc5f6fa, transparent: true, opacity: 0.32, depthWrite: false });
+  const marble = K.toon(0xf4efe6);
+  const indigo = K.toon(0x4c48b8, { roughness: 0.42 });
+  const gold = K.toon(0xffcf52, { metalness: 0.78, roughness: 0.22 });
+
+  // 双层八角大理石星阶底座 + 4 角小星柱 + 阶梯花草
+  g.add(K.mesh(K.cyl(0.92, 0.98, 0.12, 8), marble, 0, 0.06, 0));
+  g.add(K.mesh(K.cyl(0.82, 0.86, 0.12, 8), indigo, 0, 0.16, 0));
+  g.add(K.mesh(K.tor(0.84, 0.028, 24), gold, 0, 0.23, 0, { r: [Math.PI / 2, 0, 0] }));
+  const rimLed = K.toon(0xd8b4fe, { emissive: 0xb197fc, emissiveIntensity: 0.35, noBrush: true }).clone();
+  reg.night(rimLed, 0.35, 2.2);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU + Math.PI / 8;
+    g.add(K.mesh(K.cyl(0.032, 0.038, 0.22, 6), gold, Math.cos(a) * 0.88, 0.20, Math.sin(a) * 0.88));
+    g.add(K.mesh(K.sph(0.042, 7, 5), rimLed, Math.cos(a) * 0.88, 0.33, Math.sin(a) * 0.88, { shadow: false }));
+  }
+
+  // 半透明璀璨冰蓝玻璃穹顶 + 6 道金蓝双色拱形肋骨 + 穹顶星冠尖顶
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: 0xc5f0ff, roughness: 0.08, metalness: 0.08, clearcoat: 1.0,
+    transparent: true, opacity: 0.30, depthWrite: false,
+    emissive: new THREE.Color(0x5b4ce8), emissiveIntensity: 0.12,
+  });
   glass.userData.outlineParameters = { visible: false };
-  const dome = K.mesh(K.hemi(0.75, 28), glass, 0, 0.14, 0, { s: [1, 1.05, 0.82], shadow: false });
+  reg.night(glass, 0.12, 0.42);
+  const dome = K.mesh(K.hemi(0.78, 22), glass, 0, 0.22, 0, { s: [1, 1.18, 1], shadow: false });
   dome.renderOrder = 2;
   g.add(dome);
-  const frame = K.toon(0x5e5ce6);
-  for (let i = 0; i < 4; i++) g.add(K.mesh(K.tor(0.75, 0.022, 24, Math.PI), frame, 0, 0.14, 0, { r: [0, (i / 4) * Math.PI, 0], s: [1, 1.05, 0.82] }));
-  g.add(K.mesh(K.tor(0.75, 0.03, 32), frame, 0, 0.15, 0, { r: [Math.PI / 2, 0, 0], s: [1, 0.82, 1] }));
-  const starCols = [0xb197fc, 0xffe066, 0x74c0fc];
+  for (let i = 0; i < 6; i++) {
+    g.add(K.mesh(K.tor(0.79, 0.022, 20, Math.PI), i % 2 ? gold : indigo, 0, 0.22, 0, { r: [0, (i / 6) * Math.PI, 0], s: [1, 1.18, 1] }));
+  }
+  g.add(K.mesh(K.tor(0.56, 0.018, 20), gold, 0, 0.86, 0, { r: [Math.PI / 2, 0, 0] }));
+
+  // 穹顶黄金星冠尖塔
+  const spire = new THREE.Group();
+  spire.position.set(0, 1.18, 0);
+  spire.add(K.mesh(K.cyl(0.03, 0.08, 0.22, 8), gold, 0, 0.08, 0));
+  const crownStarM = K.toon(0xffe885, { emissive: 0xffd43b, emissiveIntensity: 0.55, noBrush: true }).clone();
+  reg.night(crownStarM, 0.55, 2.6);
+  spire.add(K.mesh(K.star(0.12, 0.055, 0.035), crownStarM, 0, 0.28, 0, { shadow: false }));
+  g.add(spire);
+
+  // 温室内部悬浮双环黄金星象仪（多段联动旋转！）
+  const armillary = new THREE.Group();
+  armillary.position.set(0, 0.68, 0);
+  const ringA = K.mesh(K.tor(0.32, 0.015, 20), gold, 0, 0, 0, { shadow: false });
+  const ringB = K.mesh(K.tor(0.24, 0.014, 18), rimLed, 0, 0, 0, { r: [Math.PI / 3, 0.5, 0], shadow: false });
+  const coreSun = K.mesh(K.octa(0.085), crownStarM, 0, 0, 0, { shadow: false });
+  armillary.add(ringA, ringB, coreSun);
+  g.add(armillary);
+
+  // 内部 7 朵发光星花
+  const starCols = [0xc7a4ff, 0xffe066, 0x74d8ff];
   const stars = [];
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * TAU;
-    const m = K.toon(starCols[i % 3], { emissive: starCols[i % 3], emissiveIntensity: 0.5 }).clone();
-    reg.night(m, 0.5, 1.4);
-    const s = K.mesh(K.star(0.07, 0.035, 0.03), m, Math.cos(a) * 0.36, 0.42 + (i % 2) * 0.18, Math.sin(a) * 0.28, { shadow: false });
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * TAU;
+    const m = K.toon(starCols[i % 3], { emissive: starCols[i % 3], emissiveIntensity: 0.55, noBrush: true }).clone();
+    reg.night(m, 0.55, 2.1);
+    const rr = i % 2 === 0 ? 0.50 : 0.34;
+    const baseY = 0.44 + (i % 3) * 0.14;
+    const s = K.mesh(K.star(0.072, 0.035, 0.025), m, Math.cos(a) * rr, baseY, Math.sin(a) * rr, { shadow: false });
     s.rotation.y = Math.atan2(CAM_DIR.x, CAM_DIR.z);
+    s.userData = { baseY };
     stars.push(s);
     g.add(s);
-    g.add(K.mesh(K.cyl(0.01, 0.012, 0.3, 5), K.toon(GRASS_DARK), s.position.x, 0.28, s.position.z));
+    g.add(K.mesh(K.cyl(0.01, 0.012, baseY - 0.20, 5), K.toon(GRASS_DARK), s.position.x, 0.20 + (baseY - 0.20) * 0.5, s.position.z));
   }
-  const h = K.halo(0xb197fc, 1.6, 0.35);
-  h.position.set(0, 0.55, 0);
+
+  // 18 颗紫金上升星尘粒子（InstancedMesh，白天也可隐约见光点，夜晚璀璨溢出穹顶）
+  const NP = 18;
+  const dustMat = K.toon(0xf3d9ff, { emissive: 0xc792ff, emissiveIntensity: 0.5, noBrush: true }).clone();
+  reg.night(dustMat, 0.5, 2.5);
+  const dust = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.04, 0), dustMat, NP);
+  dust.frustumCulled = false;
+  g.add(dust);
+
+  const h = K.halo(0xb197fc, 2.35, 0.25);
+  h.position.set(0, 0.72, 0);
+  reg.haloNight(h, 0.22, 0.76);
   g.add(h);
   g.userData.billboards = [h];
-  g.add(K.contactShadow(1.2, 0.22));
+  g.add(K.contactShadow(1.15, 0.25));
+
+  const dummy = new THREE.Object3D();
   g.userData.anim = (t) => {
-    stars.forEach((s, i) => { s.position.y = 0.42 + (i % 2) * 0.18 + Math.sin(t * 1.6 + i) * 0.04; s.rotation.z = t * 0.6 + i; });
+    spire.rotation.y = t * 0.55;
+    ringA.rotation.y = t * 0.85;
+    ringA.rotation.x = Math.sin(t * 0.6) * 0.45;
+    ringB.rotation.z = -t * 1.1;
+    ringB.rotation.y = t * 0.5;
+    coreSun.rotation.y = t * 1.5;
+    stars.forEach((s, i) => {
+      s.position.y = s.userData.baseY + Math.sin(t * 1.8 + i) * 0.045;
+      s.rotation.z = t * 0.7 + i;
+    });
+    for (let i = 0; i < NP; i++) {
+      const u = (t * (0.18 + (i % 3) * 0.04) + i / NP) % 1;
+      const a = t * 0.7 + (i / NP) * TAU;
+      const rad = 0.28 + u * 0.68;
+      dummy.position.set(Math.cos(a) * rad, 0.35 + u * 1.45, Math.sin(a) * rad);
+      dummy.rotation.set(t * 1.5 + i, t + i, 0);
+      dummy.scale.setScalar(0.35 + Math.sin(u * Math.PI) * 0.9);
+      dummy.updateMatrix();
+      dust.setMatrixAt(i, dummy.matrix);
+    }
+    dust.instanceMatrix.needsUpdate = true;
   };
   return g;
 }
 
 // ---------------------------------------------------------------- 道具槽
-export function buildWaterwheel(K) {
+export function buildWaterwheel(K, reg) {
   const g = new THREE.Group();
   const wood = K.toon(WOOD);
   const dark = K.toon(WOOD_DARK);
-  for (const z of [-0.26, 0.26]) {
-    g.add(K.mesh(K.box(0.1, 0.9, 0.1, 0.03), dark, -0.15, 0.45, z));
-    g.add(K.mesh(K.box(0.1, 0.9, 0.1, 0.03), dark, 0.15, 0.45, z));
-    g.add(K.mesh(K.box(0.42, 0.08, 0.1, 0.03), dark, 0, 0.85, z));
+  const gold = K.toon(0xffcf52, { metalness: 0.6, roughness: 0.3 });
+  // 鹅卵石水槽底座 + 夜间微蓝流水池（进阶档氛围升级）
+  g.add(K.mesh(K.box(0.86, 0.14, 0.82, 0.04), K.toon(0xa6adb8), 0, 0.07, 0));
+  const poolM = K.toon(0x66d9ff, { outline: false, roughness: 0.15, emissive: 0x2ec4f1, emissiveIntensity: 0.14, noBrush: true }).clone();
+  if (reg) reg.night(poolM, 0.14, 1.15);
+  g.add(K.mesh(K.box(0.72, 0.06, 0.68, 0.02), poolM, 0, 0.13, 0, { shadow: false }));
+
+  for (const z of [-0.28, 0.28]) {
+    g.add(K.mesh(K.box(0.1, 0.92, 0.1, 0.03), dark, -0.18, 0.50, z));
+    g.add(K.mesh(K.box(0.1, 0.92, 0.1, 0.03), dark, 0.18, 0.50, z));
+    g.add(K.mesh(K.box(0.46, 0.08, 0.1, 0.03), dark, 0, 0.92, z));
   }
+  // 顶部引水木槽
+  g.add(K.mesh(K.box(0.55, 0.06, 0.22, 0.015), wood, -0.45, 1.05, 0, { r: [0, 0, -0.18] }));
+
   const wheel = new THREE.Group();
-  wheel.position.set(0, 0.62, 0);
+  wheel.position.set(0, 0.68, 0);
   wheel.rotation.order = 'ZYX';
-  for (const z of [-0.12, 0.12]) wheel.add(K.mesh(K.tor(0.52, 0.035, 28), wood, 0, 0, z));
-  wheel.add(K.mesh(K.cyl(0.05, 0.05, 0.62, 10), dark, 0, 0, 0, { r: [Math.PI / 2, 0, 0] }));
-  for (let i = 0; i < 6; i++) wheel.add(K.mesh(K.box(0.035, 1.0, 0.035, 0.01), wood, 0, 0, 0, { r: [0, 0, (i / 6) * Math.PI] }));
+  for (const z of [-0.13, 0.13]) wheel.add(K.mesh(K.tor(0.54, 0.036, 22), wood, 0, 0, z));
+  wheel.add(K.mesh(K.cyl(0.065, 0.065, 0.66, 10), gold, 0, 0, 0, { r: [Math.PI / 2, 0, 0] }));
+  for (let i = 0; i < 6; i++) wheel.add(K.mesh(K.box(0.035, 1.04, 0.035, 0.01), wood, 0, 0, 0, { r: [0, 0, (i / 6) * Math.PI] }));
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * TAU;
-    const p = K.mesh(K.box(0.2, 0.04, 0.3, 0.01), wood, Math.cos(a) * 0.55, Math.sin(a) * 0.55, 0);
+    const p = K.mesh(K.box(0.22, 0.045, 0.30, 0.01), wood, Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0);
     p.rotation.z = a;
     wheel.add(p);
   }
   g.add(wheel);
+
+  // 12 颗循环飞溅水珠（夜间微蓝自发光）
   const drops = [];
-  const dm = K.flat(0xd0ebff);
-  for (let i = 0; i < 6; i++) {
-    const d = K.mesh(K.sph(0.03, 8, 6), dm, 0, 0, 0, { shadow: false });
+  const dm = K.toon(0xd8f5ff, { emissive: 0x74d8ff, emissiveIntensity: 0.15, noBrush: true }).clone();
+  if (reg) reg.night(dm, 0.15, 1.4);
+  for (let i = 0; i < 12; i++) {
+    const d = K.mesh(K.sph(0.034, 7, 5), dm, 0, 0, 0, { shadow: false });
     drops.push(d);
     g.add(d);
   }
+  const h = K.halo(0x74d8ff, 1.35, 0.0);
+  h.position.set(0, 0.45, 0);
+  if (reg) reg.haloNight(h, 0.02, 0.45);
+  g.add(h);
+  g.userData.billboards = [h];
+  g.add(K.contactShadow(0.68, 0.24));
   g.userData.anim = (t) => {
-    wheel.rotation.z = -t * 0.9;
+    wheel.rotation.z = -t * 0.95;
     drops.forEach((d, i) => {
-      const u = (t * 0.9 + i / 6) % 1;
-      d.position.set(0.5 - u * 0.15, 0.62 + 0.3 - u * u * 0.9, (i % 2 ? 0.08 : -0.08));
+      const u = (t * 0.95 + i / 12) % 1;
+      const side = (i % 2 ? 0.10 : -0.10);
+      d.position.set(0.52 - u * 0.24 + Math.sin(t * 4 + i) * 0.03, 0.98 - u * u * 0.88, side);
+      d.scale.setScalar(0.7 + Math.sin(u * Math.PI) * 0.55);
     });
+  };
+  return g;
+}
+
+/** 4.6.3 商店豪华版「🧸 呆萌稻草人」（2 万入门档：向日葵格子背带裤 + 丝带大草帽 + 南瓜小底座 + 栖息右臂会扑棱翅膀的小乌鸦） */
+export function buildDeluxeScarecrow(K, reg) {
+  const g = new THREE.Group();
+  // 石块与发光小南瓜底座
+  g.add(K.mesh(K.cyl(0.32, 0.36, 0.08, 10), K.toon(0xd6cfc2), 0, 0.04, 0));
+  const pumpM = K.toon(0xff8c2b, { emissive: 0xff6b1a, emissiveIntensity: 0.08 }).clone();
+  if (reg) reg.night(pumpM, 0.08, 0.85);
+  g.add(K.mesh(K.sph(0.14, 10, 8), pumpM, 0.20, 0.16, 0.16, { s: [1.15, 0.82, 1.15] }));
+  g.add(K.mesh(K.cyl(0.02, 0.03, 0.08, 6), K.toon(GRASS_DARK), 0.20, 0.28, 0.16));
+
+  const body = new THREE.Group();
+  g.add(body);
+  const wood = K.toon(WOOD_DARK);
+  body.add(K.mesh(K.cyl(0.036, 0.045, 1.24, 8), wood, 0, 0.62, 0));
+  body.add(K.mesh(K.cyl(0.032, 0.032, 0.96, 8), wood, 0, 0.95, 0, { r: [0, 0, Math.PI / 2] }));
+  // 向日葵格子背带裤 + 红领巾
+  body.add(K.mesh(K.box(0.42, 0.44, 0.22, 0.06), K.toon(0xffc94d), 0, 0.80, 0));
+  body.add(K.mesh(K.box(0.44, 0.24, 0.23, 0.05), K.toon(0x3b82f6), 0, 0.68, 0));
+  body.add(K.mesh(K.box(0.11, 0.11, 0.03, 0.015), K.toon(0xff6b8a), -0.09, 0.72, 0.12, { r: [0, 0, -0.18] }));
+  body.add(K.mesh(K.cone(0.15, 0.18, 4), K.toon(0xe03131), 0, 0.98, 0.12, { r: [Math.PI, Math.PI / 4, 0], s: [1.2, 1, 0.35] }));
+  for (const s of [-1, 1]) {
+    body.add(K.mesh(K.caps(0.07, 0.22, 8), K.toon(0xffc94d), s * 0.32, 0.95, 0, { r: [0, 0, Math.PI / 2] }));
+    for (let k = 0; k < 3; k++) {
+      body.add(K.mesh(K.cone(0.025, 0.12, 5), K.toon(0xe9c46a), s * 0.50, 0.95 + (k - 1) * 0.03, 0, { r: [0, 0, -s * Math.PI / 2 + (k - 1) * 0.3] }));
+    }
+  }
+
+  // 圆润萌脸 + 向日葵丝带大草帽
+  const head = new THREE.Group();
+  head.position.y = 1.22;
+  head.add(K.mesh(K.sph(0.18, 14, 12), K.toon(0xf8e2b2), 0, 0, 0));
+  const stitch = K.toon(0x4a3126, { outline: false });
+  for (const s of [-1, 1]) {
+    head.add(K.mesh(K.sph(0.026, 7, 5), stitch, s * 0.062, 0.03, 0.165, { shadow: false }));
+    head.add(K.mesh(K.sph(0.032, 6, 5), K.flat(0xff8fa3, { transparent: true, opacity: 0.78 }), s * 0.105, -0.015, 0.155, { s: [1.1, 0.65, 0.4], shadow: false }));
+  }
+  head.add(K.mesh(K.tor(0.055, 0.01, 10, Math.PI), stitch, 0, -0.04, 0.168, { r: [0, 0, Math.PI], shadow: false }));
+  head.add(K.mesh(K.cyl(0.34, 0.34, 0.032, 18), K.toon(0xf2cc6d), 0, 0.13, 0));
+  head.add(K.mesh(K.cyl(0.13, 0.16, 0.18, 14), K.toon(0xf2cc6d), 0, 0.22, 0));
+  head.add(K.mesh(K.cyl(0.162, 0.162, 0.045, 14), K.toon(0x2fb344), 0, 0.16, 0));
+  // 帽檐向日葵徽章
+  head.add(K.mesh(K.sph(0.045, 7, 5), K.toon(0xffd43b), 0.16, 0.18, 0.12));
+  head.add(K.mesh(K.sph(0.024, 6, 5), K.toon(0x5c3d2e), 0.17, 0.18, 0.155));
+  body.add(head);
+
+  // 栖息在右臂上的呆萌小乌鸦（会点头 + 间歇扑棱双翅！）
+  const crow = new THREE.Group();
+  crow.position.set(0.40, 1.07, 0.02);
+  const crowM = K.toon(0x282c36);
+  crow.add(K.mesh(K.sph(0.075, 10, 8), crowM, 0, 0.06, 0, { s: [0.85, 0.85, 1.25] }));
+  crow.add(K.mesh(K.sph(0.055, 10, 8), crowM, 0, 0.13, 0.065));
+  crow.add(K.mesh(K.cone(0.024, 0.07, 6), K.toon(0xffb703), 0, 0.125, 0.13, { r: [Math.PI / 2, 0, 0] }));
+  const wingL = K.mesh(K.box(0.09, 0.02, 0.08, 0.008), crowM, -0.075, 0.07, -0.01);
+  const wingR = K.mesh(K.box(0.09, 0.02, 0.08, 0.008), crowM, 0.075, 0.07, -0.01);
+  crow.add(wingL, wingR);
+  body.add(crow);
+
+  g.add(K.contactShadow(0.40, 0.28));
+  g.userData.anim = (t) => {
+    body.rotation.z = Math.sin(t * 1.15) * 0.045;
+    head.rotation.y = Math.sin(t * 0.72) * 0.24;
+    const flap = Math.max(0, Math.sin(t * 1.4)) > 0.78 ? Math.sin(t * 22) * 0.65 : 0.12;
+    wingL.rotation.z = flap;
+    wingR.rotation.z = -flap;
+    crow.rotation.x = Math.sin(t * 2.4) * 0.14;
   };
   return g;
 }

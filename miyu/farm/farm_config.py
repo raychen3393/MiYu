@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import random
 from dataclasses import dataclass
 
@@ -522,7 +523,7 @@ def fertilizer_cost(crop_id: str, kind: str) -> int:
 
 
 # ---------------------------------------------------------------- 长期金币消耗配置
-# 4.4.6：21 件农田可见装饰（原 8 件 + 新 13 件），按价位升序；全部支持按件独立摆出/收起、互不顶替
+# 4.6.3：27 件农田可见装饰（按价位升序；全部支持按件独立摆出/收起，其中 19 件地面摆件支持玩家自由拖动与旋转）
 FARM_DECORS: tuple[dict, ...] = (
     {"id": "fence_wood",     "name": "原木栅栏",       "ico": "🪵", "price": 6_000,   "slot": "fence", "legacy": True,
      "desc": "提前解锁下一档庄园围栏；满级时额外点缀花藤"},
@@ -586,7 +587,7 @@ LEGACY_DECOR_IDS: frozenset[str] = frozenset(d["id"] for d in FARM_DECORS if d.g
 
 def active_decor_set(decor_active=None, decor_eq=None) -> set[str]:
     """统一提取当前生效的合法装饰编号集合：
-    - 优先读取新版 decor_active（支持全 21 件同时摆出）；
+    - 优先读取新版 decor_active（支持全 27 件同时摆出）；
     - 旧存档或旧好友快照仅有 decor_eq 时自动兼容提取；
     - 任何认不出的装饰编号或非法类型一律安全忽略。
     """
@@ -614,6 +615,515 @@ def legacy_decor_eq(active_ids) -> dict[str, str]:
         if did in active:
             eq[d["slot"]] = did
     return eq
+
+
+# ---------------------------------------------------------------- 4.6.3 3D 装饰布局单一数据源与零穿插几何校验
+ISLAND_STD: dict[str, float] = {"cx": 0.0, "cz": 0.3, "rx": 6.85, "rz_back": 5.5, "rz_front": 6.5, "p": 5.0}
+ISLAND_BIG: dict[str, float] = {"cx": 0.0, "cz": 0.3, "rx": 8.6, "rz_back": 7.0, "rz_front": 7.8, "p": 5.0}
+EXPAND_SX: float = ISLAND_BIG["rx"] / ISLAND_STD["rx"]
+EXPAND_SZ: float = ISLAND_BIG["rz_back"] / ISLAND_STD["rz_back"]
+FIELD_Z0: float = 0.3
+
+ESTATE_TIER_LEVELS: tuple[int, ...] = (1, 6, 13, 21, 31)
+ESTATE_PATH_PTS: tuple[tuple[float, float], ...] = (
+    (-3.35, -1.85), (-3.2, -1.25), (-3.05, -0.65), (-2.98, 0.0),
+    (-2.98, 0.65), (-2.95, 1.3), (-2.88, 1.95), (-2.7, 2.55),
+    (-2.3, 3.05), (-1.65, 3.3), (-0.95, 3.4), (-0.2, 3.45), (0.6, 3.45),
+)
+ESTATE_FENCE_LINES: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = (
+    ((-5.35, -4.35), (5.35, -4.35)),
+    ((-5.35, -4.35), (-5.35, 3.55)),
+    ((5.35, -4.35), (5.35, 3.55)),
+)
+ESTATE_LAMP_SPOTS: tuple[tuple[float, float], ...] = (
+    (-3.45, -1.30), (-3.15, 3.35), (2.88, 3.25), (-2.88, 0.62),
+    (2.85, -1.25), (-5.02, -1.65), (1.35, -3.95), (5.05, 0.92),
+)
+
+# 27 件装饰布局单一数据源（基准小岛坐标，扩建时自动乘 EXPAND_SX/EXPAND_SZ；rot 为 0~359 整数角度）
+DECOR_LAYOUT_SPECS: dict[str, dict] = {
+    # 升级类（不占独立位置）
+    "fence_wood":      {"x": 0.0,   "z": 0.0,   "rot": 0,   "scale": 1.0,  "r": 0.0,  "movable": False, "kind": "upgrade",  "grade": 1},
+    "path_stone":      {"x": 0.0,   "z": 0.0,   "rot": 0,   "scale": 1.0,  "r": 0.0,  "movable": False, "kind": "upgrade",  "grade": 1},
+    # 田边 / 田后自适应类（随 3×3 / 4×4 / 5×5 动态贴合）
+    "bunting":         {"x": 0.0,   "z": -2.22, "rot": 0,   "scale": 1.0,  "r": 0.10, "movable": False, "kind": "adaptive", "grade": 1},
+    "firefly_jars":    {"x": 0.0,   "z": 0.0,   "rot": 0,   "scale": 1.0,  "r": 0.12, "movable": False, "kind": "adaptive", "grade": 2},
+    "rainbow_arch":    {"x": 0.0,   "z": -2.84, "rot": 0,   "scale": 1.0,  "r": 0.36, "movable": False, "kind": "adaptive", "grade": 4},
+    # 天空悬浮类（浮岛云海外空）
+    "hot_balloon":     {"x": 3.55,  "z": -4.75, "y": 1.35,  "rot": 340, "scale": 0.96, "r": 0.0, "movable": False, "kind": "sky", "grade": 3},
+    "sky_lanterns":    {"x": 1.65,  "z": -5.05, "y": 0.0,   "rot": 0,   "scale": 1.0,  "r": 0.0, "movable": False, "kind": "sky", "grade": 3},
+    "fairy_treehouse": {"x": 5.65,  "z": -5.15, "y": 0.65,  "rot": 129, "scale": 0.96, "r": 0.0, "movable": False, "kind": "sky", "grade": 4},
+    # 19 件可自由拖动 & 旋转的地面摆件（5 档 × 2 岛型全开 0 穿插）
+    "pinwheel_bed":    {"x": -0.92, "z": 4.14,  "rot": 6,   "scale": 0.85, "r": 0.34, "movable": True,  "kind": "ground",   "grade": 1},
+    "scarecrow":       {"x": 3.22,  "z": 1.05,  "rot": 336, "scale": 0.82, "r": 0.36, "movable": True,  "kind": "ground",   "grade": 1},
+    "beehive":         {"x": -3.28, "z": 4.45,  "rot": 20,  "scale": 0.95, "r": 0.36, "movable": True,  "kind": "ground",   "grade": 1},
+    "mini_bubble":     {"x": -3.02, "z": 5.55,  "rot": 17,  "scale": 0.92, "r": 0.34, "movable": True,  "kind": "ground",   "grade": 1},
+    "cottage":         {"x": 4.46,  "z": 0.18,  "rot": 334, "scale": 0.48, "r": 0.52, "movable": True,  "kind": "ground",   "grade": 1},
+    "sakura_tea":      {"x": 3.45,  "z": 2.42,  "rot": 343, "scale": 0.84, "r": 0.48, "movable": True,  "kind": "ground",   "grade": 2},
+    "mushroom_lamps":  {"x": 2.28,  "z": 3.68,  "rot": 346, "scale": 0.90, "r": 0.38, "movable": True,  "kind": "ground",   "grade": 2},
+    "waterwheel":      {"x": -4.62, "z": 0.42,  "rot": 38,  "scale": 0.90, "r": 0.44, "movable": True,  "kind": "ground",   "grade": 2},
+    "camp_tent":       {"x": 3.05,  "z": 4.85,  "rot": 340, "scale": 0.85, "r": 0.56, "movable": True,  "kind": "ground",   "grade": 2},
+    "fountain":        {"x": -0.52, "z": 5.12,  "rot": 0,   "scale": 0.68, "r": 0.54, "movable": True,  "kind": "ground",   "grade": 2},
+    "lucky_cat":       {"x": 0.55,  "z": 4.25,  "rot": 7,   "scale": 0.92, "r": 0.34, "movable": True,  "kind": "ground",   "grade": 2},
+    "onsen_pool":      {"x": -4.48, "z": -0.92, "rot": 16,  "scale": 0.84, "r": 0.56, "movable": True,  "kind": "ground",   "grade": 3},
+    "gold_mill":       {"x": 0.62,  "z": -3.64, "rot": 13,  "scale": 0.72, "r": 0.48, "movable": True,  "kind": "ground",   "grade": 3},
+    "carousel":        {"x": 3.15,  "z": -2.28, "rot": 347, "scale": 0.74, "r": 0.54, "movable": True,  "kind": "ground",   "grade": 3},
+    "star_house":      {"x": 4.42,  "z": 1.52,  "rot": 332, "scale": 0.62, "r": 0.52, "movable": True,  "kind": "ground",   "grade": 3},
+    "ferris_wheel":    {"x": -0.55, "z": -3.65, "rot": 6,   "scale": 0.80, "r": 0.48, "movable": True,  "kind": "ground",   "grade": 3},
+    "sakura_tree":     {"x": 4.42,  "z": -1.42, "rot": 340, "scale": 0.86, "r": 0.60, "movable": True,  "kind": "ground",   "grade": 4},
+    "bubble_machine":  {"x": 1.68,  "z": 4.95,  "rot": 349, "scale": 0.96, "r": 0.54, "movable": True,  "kind": "ground",   "grade": 4},
+    "observatory":     {"x": -4.25, "z": 5.25,  "rot": 16,  "scale": 0.94, "r": 0.62, "movable": True,  "kind": "ground",   "grade": 4},
+}
+MOVABLE_DECOR_IDS: frozenset[str] = frozenset(k for k, v in DECOR_LAYOUT_SPECS.items() if v["movable"])
+WONDER_DECOR_IDS: frozenset[str] = frozenset(k for k, v in DECOR_LAYOUT_SPECS.items() if v["grade"] >= 4)
+
+
+def estate_tier_of(level: int) -> int:
+    lv = max(1, int(level or 1))
+    tier = 0
+    for i, req in enumerate(ESTATE_TIER_LEVELS):
+        if lv >= req:
+            tier = i
+    return tier
+
+
+def field_half_world(dim: int) -> float:
+    return (int(dim) * (1.06 if int(dim) >= 5 else 1.12)) / 2.0
+
+
+def inside_island_world(x: float, z: float, margin: float, expanded: bool) -> bool:
+    isl = ISLAND_BIG if expanded else ISLAND_STD
+    rx = isl["rx"] - margin
+    rz = (isl["rz_back"] if z < isl["cz"] else isl["rz_front"]) - margin
+    if rx <= 1e-6 or rz <= 1e-6:
+        return False
+    u = abs((x - isl["cx"]) / rx)
+    v = abs((z - isl["cz"]) / rz)
+    return (u ** isl["p"] + v ** isl["p"]) < 0.96
+
+
+def _seg_dist(px: float, pz: float, ax: float, az: float, bx: float, bz: float) -> float:
+    vx, vz = bx - ax, bz - az
+    l2 = vx * vx + vz * vz
+    if l2 <= 1e-9:
+        return math.hypot(px - ax, pz - az)
+    t = max(0.0, min(1.0, ((px - ax) * vx + (pz - az) * vz) / l2))
+    return math.hypot(px - (ax + vx * t), pz - (az + vz * t))
+
+
+def dist_to_path_world(x: float, z: float, expanded: bool) -> float:
+    sx = EXPAND_SX if expanded else 1.0
+    sz = EXPAND_SZ if expanded else 1.0
+    pts = [(px * sx, pz * sz) for px, pz in ESTATE_PATH_PTS]
+    return min(_seg_dist(x, z, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) for i in range(len(pts) - 1))
+
+
+def dist_to_fence_world(x: float, z: float, expanded: bool) -> float:
+    sx = EXPAND_SX if expanded else 1.0
+    sz = EXPAND_SZ if expanded else 1.0
+    return min(
+        _seg_dist(x, z, a[0] * sx, a[1] * sz, b[0] * sx, b[1] * sz)
+        for a, b in ESTATE_FENCE_LINES
+    )
+
+
+def dist_to_creek_world(x: float, z: float, expanded: bool) -> float:
+    isl = ISLAND_BIG if expanded else ISLAND_STD
+    sx = EXPAND_SX if expanded else 1.0
+    sz = EXPAND_SZ if expanded else 1.0
+    cx1, cz1 = -4.85 * sx, 3.6 * sz
+    a = math.atan2(0.82, -1.0)
+    c, s = math.cos(a), math.sin(a)
+    k = 2.0 / isl["p"]
+    rz = isl["rz_back"] if s < 0 else isl["rz_front"]
+    fx = isl["cx"] + isl["rx"] * math.copysign(abs(c) ** k, c)
+    fz = isl["cz"] + rz * math.copysign(abs(s) ** k, s)
+    return _seg_dist(x, z, cx1, cz1, fx, fz)
+
+
+def field_rect_dist(x: float, z: float, dim: int) -> float:
+    fh = field_half_world(dim) + 0.16
+    dx = max(0.0, abs(x) - fh)
+    dz = max(0.0, abs(z - FIELD_Z0) - fh)
+    return math.hypot(dx, dz)
+
+
+def showcase_obstacles(expanded: bool) -> list[dict]:
+    sx = EXPAND_SX if expanded else 1.0
+    zb = -3.12 if expanded else -2.56
+    return [
+        {"id": "showcase_0", "x": round(-1.05 * sx, 3), "z": round(zb, 3), "r": 0.44},
+        {"id": "showcase_1", "x": 0.0, "z": round(zb - 0.08, 3), "r": 0.44},
+        {"id": "showcase_2", "x": round(1.05 * sx, 3), "z": round(zb, 3), "r": 0.44},
+    ]
+
+
+def adaptive_decor_params(did: str, expanded: bool, dim: int) -> dict:
+    """返回自适应固定装饰（彩旗/萤火罐/彩虹云桥）的几何跨度与贴地锚点圆列表。"""
+    fh = field_half_world(dim)
+    if did == "bunting":
+        bx = round(fh + 0.14, 3)
+        bz = round(FIELD_Z0 - fh - 0.28, 3)
+        return {"half": bx, "z": bz, "anchors": [
+            {"id": "bunting_L", "x": -bx, "z": bz, "r": 0.10, "ignore_path": False},
+            {"id": "bunting_R", "x": bx, "z": bz, "r": 0.10, "ignore_path": False},
+        ]}
+    if did == "rainbow_arch":
+        span = 2.52 if expanded else 1.98
+        rz = -3.44 if expanded else -2.84
+        return {"span": span, "z": rz, "anchors": [
+            {"id": "rainbow_L", "x": -span, "z": rz, "r": 0.36, "ignore_path": False},
+            {"id": "rainbow_R", "x": span, "z": rz, "r": 0.36, "ignore_path": False},
+        ]}
+    if did == "firefly_jars":
+        fx = round(fh + 0.30, 3)
+        zb = round(FIELD_Z0 - fh + 0.28, 3)
+        zf = round(FIELD_Z0 + fh - 0.24, 3)
+        return {"span_x": fx, "z_back": zb, "z_front": zf, "anchors": [
+            {"id": "ff_TL", "x": -fx, "z": zb, "r": 0.12, "ignore_path": True},
+            {"id": "ff_TR", "x": fx, "z": zb, "r": 0.12, "ignore_path": False},
+            {"id": "ff_BL", "x": -fx, "z": zf, "r": 0.12, "ignore_path": True},
+            {"id": "ff_BR", "x": fx, "z": zf, "r": 0.12, "ignore_path": False},
+        ]}
+    return {"anchors": []}
+
+
+def estate_fixed_objects(tier: int, expanded: bool, *, active_decors=None) -> list[dict]:
+    """返回指定等级档与岛型下的全部庄园固定物件（世界坐标、旋转、缩放与占地圆）。
+    当玩家摆出商店版豪华喷泉（fountain）或呆萌稻草人（scarecrow）时，自动隐藏同槽位免费素款。
+    """
+    sx = EXPAND_SX if expanded else 1.0
+    sz = EXPAND_SZ if expanded else 1.0
+    act = set(active_decors or ())
+    t = max(0, min(4, int(tier)))
+    out: list[dict] = []
+
+    def _add(oid: str, kind: str, bx: float, bz: float, r: float, *,
+             rot: float = 0.0, scale: float = 1.0, ignore_path: bool = False, ignore_fence: bool = False,
+             extra: dict | None = None) -> None:
+        row: dict = {
+            "id": oid, "kind": kind,
+            "x": round(bx * sx, 3), "z": round(bz * sz, 3),
+            "rot": round(rot, 3), "scale": scale, "r": r,
+            "ignore_path": ignore_path, "ignore_fence": ignore_fence,
+        }
+        if extra:
+            row.update(extra)
+        out.append(row)
+
+    house_r = (0.92, 1.05, 1.12, 1.22, 1.32)[t]
+    _add("main_house", "main_house", -3.82, -2.86 if t >= 3 else -2.82, house_r, rot=0.5)
+    _add("sign", "sign", -2.55, 3.92, 0.44, rot=0.62)
+    if t >= 1:
+        _add("mailbox", "mailbox", -1.85, 4.18, 0.22, rot=0.4)
+    _add("pet_house", "pet_house", 3.25, -0.15, 0.50, rot=-0.64)
+    # 3 棵装饰果树位于左右外草坪（围墙外侧安全区，不挤占院内）
+    _add("tree_ne", "tree", 5.82, -2.65, 0.50, extra={"seed": 1, "treeScale": 1.0, "fruit": 0xff6b6b}, ignore_fence=True)
+    _add("tree_nw", "tree", -5.85, -2.45, 0.48, extra={"seed": 2, "treeScale": 0.8}, ignore_fence=True)
+    _add("tree_se", "tree", 5.82, 2.55, 0.48, extra={"seed": 3, "treeScale": 0.72, "fruit": 0xffa94d}, ignore_fence=True)
+    _add("bush_1", "bush", 4.55, 4.85, 0.34, extra={"seed": 1, "flowers": 0xff8fa3})
+    _add("bush_2", "bush", 5.45, 4.05, 0.34, rot=0.4, extra={"seed": 2, "flowers": 0xffd43b})
+
+    if t == 0:
+        _add("haystack", "haystack", 4.45, -2.72, 0.48, rot=-0.45, scale=0.78)
+        _add("stump", "stump", -4.48, 1.68, 0.25)
+        if "scarecrow" not in act:
+            _add("free_scarecrow", "free_scarecrow", -3.88, 0.85, 0.28, rot=0.6, scale=0.9)
+    if t >= 1:
+        _add("pond", "bridge_pond" if t >= 4 else "pond", -4.25, 2.75, 0.80)
+        _add("haystack", "haystack", 4.45, -2.72, 0.48, rot=-0.45, scale=0.78)
+    if t >= 2:
+        _add("arch", "arch", -2.97, -0.30, 0.44, ignore_path=True)
+        _add("well", "well", 2.24, -3.70, 0.44, rot=0.3)
+        _add("bench", "bench", -3.90, 1.48, 0.40, rot=round(math.pi / 2 + 0.15, 3))
+    if t >= 3:
+        if "fountain" not in act:
+            _add("free_fountain", "free_fountain", -1.92, 5.18, 0.54, scale=0.74)
+        _add("bush_3", "bush", 2.38, 5.72, 0.32, rot=-0.2, extra={"seed": 4, "flowers": 0xffffff})
+    if t >= 4:
+        _add("gazebo", "gazebo", 3.45, -3.55, 0.62, scale=0.72)
+        _add("statue", "statue", 0.35, 5.78, 0.34, rot=0.6)
+
+    n_lamps = (0, 2, 4, 6, 8)[t]
+    for i in range(n_lamps):
+        lx, lz = ESTATE_LAMP_SPOTS[i]
+        _add(f"lamp_{i}", "lamp", lx, lz, 0.13, ignore_path=True, extra={"withLight": i < 4})
+    return out
+
+
+def clean_decor_pos_entry(did: str, raw) -> list | None:
+    """校验单件自定义摆放坐标 [x, z, deg]（基准小岛坐标，保留 2 位小数，deg 为 0~359 整数角度）。"""
+    spec = DECOR_LAYOUT_SPECS.get(did)
+    if not spec or not spec["movable"]:
+        return None
+    if not isinstance(raw, (list, tuple)) or len(raw) != 3:
+        return None
+    rx, rz, rdeg = raw
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (rx, rz, rdeg)):
+        return None
+    fx, fz, fd = float(rx), float(rz), float(rdeg)
+    if not (math.isfinite(fx) and math.isfinite(fz) and math.isfinite(fd)):
+        return None
+    if not (-8.0 <= fx <= 8.0 and -7.0 <= fz <= 8.0):
+        return None
+    deg = int(round(fd)) % 360
+    return [round(fx, 2), round(fz, 2), deg]
+
+
+def clean_decor_pos_map(raw, *, owned=None, active=None) -> dict[str, list]:
+    """清洗自定义坐标表：只保留合法、可拖、在拥有/激活集合内且数值有限的项。"""
+    if not isinstance(raw, dict):
+        return {}
+    allow = set(MOVABLE_DECOR_IDS)
+    if owned is not None:
+        allow &= set(owned)
+    if active is not None:
+        allow &= set(active)
+    out: dict[str, list] = {}
+    for did, val in raw.items():
+        if not isinstance(did, str) or did not in allow:
+            continue
+        cleaned = clean_decor_pos_entry(did, val)
+        if cleaned is not None:
+            out[did] = cleaned
+        if len(out) >= len(MOVABLE_DECOR_IDS):
+            break
+    return out
+
+
+def check_decor_placement(
+    did: str,
+    bx: float,
+    bz: float,
+    *,
+    tier: int,
+    expanded: bool,
+    dim: int,
+    active_decors=None,
+    other_circles: list[tuple[str, float, float, float]] | None = None,
+    fixed_objs: list[dict] | None = None,
+) -> tuple[bool, str]:
+    """校验单件可拖装饰放在基准坐标 (bx, bz) 时在当前岛型/档位下是否完全合法（零碰撞、不出界）。"""
+    spec = DECOR_LAYOUT_SPECS.get(did)
+    if not spec or not spec["movable"]:
+        return False, "该装饰不支持拖动"
+    sx = EXPAND_SX if expanded else 1.0
+    sz = EXPAND_SZ if expanded else 1.0
+    wx, wz = bx * sx, bz * sz
+    r = float(spec["r"])
+
+    if not inside_island_world(wx, wz, r + 0.25, expanded):
+        return False, "超出浮岛边缘"
+    if field_rect_dist(wx, wz, dim) < r:
+        return False, "不能压在菜田上"
+    for sc in showcase_obstacles(expanded):
+        if math.hypot(wx - sc["x"], wz - sc["z"]) < r + sc["r"] + 0.05:
+            return False, "与展台重叠"
+    if dist_to_path_world(wx, wz, expanded) < r + 0.34:
+        return False, "不能挡住石板小路"
+    if dist_to_fence_world(wx, wz, expanded) < r + 0.16:
+        return False, "不能压在围栏上"
+    if dist_to_creek_world(wx, wz, expanded) < r + 0.36:
+        return False, "不能压在小溪上"
+
+    act = set(active_decors or ())
+    fobjs = fixed_objs if fixed_objs is not None else estate_fixed_objects(tier, expanded, active_decors=act)
+    for fo in fobjs:
+        if math.hypot(wx - fo["x"], wz - fo["z"]) < r + fo["r"] + 0.05:
+            return False, "与庄园建筑重叠"
+    for adid in ("bunting", "rainbow_arch", "firefly_jars"):
+        if adid in act:
+            for anc in adaptive_decor_params(adid, expanded, dim)["anchors"]:
+                if math.hypot(wx - anc["x"], wz - anc["z"]) < r + anc["r"] + 0.05:
+                    return False, "与田边装饰重叠"
+    for oid, ox, oz, orad in (other_circles or ()):
+        if oid != did and math.hypot(wx - ox, wz - oz) < r + orad + 0.05:
+            return False, "与其它装饰重叠"
+    return True, ""
+
+
+def validate_decor_layout(
+    pos_map: dict,
+    *,
+    owned,
+    active,
+    tier: int,
+    expanded: bool,
+    dim: int,
+) -> tuple[bool, str, dict[str, list]]:
+    """整表校验玩家提交的自定义摆放方案（基准坐标），返回 (是否合法, 错误提示, 清洗后的 pos_map)。"""
+    if not isinstance(pos_map, dict):
+        return False, "布局格式错误", {}
+    if len(pos_map) > len(MOVABLE_DECOR_IDS):
+        return False, "布局条目过多", {}
+    own = set(owned or ())
+    act = set(active or ())
+    cleaned: dict[str, list] = {}
+    for did, val in pos_map.items():
+        if not isinstance(did, str) or did not in MOVABLE_DECOR_IDS or did not in own:
+            return False, f"无效或未拥有的装饰：{did}", {}
+        c = clean_decor_pos_entry(did, val)
+        if c is None:
+            return False, f"坐标数值非法：{did}", {}
+        cleaned[did] = c
+
+    sx = EXPAND_SX if expanded else 1.0
+    sz = EXPAND_SZ if expanded else 1.0
+    fobjs = estate_fixed_objects(tier, expanded, active_decors=act)
+    # 构造全部已摆出可拖装饰的世界圆，检查所有自定义件（以及它们与默认位已摆出件）之间均无碰撞
+    placed: list[tuple[str, float, float, float]] = []
+    for did in sorted(act & MOVABLE_DECOR_IDS):
+        sp = DECOR_LAYOUT_SPECS[did]
+        bx, bz = (cleaned[did][0], cleaned[did][1]) if did in cleaned else (sp["x"], sp["z"])
+        placed.append((did, bx * sx, bz * sz, float(sp["r"])))
+
+    for did in sorted(cleaned):
+        if did not in act:
+            # 未摆出的已拥有件只校验浮岛基本边界，摆出时若冲突会自动避让
+            sp = DECOR_LAYOUT_SPECS[did]
+            if not inside_island_world(cleaned[did][0] * sx, cleaned[did][1] * sz, float(sp["r"]) + 0.25, expanded):
+                return False, "超出浮岛边缘", {}
+            continue
+        ok, reason = check_decor_placement(
+            did, cleaned[did][0], cleaned[did][1],
+            tier=tier, expanded=expanded, dim=dim,
+            active_decors=act, other_circles=placed, fixed_objs=fobjs,
+        )
+        if not ok:
+            name = FARM_DECOR_BY_ID.get(did, {}).get("name", did)
+            return False, f"「{name}」{reason}", {}
+    return True, "ok", cleaned
+
+
+def resolve_layout_conflicts(
+    pos_map: dict[str, list],
+    *,
+    active,
+    tier: int,
+    expanded: bool,
+    dim: int,
+) -> tuple[dict[str, list], list[str]]:
+    """换档或扩建后自动检查并避让冲突的自定义装饰，返回 (新布局, 被挪动的装饰 ID 列表)。"""
+    act = set(active or ())
+    new_map = {k: list(v) for k, v in (pos_map or {}).items()}
+    moved: list[str] = []
+    sx = EXPAND_SX if expanded else 1.0
+    sz = EXPAND_SZ if expanded else 1.0
+    fobjs = estate_fixed_objects(tier, expanded, active_decors=act)
+
+    # 先固定未自定义件的位置
+    occupied: list[tuple[str, float, float, float]] = []
+    for did in sorted(act & MOVABLE_DECOR_IDS):
+        if did not in new_map:
+            sp = DECOR_LAYOUT_SPECS[did]
+            occupied.append((did, sp["x"] * sx, sp["z"] * sz, float(sp["r"])))
+
+    # 逐件校验自定义件，冲突则螺旋搜索最近合法空位，不行则回退默认位
+    for did in sorted(k for k in new_map if k in act and k in MOVABLE_DECOR_IDS):
+        bx, bz, deg = new_map[did]
+        sp = DECOR_LAYOUT_SPECS[did]
+        ok, _ = check_decor_placement(
+            did, bx, bz, tier=tier, expanded=expanded, dim=dim,
+            active_decors=act, other_circles=occupied, fixed_objs=fobjs,
+        )
+        if ok:
+            occupied.append((did, bx * sx, bz * sz, float(sp["r"])))
+            continue
+
+        found = None
+        for ring in range(1, 28):
+            rad = ring * 0.25
+            steps = max(12, ring * 8)
+            for s in range(steps):
+                ang = (s / steps) * math.tau
+                cx = round(bx + math.cos(ang) * rad, 2)
+                cz = round(bz + math.sin(ang) * rad, 2)
+                ok2, _ = check_decor_placement(
+                    did, cx, cz, tier=tier, expanded=expanded, dim=dim,
+                    active_decors=act, other_circles=occupied, fixed_objs=fobjs,
+                )
+                if ok2:
+                    found = [cx, cz, deg]
+                    break
+            if found is not None:
+                break
+        if found is not None:
+            new_map[did] = found
+            occupied.append((did, found[0] * sx, found[1] * sz, float(sp["r"])))
+        else:
+            # 极端拥挤时回退到保证无冲突的默认坐标
+            new_map.pop(did, None)
+            occupied.append((did, sp["x"] * sx, sp["z"] * sz, float(sp["r"])))
+        moved.append(did)
+    return new_map, moved
+
+
+def effective_decor_layout(
+    pos_map: dict[str, list] | None,
+    *,
+    active,
+    tier: int,
+    expanded: bool,
+    dim: int,
+    include_obstacles: bool = False,
+) -> dict:
+    """汇总发给 3D 网页端的完整庄园与装饰布局数据（单一数据源，前端只按此渲染）。"""
+    act = set(active or ())
+    pmap = pos_map if isinstance(pos_map, dict) else {}
+    sx = EXPAND_SX if expanded else 1.0
+    sz = EXPAND_SZ if expanded else 1.0
+    fixed_objs = estate_fixed_objects(tier, expanded, active_decors=act)
+
+    decors_out: list[dict] = []
+    for d in FARM_DECORS:
+        did = d["id"]
+        if did not in act:
+            continue
+        sp = DECOR_LAYOUT_SPECS[did]
+        kind = sp["kind"]
+        row: dict = {
+            "id": did, "name": d["name"], "kind": kind,
+            "movable": bool(sp["movable"]), "grade": int(sp["grade"]),
+            "scale": float(sp["scale"]), "r": float(sp["r"]),
+        }
+        if kind == "ground":
+            custom = pmap.get(did)
+            if isinstance(custom, (list, tuple)) and len(custom) == 3:
+                bx, bz, deg = float(custom[0]), float(custom[1]), int(custom[2]) % 360
+                row["custom"] = True
+            else:
+                bx, bz, deg = float(sp["x"]), float(sp["z"]), int(sp["rot"]) % 360
+            row["bx"] = round(bx, 2)
+            row["bz"] = round(bz, 2)
+            row["x"] = round(bx * sx, 3)
+            row["z"] = round(bz * sz, 3)
+            row["deg"] = deg
+            row["defBx"] = float(sp["x"])
+            row["defBz"] = float(sp["z"])
+            row["defDeg"] = int(sp["rot"]) % 360
+        elif kind == "sky":
+            bx, bz, deg = float(sp["x"]), float(sp["z"]), int(sp["rot"]) % 360
+            row["x"] = round(bx * sx, 3)
+            row["z"] = round(bz * sz, 3)
+            row["y"] = float(sp.get("y", 0.0))
+            row["deg"] = deg
+        elif kind == "adaptive":
+            row["params"] = adaptive_decor_params(did, expanded, dim)
+        decors_out.append(row)
+
+    res: dict = {"decorLayout": decors_out, "fixedLayout": fixed_objs}
+    if include_obstacles:
+        obs: list[dict] = []
+        for fo in fixed_objs:
+            obs.append({"id": fo["id"], "x": fo["x"], "z": fo["z"], "r": fo["r"]})
+        for sc in showcase_obstacles(expanded):
+            obs.append({"id": sc["id"], "x": sc["x"], "z": sc["z"], "r": sc["r"]})
+        for adid in ("bunting", "rainbow_arch", "firefly_jars"):
+            if adid in act:
+                for anc in adaptive_decor_params(adid, expanded, dim)["anchors"]:
+                    obs.append({"id": anc["id"], "x": anc["x"], "z": anc["z"], "r": anc["r"]})
+        res["obstacles"] = obs
+    return res
 
 PET_SHOP_ITEMS: tuple[dict, ...] = (
     {"id": "farm_treat",   "name": "农场特制宠粮", "ico": "🥫", "price": 2_000,  "kind": "care",     "limit": ("day", 2),

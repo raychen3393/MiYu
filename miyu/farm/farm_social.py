@@ -228,6 +228,12 @@ class SocialMixin:
         }
         if not legacy_peer:
             snap["expanded"] = self.is_island_expanded()
+            active_pos = {
+                k: list(v) for k, v in self.decor_pos.items()
+                if k in self.decor_active and k in CFG.MOVABLE_DECOR_IDS
+            }
+            if active_pos:
+                snap["decor_pos"] = active_pos
             snap["unlocked_ids"] = ul_indices
         return snap
 

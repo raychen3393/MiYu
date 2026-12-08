@@ -21,10 +21,43 @@ body{font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;color
 #badges,#pops,#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .tag{position:absolute;left:0;top:0;padding:.1rem .45rem;border-radius:99rem;font-size:.6rem;font-weight:700;white-space:nowrap;
   background:rgba(20,18,16,.72);color:#ffe8a3;border:.06rem solid rgba(255,232,163,.45)}
-#galBtn{position:absolute;left:.55rem;bottom:.55rem;height:1.9rem;padding:0 .75rem;border-radius:99rem;border:.1rem solid #fff;
+#leftBtns{position:absolute;left:.55rem;bottom:.55rem;display:flex;gap:.35rem;align-items:center;z-index:4}
+#galBtn,#editBtn{height:1.9rem;padding:0 .72rem;border-radius:99rem;border:.1rem solid #fff;
   background:rgba(255,255,255,.88);color:#3b2d26;font:inherit;font-size:.68rem;font-weight:800;cursor:pointer;box-shadow:0 .12rem .35rem rgba(0,0,0,.18)}
-#stage.night #galBtn{background:rgba(24,30,52,.75);color:#f1f3f5}
-#stage.gal #badges,#stage.gal #pops,#stage.gal #guard,#stage.gal #revealToast,#stage.gal #revealGlow{display:none}
+#editBtn{background:linear-gradient(180deg,#fff9db,#ffe8a3);color:#6c4300;border-color:#fff}
+#editBtn:hover,#galBtn:hover{filter:brightness(1.04)}
+#stage.night #galBtn{background:rgba(24,30,52,.78);color:#f1f3f5}
+#stage.night #editBtn{background:rgba(62,48,22,.85);color:#ffe8a3;border-color:rgba(255,232,163,.55)}
+#editBtn[hidden]{display:none}
+#stage.gal #badges,#stage.gal #pops,#stage.gal #guard,#stage.gal #revealToast,#stage.gal #revealGlow,#stage.gal #editBtn{display:none}
+#stage.edit #leftBtns,#stage.edit #quick,#stage.edit #badges,#stage.edit #guard,#stage.edit #tip,#stage.edit #holoCard{display:none}
+#editBanner{position:absolute;left:50%;top:.55rem;transform:translateX(-50%);display:none;max-width:92%;
+  padding:.3rem .88rem;border-radius:99rem;font-size:.68rem;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;z-index:6;
+  background:rgba(255,252,242,.94);color:#4a3520;border:.1rem solid #ffd43b;box-shadow:0 .16rem .55rem rgba(45,35,28,.22)}
+#stage.night #editBanner{background:rgba(20,26,44,.9);color:#fff3bf;border-color:rgba(255,212,59,.7)}
+#stage.edit #editBanner{display:block}
+#editBanner.warn{background:rgba(255,235,238,.96);color:#b01e2b;border-color:#ff6b6b}
+#stage.night #editBanner.warn{background:rgba(76,18,28,.92);color:#ffc9c9;border-color:#ff6b6b}
+#editBar{position:absolute;left:50%;bottom:.52rem;transform:translateX(-50%);display:none;align-items:center;gap:.28rem;
+  padding:.26rem .46rem;border-radius:99rem;background:rgba(255,252,245,.94);border:.1rem solid #fff;
+  box-shadow:0 .18rem .65rem rgba(45,35,28,.26);backdrop-filter:blur(6px);white-space:nowrap;z-index:6}
+#stage.night #editBar{background:rgba(20,26,44,.9);border-color:rgba(255,255,255,.28);color:#f8f9fa}
+#stage.edit #editBar{display:flex}
+#editSel{font-size:.66rem;font-weight:800;padding:0 .42rem;color:#4a3520;max-width:9.5rem;overflow:hidden;text-overflow:ellipsis}
+#stage.night #editSel{color:#ffe8a3}
+.ebtn{height:1.68rem;padding:0 .56rem;border-radius:99rem;border:.08rem solid rgba(59,45,38,.16);
+  background:#fff;color:#3b2d26;font:inherit;font-size:.64rem;font-weight:800;cursor:pointer;box-shadow:0 .08rem .2rem rgba(0,0,0,.1)}
+.ebtn:hover:not(:disabled){filter:brightness(.97)}
+.ebtn:disabled{opacity:.42;cursor:default}
+#stage.night .ebtn{background:rgba(40,48,74,.9);color:#f1f3f5;border-color:rgba(255,255,255,.2)}
+.ebtn.primary{background:linear-gradient(180deg,#8ce99a,#2f9e44);color:#fff;border-color:#d3f9d8}
+.ebtn.warn{background:linear-gradient(180deg,#fff3bf,#ffd43b);color:#6c4300;border-color:#fff9db}
+#editToast{position:absolute;left:50%;top:2.45rem;transform:translateX(-50%) scale(.92);opacity:0;pointer-events:none;z-index:7;
+  padding:.32rem .85rem;border-radius:99rem;font-size:.7rem;font-weight:800;white-space:nowrap;
+  background:rgba(255,252,244,.96);color:#3b2d26;border:.1rem solid #51cf66;
+  box-shadow:0 .16rem .6rem rgba(0,0,0,.22);transition:opacity .22s ease,transform .22s ease}
+#editToast.show{opacity:1;transform:translateX(-50%) scale(1)}
+#editToast.err{background:rgba(255,236,238,.96);color:#b01e2b;border-color:#ff6b6b}
 .badge{position:absolute;left:0;top:0;padding:.12rem .45rem;border-radius:99rem;font-size:.64rem;font-weight:700;white-space:nowrap;
   background:rgba(255,255,255,.95);color:#3b2d26;box-shadow:0 .12rem .35rem rgba(59,45,38,.22);border:.09rem solid #fff}
 .badge.k-harvest{background:#fff3bf;border-color:#ffd43b;color:#7a5200}
@@ -79,9 +112,22 @@ button:focus{outline:none}
   <div id="labels"></div>
   <div id="guard" hidden></div>
   <div id="tip" hidden></div>
+  <div id="editBanner"></div>
+  <div id="editToast"></div>
   <div id="revealToast"></div>
   <button id="quick" type="button" hidden></button>
-  <button id="galBtn" type="button" title="个人展览馆（串门时看好友的）">🏛️ 展览馆</button>
+  <div id="leftBtns">
+    <button id="galBtn" type="button" title="个人展览馆（串门时看好友的）">🏛️ 展览馆</button>
+    <button id="editBtn" type="button" title="自由拖动与旋转农场装饰" hidden>🛠️ 装修</button>
+  </div>
+  <div id="editBar">
+    <span id="editSel">拖动摆件调整位置</span>
+    <button id="editRotL" class="ebtn" type="button" title="逆时针旋转 15° (Q)" disabled>⟲ 15°</button>
+    <button id="editRotR" class="ebtn" type="button" title="顺时针旋转 15° (E)" disabled>⟳ 15°</button>
+    <button id="editReset" class="ebtn warn" type="button" title="全部恢复默认摆放">恢复默认</button>
+    <button id="editCancel" class="ebtn" type="button" title="取消本次装修">取消</button>
+    <button id="editDone" class="ebtn primary" type="button" title="保存本次装修布局">✅ 完成</button>
+  </div>
   <button id="reset" type="button" title="复位视角">⟲</button>
 </div>
 <script src="farm3d.bundle.js"></script>

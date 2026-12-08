@@ -57,6 +57,15 @@ const look = createPainterlyLook(renderer, { quality: 'high', style: 'clay', max
 const K = makeKit(look);
 const world = createWorld(K, look, { high: true });
 const galBtn = $('galBtn');
+const editBtn = $('editBtn');
+const editBanner = $('editBanner');
+const editToast = $('editToast');
+const editSel = $('editSel');
+const editRotL = $('editRotL');
+const editRotR = $('editRotR');
+const editReset = $('editReset');
+const editCancel = $('editCancel');
+const editDone = $('editDone');
 const labelLayer = $('labels');
 
 // ---------------------------------------------------------------- 镜头：固定视角（4.4.4）
@@ -77,12 +86,16 @@ let curFarmGrid = 4;
 let TARGET = VIEWS.farm.target.clone();
 const camera = new THREE.PerspectiveCamera(FOV, 680 / 436, 0.3, 400);
 
-// Ctrl+滚轮交给软件做「同比例缩放窗口」，并屏蔽浏览器自身的页面缩放；必须先于镜头的滚轮监听注册
+// Ctrl+滚轮交给软件做「同比例缩放窗口」；装修模式拖动摆件时滚轮每次旋转 15°（先于镜头监听注册）
 canvas.addEventListener('wheel', (ev) => {
   if (ev.ctrlKey) {
     ev.preventDefault();
     ev.stopImmediatePropagation();
     send({ t: 'wheel', d: ev.deltaY < 0 ? 1 : -1 });
+  } else if (world.editMode && draggingDecor) {
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    rotateActiveDecor(ev.deltaY < 0 ? 15 : -15);
   }
   poke();
 }, { passive: false, capture: true });
@@ -111,6 +124,7 @@ function resetView() {
 }
 function setView(v) {
   if (v === view || !VIEWS[v]) return;
+  if (world.editMode) exitEditMode(false);
   view = v;
   world.closeHolo();                    // 切到展览馆 / 回农场时收起全息投影（resetView 会顺带取消镜头聚焦）
   fitDist = computeFit(camera.aspect);
@@ -157,17 +171,178 @@ function isActive(now) {
   return now - lastPoke < 8000 || world.busy(t) || !world.petRest;
 }
 
-// ---------------------------------------------------------------- 拾取
+// ---------------------------------------------------------------- 拾取、装修拖拽与奇观点击彩蛋
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const groundHit = new THREE.Vector3();
+const dragOffset = new THREE.Vector3();
 let downAt = null;
 let hover = -1;
 let selected = -1;
-function pick(ev) {
-  if (view !== 'farm') return -1;
+let hoverShowcase = -1;
+let hoverWonder = null;
+let draggingDecor = null;
+let dragPointerId = null;
+
+function setRayFromEvent(ev) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
+  return ray;
+}
+
+function showEditToast(msg, isErr = false) {
+  if (!editToast) return;
+  editToast.textContent = msg;
+  editToast.className = isErr ? 'show err' : 'show';
+  clearTimeout(editToast._tid);
+  editToast._tid = setTimeout(() => { editToast.className = ''; }, 2000);
+}
+
+function syncEditUI(info = null, warn = '') {
+  if (!editBanner || !editSel) return;
+  if (!world.editMode) {
+    editBanner.className = '';
+    return;
+  }
+  if (warn) {
+    editBanner.textContent = `⚠️ ${warn}`;
+    editBanner.className = 'warn';
+  } else if (info && info.name) {
+    editBanner.textContent = `🛠️ 正在调整「${info.name}」· 拖动移动 · 拖动时滚轮旋转 · 空白处拖平移`;
+    editBanner.className = '';
+  } else {
+    editBanner.textContent = '🛠️ 装修模式 · 按住任意地面摆件拖动 · 拖动时滚轮旋转 · 空白处平移镜头';
+    editBanner.className = '';
+  }
+  if (info && info.name) {
+    editSel.textContent = `${info.name} · ${info.deg}°`;
+    if (editRotL) editRotL.disabled = false;
+    if (editRotR) editRotR.disabled = false;
+  } else {
+    editSel.textContent = '点选或拖动摆件';
+    if (editRotL) editRotL.disabled = true;
+    if (editRotR) editRotR.disabled = true;
+  }
+}
+
+function enterEditMode() {
+  if (view !== 'farm' || world.editMode) return false;
+  if (lastState && lastState.visit) return false;
+  if (world.movableCount <= 0) {
+    showEditToast('先在商店摆出至少 1 件地面装饰再来装修吧', true);
+    return false;
+  }
+  closeHolo();
+  setHover(-1);
+  hoverShowcase = -1;
+  hoverWonder = null;
+  world.setEditMode(true);
+  stage.classList.add('edit');
+  syncEditUI(null);
+  if (lastState) applyChrome(lastState);
+  poke();
+  return true;
+}
+
+function exitEditMode(commit = false) {
+  if (!world.editMode) return;
+  if (draggingDecor) {
+    world.endDragDecor();
+    draggingDecor = null;
+    dragPointerId = null;
+  }
+  if (commit) {
+    const pos = world.commitEditMode();
+    send({ t: 'decor_layout', pos });
+    showEditToast(Object.keys(pos).length ? '✨ 已保存庄园布局！' : '✨ 已恢复默认布局！');
+  } else {
+    world.setEditMode(false);
+  }
+  stage.classList.remove('edit');
+  if (lastState) applyChrome(lastState);
+  poke();
+}
+
+function rotateActiveDecor(deltaDeg) {
+  if (!world.editMode) return;
+  const info = world.rotateSelectedDecor(deltaDeg);
+  if (info) {
+    syncEditUI(info);
+    poke();
+  }
+}
+
+if (editBtn) editBtn.addEventListener('click', () => enterEditMode());
+if (editRotL) editRotL.addEventListener('click', () => rotateActiveDecor(-15));
+if (editRotR) editRotR.addEventListener('click', () => rotateActiveDecor(15));
+if (editReset) editReset.addEventListener('click', () => {
+  if (!world.editMode) return;
+  world.resetAllDecorsToDefault();
+  const sid = world.selectedDecorId;
+  syncEditUI(sid ? world.selectDecor(sid) : null);
+  showEditToast('已一键摆回默认位置，点「✅ 完成」保存');
+  poke();
+});
+if (editCancel) editCancel.addEventListener('click', () => exitEditMode(false));
+if (editDone) editDone.addEventListener('click', () => exitEditMode(true));
+
+// 装修模式拖拽指针拦截（捕获阶段优先于 fcam，点到空白处仍交给 fcam 平移镜头）
+canvas.addEventListener('pointerdown', (ev) => {
+  if (!world.editMode || view !== 'farm' || ev.button !== 0) return;
+  const r = setRayFromEvent(ev);
+  const did = world.pickDecor(r);
+  if (!did) return;
+  ev.stopImmediatePropagation();
+  const info = world.beginDragDecor(did);
+  if (!info) return;
+  draggingDecor = did;
+  dragPointerId = ev.pointerId;
+  if (r.ray.intersectPlane(groundPlane, groundHit)) {
+    dragOffset.set(info.x - groundHit.x, 0, info.z - groundHit.z);
+  } else {
+    dragOffset.set(0, 0, 0);
+  }
+  if (canvas.setPointerCapture) {
+    try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* 忽略 */ }
+  }
+  syncEditUI(info);
+  canvas.style.cursor = 'grabbing';
+  poke();
+}, true);
+
+canvas.addEventListener('pointermove', (ev) => {
+  if (!world.editMode || !draggingDecor || ev.pointerId !== dragPointerId) return;
+  ev.stopImmediatePropagation();
+  const r = setRayFromEvent(ev);
+  if (r.ray.intersectPlane(groundPlane, groundHit)) {
+    const res = world.dragDecorToWorld(groundHit.x + dragOffset.x, groundHit.z + dragOffset.z);
+    if (res) syncEditUI(res, res.ok ? '' : res.reason);
+  }
+  poke();
+}, true);
+
+const finishDrag = (ev) => {
+  if (!draggingDecor || (dragPointerId != null && ev.pointerId !== dragPointerId)) return;
+  ev.stopImmediatePropagation();
+  if (canvas.releasePointerCapture) {
+    try { canvas.releasePointerCapture(ev.pointerId); } catch (e) { /* 忽略 */ }
+  }
+  const res = world.endDragDecor();
+  draggingDecor = null;
+  dragPointerId = null;
+  if (res && res.snappedBack) showEditToast(`⚠️ ${res.reason}，已弹回原位`, true);
+  syncEditUI(res && res.name ? { name: res.name, deg: res.deg } : null);
+  canvas.style.cursor = 'grab';
+  poke();
+};
+canvas.addEventListener('pointerup', finishDrag, true);
+canvas.addEventListener('pointercancel', finishDrag, true);
+
+function pick(ev) {
+  if (view !== 'farm' || world.editMode) return -1;
+  setRayFromEvent(ev);
   const hits = ray.intersectObjects(world.hitboxes, false);
   for (const h of hits) {
     if (h.object.parent && h.object.parent.visible && h.object.userData.plot >= 0) return h.object.userData.plot;
@@ -175,17 +350,18 @@ function pick(ev) {
   return -1;
 }
 function pickShowcase(ev) {
-  if (view !== 'farm' || !world.showcaseHitboxes) return -1;
-  const r = canvas.getBoundingClientRect();
-  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
-  ray.setFromCamera(ndc, camera);
+  if (view !== 'farm' || world.editMode || !world.showcaseHitboxes) return -1;
+  setRayFromEvent(ev);
   const hits = ray.intersectObjects(world.showcaseHitboxes, false);
   for (const h of hits) {
     if (h.object.parent && h.object.parent.visible && h.object.userData.showcase >= 0) return h.object.userData.showcase;
   }
   return -1;
 }
-let hoverShowcase = -1;
+function pickWonder(ev) {
+  if (view !== 'farm' || world.editMode) return null;
+  return world.pickWonder(setRayFromEvent(ev));
+}
 function setHover(i) {
   if (i === hover) return;
   hover = i;
@@ -193,18 +369,29 @@ function setHover(i) {
   send({ t: 'hover', i });
 }
 canvas.addEventListener('pointermove', (ev) => {
+  if (world.editMode) {
+    if (!draggingDecor) {
+      const h = world.pickDecor(setRayFromEvent(ev));
+      world.setEditHover(h);
+      canvas.style.cursor = h ? 'grab' : (fcam.canPan ? 'move' : 'default');
+    }
+    poke();
+    return;
+  }
   const p = pick(ev);
   setHover(p);
   hoverShowcase = p >= 0 ? -1 : pickShowcase(ev);
-  canvas.style.cursor = (hover >= 0 || hoverShowcase >= 0) ? 'pointer' : (fcam.canPan ? 'grab' : 'default');
+  hoverWonder = (p >= 0 || hoverShowcase >= 0) ? null : pickWonder(ev);
+  canvas.style.cursor = (hover >= 0 || hoverShowcase >= 0 || hoverWonder) ? 'pointer' : (fcam.canPan ? 'grab' : 'default');
   poke();
 });
-canvas.addEventListener('pointerleave', () => { setHover(-1); hoverShowcase = -1; });
+canvas.addEventListener('pointerleave', () => { setHover(-1); hoverShowcase = -1; hoverWonder = null; world.setEditHover(null); });
 canvas.addEventListener('pointerdown', (ev) => { downAt = { x: ev.clientX, y: ev.clientY }; poke(); });
 canvas.addEventListener('pointerup', (ev) => {
   if (!downAt) return;
   const moved = Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y);
   downAt = null;
+  if (world.editMode) return;
   if (moved > 6 || fcam.dragged > 6 || ev.button !== 0) return;
   const i = pick(ev);
   if (i >= 0) { closeHolo(); send({ t: 'click', i }); return; }
@@ -213,6 +400,8 @@ canvas.addEventListener('pointerup', (ev) => {
     toggleHolo(sc);                     // 农场展台：点一下展开全息投影，再点一下收起（详情卡改为点全息信息卡打开）
   } else {
     closeHolo();
+    const wid = pickWonder(ev);
+    if (wid) world.triggerWonderEgg(wid, t);
   }
   poke();
 });
@@ -235,9 +424,21 @@ function closeHolo() {
   if (fcam.focused) fcam.unfocus();
   poke();
 }
-window.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeHolo(); });
-canvas.addEventListener('dblclick', (ev) => { if (pick(ev) < 0 && pickShowcase(ev) < 0) { fcam.reset(); poke(); } });
+window.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    if (world.editMode) exitEditMode(false);
+    else closeHolo();
+  } else if (world.editMode) {
+    if (ev.key === 'q' || ev.key === 'Q' || ev.key === 'ArrowLeft') rotateActiveDecor(-15);
+    else if (ev.key === 'e' || ev.key === 'E' || ev.key === 'ArrowRight') rotateActiveDecor(15);
+  }
+});
+canvas.addEventListener('dblclick', (ev) => {
+  if (world.editMode) return;
+  if (pick(ev) < 0 && pickShowcase(ev) < 0 && !pickWonder(ev)) { fcam.reset(); poke(); }
+});
 quick.addEventListener('click', () => {
+  if (world.editMode) return;
   const act = quick.dataset.act || '';
   if (act && !quick.disabled) send({ t: 'quick', act });
 });
@@ -392,7 +593,8 @@ function applyChrome(state) {
     quick.hidden = true;
     quick.dataset.act = '';
   }
-  if (view !== 'farm') quick.hidden = true;
+  if (view !== 'farm' || world.editMode) quick.hidden = true;
+  if (editBtn) editBtn.hidden = !(view === 'farm' && !state.visit && !world.editMode && world.movableCount > 0);
   const g = String(state.guardTag || '');
   if (guardTag.textContent !== g) guardTag.textContent = g;
   guardTag.hidden = !g;
@@ -458,6 +660,7 @@ window.MIYU3D = {
         resetView();
       }
     }
+    if (state.visit && world.editMode) exitEditMode(false);
     applyChrome(state);
     if (!paused) poke();
     if (!readySent) {
@@ -501,6 +704,26 @@ window.MIYU3D = {
   resetView,
   setView,
   zoomBy(factor) { fcam.zoomBy(factor); poke(); },
+  setEditMode(on) { return on ? enterEditMode() : (exitEditMode(false), false); },
+  selectDecor(id) {
+    if (!world.editMode) return null;
+    const info = world.selectDecor(id);
+    syncEditUI(info, info && !info.ok ? info.reason : '');
+    poke();
+    return info;
+  },
+  moveDecor(id, bx, bz) {
+    if (!world.editMode) return null;
+    world.selectDecor(id);
+    const res = world.moveDecorToBase(id, bx, bz);
+    if (res) syncEditUI(res, res.ok ? '' : res.reason);
+    poke();
+    return res;
+  },
+  rotateDecor(delta) { rotateActiveDecor(delta); },
+  triggerWonderEgg(id) { const ok = world.triggerWonderEgg(id, t); poke(); return ok; },
+  focusAt(x, y, z, k = 0.52) { fcam.focus(new THREE.Vector3(x, y, z), k); poke(); },
+  unfocus() { fcam.unfocus(); poke(); },
   stats() {
     return {
       calls: lastRenderStats.calls,

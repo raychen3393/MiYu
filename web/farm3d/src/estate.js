@@ -6,13 +6,14 @@ import { CAM_AZIMUTH, TAU, rand, lerpHex, bakeStatic } from './kit.js';
 export { bakeStatic };
 import {
   buildCottage,
-  buildFountain, buildGoldMill, buildStarHouse, buildWaterwheel, buildScarecrow, buildPetHouse, buildSign, buildTree,
+  buildFountain, buildDeluxeFountain, buildGoldMill, buildStarHouse, buildWaterwheel,
+  buildScarecrow, buildDeluxeScarecrow, buildPetHouse, buildSign, buildTree,
   buildBush, buildPond, buildLantern, buildHaystack, fieldHalf,
 } from './props.js';
 import { EXPAND_SX, EXPAND_SZ } from './island.js';
 import {
   buildBunting, buildFireflyJars, buildPinwheelBed, buildMushroomLamps, buildLuckyCat,
-  buildSakuraTea, buildOnsenPool, buildCarousel, buildBeehive, buildCampTent,
+  buildSakuraTea, buildOnsenPool, buildCarousel, buildBeehive, buildCampTent, buildMiniBubble,
   buildHotBalloon, buildSkyLanterns, buildFerrisWheel,
   buildSakuraTree, buildRainbowArch, buildBubbleMachine, buildObservatory, buildFairyTreehouse,
 } from './decor-extra.js';
@@ -352,7 +353,7 @@ const HOUSE_SPECS = [
 ];
 
 // ---------------------------------------------------------------- 围栏
-const FENCE_LINES = [
+export const FENCE_LINES = [
   [[-5.35, -4.35], [5.35, -4.35]],
   [[-5.35, -4.35], [-5.35, 3.55]],
   [[5.35, -4.35], [5.35, 3.55]],
@@ -423,7 +424,7 @@ export function buildFence(K, tier, sx = 1, sz = 1) {
 }
 
 // ---------------------------------------------------------------- 小路
-const PATH_PTS = [[-3.35, -1.85], [-3.2, -1.25], [-3.05, -0.65], [-2.98, 0.0], [-2.98, 0.65], [-2.95, 1.3], [-2.88, 1.95], [-2.7, 2.55], [-2.3, 3.05], [-1.65, 3.3], [-0.95, 3.4], [-0.2, 3.45], [0.6, 3.45]];
+export const PATH_PTS = [[-3.35, -1.85], [-3.2, -1.25], [-3.05, -0.65], [-2.98, 0.0], [-2.98, 0.65], [-2.95, 1.3], [-2.88, 1.95], [-2.7, 2.55], [-2.3, 3.05], [-1.65, 3.3], [-0.95, 3.4], [-0.2, 3.45], [0.6, 3.45]];
 export function buildPath(K, tier, sx = 1, sz = 1) {
   const g = new THREE.Group();
   const pts = PATH_PTS.map(([x, z]) => [x * sx, z * sz]);
@@ -559,9 +560,168 @@ function bridgePond(K) {
   return g;
 }
 
+// ---------------------------------------------------------------- 4.6.3 装饰单源默认兜底（供独立预览工作台使用；内嵌模式直接吃 Python farm_config.effective_decor_layout）
+const DEG2RAD = Math.PI / 180;
+const LAMP_SPOTS = [
+  [-3.45, -1.30], [-3.15, 3.35], [2.88, 3.25], [-2.88, 0.62],
+  [2.85, -1.25], [-5.02, -1.65], [1.35, -3.95], [5.05, 0.92],
+];
+
+const DEFAULT_DECOR_SPECS = {
+  fence_wood:      { name: '原木栅栏',       x: 0,     z: 0,     rot: 0,   scale: 1.0,  r: 0,    movable: false, kind: 'upgrade',  grade: 1 },
+  path_stone:      { name: '石板小路',       x: 0,     z: 0,     rot: 0,   scale: 1.0,  r: 0,    movable: false, kind: 'upgrade',  grade: 1 },
+  bunting:         { name: '田园三角彩旗',   x: 0,     z: -2.22, rot: 0,   scale: 1.0,  r: 0.10, movable: false, kind: 'adaptive', grade: 1 },
+  firefly_jars:    { name: '萤火玻璃罐灯',   x: 0,     z: 0,     rot: 0,   scale: 1.0,  r: 0.12, movable: false, kind: 'adaptive', grade: 2 },
+  rainbow_arch:    { name: '彩虹云桥光拱',   x: 0,     z: -2.84, rot: 0,   scale: 1.0,  r: 0.36, movable: false, kind: 'adaptive', grade: 4 },
+  hot_balloon:     { name: '田园热气球',     x: 3.55,  z: -4.75, y: 1.35, rot: 340, scale: 0.96, r: 0, movable: false, kind: 'sky', grade: 3 },
+  sky_lanterns:    { name: '祈福孔明灯阵',   x: 1.65,  z: -5.05, y: 0,    rot: 0,   scale: 1.0,  r: 0, movable: false, kind: 'sky', grade: 3 },
+  fairy_treehouse: { name: '浮空精灵树屋岛', x: 5.65,  z: -5.15, y: 0.65, rot: 129, scale: 0.96, r: 0, movable: false, kind: 'sky', grade: 4 },
+  pinwheel_bed:    { name: '七彩小风车花圃', x: -0.92, z: 4.14,  rot: 6,   scale: 0.85, r: 0.34, movable: true,  kind: 'ground',   grade: 1 },
+  scarecrow:       { name: '呆萌稻草人',     x: 3.22,  z: 1.05,  rot: 336, scale: 0.82, r: 0.36, movable: true,  kind: 'ground',   grade: 1 },
+  beehive:         { name: '甜蜜小蜂箱',     x: -3.28, z: 4.45,  rot: 20,  scale: 0.95, r: 0.36, movable: true,  kind: 'ground',   grade: 1 },
+  mini_bubble:     { name: '迷你泡泡机',     x: -3.02, z: 5.55,  rot: 17,  scale: 0.92, r: 0.34, movable: true,  kind: 'ground',   grade: 1 },
+  cottage:         { name: '田园小屋',       x: 4.46,  z: 0.18,  rot: 334, scale: 0.48, r: 0.52, movable: true,  kind: 'ground',   grade: 1 },
+  sakura_tea:      { name: '樱花野餐茶席',   x: 3.45,  z: 2.42,  rot: 343, scale: 0.84, r: 0.48, movable: true,  kind: 'ground',   grade: 2 },
+  mushroom_lamps:  { name: '发光蘑菇小灯',   x: 2.28,  z: 3.68,  rot: 346, scale: 0.90, r: 0.38, movable: true,  kind: 'ground',   grade: 2 },
+  waterwheel:      { name: '花园水车',       x: -4.62, z: 0.42,  rot: 38,  scale: 0.90, r: 0.44, movable: true,  kind: 'ground',   grade: 2 },
+  camp_tent:       { name: '露营小帐篷',     x: 3.05,  z: 4.85,  rot: 340, scale: 0.85, r: 0.56, movable: true,  kind: 'ground',   grade: 2 },
+  fountain:        { name: '喷泉花坛',       x: -0.52, z: 5.12,  rot: 0,   scale: 0.68, r: 0.54, movable: true,  kind: 'ground',   grade: 2 },
+  lucky_cat:       { name: '招财猫摆件',     x: 0.55,  z: 4.25,  rot: 7,   scale: 0.92, r: 0.34, movable: true,  kind: 'ground',   grade: 2 },
+  onsen_pool:      { name: '露天温泉石池',   x: -4.48, z: -0.92, rot: 16,  scale: 0.84, r: 0.56, movable: true,  kind: 'ground',   grade: 3 },
+  gold_mill:       { name: '黄金风车',       x: 0.62,  z: -3.64, rot: 13,  scale: 0.72, r: 0.48, movable: true,  kind: 'ground',   grade: 3 },
+  carousel:        { name: '旋转木马音乐盒', x: 3.15,  z: -2.28, rot: 347, scale: 0.74, r: 0.54, movable: true,  kind: 'ground',   grade: 3 },
+  star_house:      { name: '星空温室',       x: 4.42,  z: 1.52,  rot: 332, scale: 0.62, r: 0.52, movable: true,  kind: 'ground',   grade: 3 },
+  ferris_wheel:    { name: '迷你摩天轮',     x: -0.55, z: -3.65, rot: 6,   scale: 0.80, r: 0.48, movable: true,  kind: 'ground',   grade: 3 },
+  sakura_tree:     { name: '千年樱花许愿树', x: 4.42,  z: -1.42, rot: 340, scale: 0.86, r: 0.60, movable: true,  kind: 'ground',   grade: 4 },
+  bubble_machine:  { name: '复古泡泡花园机', x: 1.68,  z: 4.95,  rot: 349, scale: 0.96, r: 0.54, movable: true,  kind: 'ground',   grade: 4 },
+  observatory:     { name: '星愿流星观测台', x: -4.25, z: 5.25,  rot: 16,  scale: 0.94, r: 0.62, movable: true,  kind: 'ground',   grade: 4 },
+};
+
+function defaultAdaptiveParams(did, expanded, dim) {
+  const fh = fieldHalf(dim >= 5 ? 5 : 4);
+  if (did === 'bunting') return { half: fh + 0.14, z: 0.3 - fh - 0.28 };
+  if (did === 'rainbow_arch') return { span: expanded ? 2.52 : 1.98, z: expanded ? -3.44 : -2.84 };
+  if (did === 'firefly_jars') return { span_x: fh + 0.30, z_back: 0.3 - fh + 0.28, z_front: 0.3 + fh - 0.24 };
+  return {};
+}
+
+function defaultFixedLayout(tier, expanded, decor) {
+  const sx = expanded ? EXPAND_SX : 1;
+  const sz = expanded ? EXPAND_SZ : 1;
+  const t = Math.max(0, Math.min(4, tier | 0));
+  const out = [];
+  const push = (id, kind, bx, bz, r, { rot = 0, scale = 1, extra = null } = {}) => {
+    out.push({ id, kind, x: bx * sx, z: bz * sz, rot, scale, r, ...(extra || {}) });
+  };
+  const hr = [0.92, 1.05, 1.12, 1.22, 1.32][t];
+  push('main_house', 'main_house', -3.82, t >= 3 ? -2.86 : -2.82, hr, { rot: 0.5 });
+  push('sign', 'sign', -2.55, 3.92, 0.44, { rot: 0.62 });
+  if (t >= 1) push('mailbox', 'mailbox', -1.85, 4.18, 0.22, { rot: 0.4 });
+  push('pet_house', 'pet_house', 3.25, -0.15, 0.50, { rot: -0.64 });
+  push('tree_ne', 'tree', 5.82, -2.65, 0.50, { extra: { seed: 1, treeScale: 1.0, fruit: 0xff6b6b } });
+  push('tree_nw', 'tree', -5.85, -2.45, 0.48, { extra: { seed: 2, treeScale: 0.8 } });
+  push('tree_se', 'tree', 5.82, 2.55, 0.48, { extra: { seed: 3, treeScale: 0.72, fruit: 0xffa94d } });
+  push('bush_1', 'bush', 4.55, 4.85, 0.34, { extra: { seed: 1, flowers: 0xff8fa3 } });
+  push('bush_2', 'bush', 5.45, 4.05, 0.34, { rot: 0.4, extra: { seed: 2, flowers: 0xffd43b } });
+  if (t === 0) {
+    push('haystack', 'haystack', 4.45, -2.72, 0.48, { rot: -0.45, scale: 0.78 });
+    push('stump', 'stump', -4.48, 1.68, 0.25);
+    if (!decor.scarecrow) push('free_scarecrow', 'free_scarecrow', -3.88, 0.85, 0.28, { rot: 0.6, scale: 0.9 });
+  }
+  if (t >= 1) {
+    push('pond', t >= 4 ? 'bridge_pond' : 'pond', -4.25, 2.75, 0.80);
+    push('haystack', 'haystack', 4.45, -2.72, 0.48, { rot: -0.45, scale: 0.78 });
+  }
+  if (t >= 2) {
+    push('arch', 'arch', -2.97, -0.30, 0.44);
+    push('well', 'well', 2.24, -3.70, 0.44, { rot: 0.3 });
+    push('bench', 'bench', -3.90, 1.48, 0.40, { rot: Math.PI / 2 + 0.15 });
+  }
+  if (t >= 3) {
+    if (!decor.fountain) push('free_fountain', 'free_fountain', -1.92, 5.18, 0.54, { scale: 0.74 });
+    push('bush_3', 'bush', 2.38, 5.72, 0.32, { rot: -0.2, extra: { seed: 4, flowers: 0xffffff } });
+  }
+  if (t >= 4) {
+    push('gazebo', 'gazebo', 3.45, -3.55, 0.62, { scale: 0.72 });
+    push('statue', 'statue', 0.35, 5.78, 0.34, { rot: 0.6 });
+  }
+  const nLamps = [0, 2, 4, 6, 8][t];
+  for (let i = 0; i < nLamps; i++) {
+    push(`lamp_${i}`, 'lamp', LAMP_SPOTS[i][0], LAMP_SPOTS[i][1], 0.13, { extra: { withLight: i < 4 } });
+  }
+  return out;
+}
+
+function defaultDecorLayout(decor, expanded, dim) {
+  const sx = expanded ? EXPAND_SX : 1;
+  const sz = expanded ? EXPAND_SZ : 1;
+  const out = [];
+  for (const [id, sp] of Object.entries(DEFAULT_DECOR_SPECS)) {
+    if (!decor[id]) continue;
+    const row = {
+      id, name: sp.name, kind: sp.kind, movable: sp.movable, grade: sp.grade, scale: sp.scale, r: sp.r,
+    };
+    if (sp.kind === 'ground') {
+      row.bx = sp.x; row.bz = sp.z; row.x = sp.x * sx; row.z = sp.z * sz; row.deg = sp.rot;
+      row.defBx = sp.x; row.defBz = sp.z; row.defDeg = sp.rot;
+    } else if (sp.kind === 'sky') {
+      row.x = sp.x * sx; row.z = sp.z * sz; row.y = sp.y || 0; row.deg = sp.rot;
+    } else if (sp.kind === 'adaptive') {
+      row.params = defaultAdaptiveParams(id, expanded, dim);
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+const DECOR_BUILDERS = {
+  fence_wood: null,
+  path_stone: null,
+  bunting: (K, reg, row, expanded, dim) => {
+    const p = row.params || defaultAdaptiveParams('bunting', expanded, dim);
+    const o = buildBunting(K, reg, p.half);
+    return { o, x: 0, y: 0, z: p.z, ry: 0, s: 1 };
+  },
+  firefly_jars: (K, reg, row, expanded, dim) => {
+    const p = row.params || defaultAdaptiveParams('firefly_jars', expanded, dim);
+    const o = buildFireflyJars(K, reg, p.span_x, p.z_back, p.z_front);
+    return { o, x: 0, y: 0, z: 0, ry: 0, s: 1 };
+  },
+  rainbow_arch: (K, reg, row, expanded, dim) => {
+    const p = row.params || defaultAdaptiveParams('rainbow_arch', expanded, dim);
+    const o = buildRainbowArch(K, reg, p.span);
+    return { o, x: 0, y: 0, z: p.z, ry: 0, s: 1, span: p.span };
+  },
+  hot_balloon: (K, reg) => ({ o: buildHotBalloon(K, reg) }),
+  sky_lanterns: (K, reg) => ({ o: buildSkyLanterns(K, reg) }),
+  fairy_treehouse: (K, reg) => ({ o: buildFairyTreehouse(K, reg) }),
+  pinwheel_bed: (K) => ({ o: buildPinwheelBed(K) }),
+  scarecrow: (K, reg) => ({ o: buildDeluxeScarecrow(K, reg) }),
+  beehive: (K) => ({ o: buildBeehive(K) }),
+  mini_bubble: (K, reg) => ({ o: buildMiniBubble(K, reg) }),
+  cottage: (K, reg) => ({ o: buildCottage(K, reg, { thatch: false }) }),
+  sakura_tea: (K, reg) => ({ o: buildSakuraTea(K, reg) }),
+  mushroom_lamps: (K, reg) => ({ o: buildMushroomLamps(K, reg) }),
+  waterwheel: (K, reg) => ({ o: buildWaterwheel(K, reg) }),
+  camp_tent: (K, reg) => ({ o: buildCampTent(K, reg) }),
+  fountain: (K, reg) => ({ o: buildDeluxeFountain(K, reg) }),
+  lucky_cat: (K, reg) => ({ o: buildLuckyCat(K, reg) }),
+  onsen_pool: (K, reg) => ({ o: buildOnsenPool(K, reg) }),
+  gold_mill: (K, reg) => ({ o: buildGoldMill(K, reg) }),
+  carousel: (K, reg) => ({ o: buildCarousel(K, reg) }),
+  star_house: (K, reg) => ({ o: buildStarHouse(K, reg) }),
+  ferris_wheel: (K, reg) => ({ o: buildFerrisWheel(K, reg) }),
+  sakura_tree: (K, reg) => ({ o: buildSakuraTree(K, reg) }),
+  bubble_machine: (K, reg) => ({ o: buildBubbleMachine(K, reg) }),
+  observatory: (K, reg) => ({ o: buildObservatory(K, reg) }),
+};
+
 // ---------------------------------------------------------------- 装配
-// 位置都在农场平地内，单套坐标；扩建大浮岛（5×5）时外围坐标按 (EXPAND_SX, EXPAND_SZ) 等比外扩
-export function buildEstate(K, reg, tier, decor = {}, { expanded = false, dim = 4 } = {}) {
+// 4.6.3：所有固定物件与 27 件商店装饰均由单源布局数据（fixedLayout / decorLayout）直接摆放；
+// 装修模式下可拖摆件不进入 staticBatch，支持 30 FPS 丝滑拖拽、旋转与红绿占地圈实时校验。
+export function buildEstate(K, reg, tier, decor = {}, {
+  expanded = false, dim = 4, decorLayout = null, fixedLayout = null, editMode = false,
+} = {}) {
   const sx = expanded ? EXPAND_SX : 1;
   const sz = expanded ? EXPAND_SZ : 1;
   const g = new THREE.Group();
@@ -570,8 +730,15 @@ export function buildEstate(K, reg, tier, decor = {}, { expanded = false, dim = 
   const anim = [];
   const bill = [];
   const lamps = [];
-  const add = (o, x, z, ry = 0, s = 1, bake = false) => {
-    o.position.set(x, o.position.y, z);
+  const decorEntries = new Map();
+  const decorHitboxes = [];
+  const wonderEntries = new Map();
+  const wonderHitboxes = [];
+  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+  hitMat.userData.outlineParameters = { visible: false };
+
+  const add = (o, x, z, ry = 0, s = 1, bake = false, y = null) => {
+    o.position.set(x, y != null ? y : o.position.y, z);
     o.rotation.y = ry;
     if (s !== 1) o.scale.multiplyScalar(s);
     (bake ? staticBatch : g).add(o);
@@ -579,11 +746,8 @@ export function buildEstate(K, reg, tier, decor = {}, { expanded = false, dim = 
     if (o.userData.billboards) bill.push(...o.userData.billboards);
     return o;
   };
-  const addS = (o, x, z, ry = 0, s = 1) => add(o, x * sx, z * sz, ry, s, !o.userData.anim);
-  const hs = HOUSE_SPECS[tier];
-  // 房子只有透明烟雾球参与动画，不透明墙瓦窗框安全合批
-  add(buildHouse(K, reg, hs), (tier >= 4 ? -3.55 : -3.7) * sx, (tier >= 3 ? -3.05 : -2.85) * sz, 0.5, 1, true);
-  // 原木栅栏 / 石板小路：3D 里提前启用下一档围栏/小路样式；满档（Lv.31+）额外点缀花藤/金边
+
+  // 围栏与小路（含原木栅栏 / 石板小路提前升档与满档花藤金边）
   const fenceTier = decor.fence_wood ? Math.min(4, tier + 1) : tier;
   const pathTier = decor.path_stone ? Math.min(4, tier + 1) : tier;
   add(buildFence(K, fenceTier, sx, sz), 0, 0, 0, 1, true);
@@ -610,102 +774,163 @@ export function buildEstate(K, reg, tier, decor = {}, { expanded = false, dim = 
     }
     add(trim, 0, 0, 0, 1, true);
   }
-  const sign = add(buildSign(K), -2.55 * sx, 3.8 * sz, 0.62, 1, false);
-  addS(buildPetHouse(K), 3.85, -0.85, -0.64);
-  // 树木与花丛：低档更野，高档修剪整齐
-  addS(buildTree(K, 1, 1, 0xff6b6b), 4.55, -3.35);
-  addS(buildTree(K, 0.8, 2), -4.9, -3.9);
-  addS(buildTree(K, 0.72, 3, 0xffa94d), 4.85, 3.0);
-  addS(buildBush(K, 1, 0xff8fa3), 2.35, 4.45);
-  addS(buildBush(K, 2, 0xffd43b), 3.75, 4.1, 0.4);
-  if (tier === 0) {
-    addS(buildHaystack(K), 2.1, -3.25, 0.3);
-    const stump = new THREE.Group();
-    stump.add(K.mesh(K.cyl(0.18, 0.22, 0.22, 7), K.toon(0x8a6a48), 0, 0.11, 0));
-    stump.add(K.mesh(K.cyl(0.17, 0.17, 0.02, 7), K.toon(0xd9b98a), 0, 0.23, 0));
-    addS(stump, -4.6, 1.6);
-    addS(buildScarecrow(K), -3.7, 1.0, 0.6, 0.9);
-  }
-  if (tier >= 1 && tier < 4) addS(buildPond(K), -4.15, 2.95);
-  if (tier >= 1) {
-    addS(mailbox(K), -2.1, 4.25, 0.4);
-    // 干草堆随档位智能挪位，避免与水井 / 凉亭 / 旋转木马重叠穿模
-    if (tier === 1) addS(buildHaystack(K), 2.1, -3.25, 0.3);
-    else addS(buildHaystack(K), 4.88, -2.72, -0.45, 0.78);
-  }
-  if (tier >= 2) {
-    addS(arch(K), -2.97, -0.3, 0);   // 跨在通往房子的小路上，不挡菜地
-    // 水井在 Lv.31+ 避开凉亭与摩天轮位置，绝不重叠
-    addS(well(K), tier >= 4 ? 0.48 : 2.15, tier >= 4 ? -3.08 : -3.3, 0.3);
-    // 院子长椅挪到池塘旁小路边，彻底避开花园水车 (-4.85, 0.55)
-    addS(bench(K), -3.85, 1.62, Math.PI / 2 + 0.15);
-  }
   if (tier >= 3) {
-    addS(buildFountain(K, reg), -1.45, -3.3, 0, 0.85);
     staticBatch.add(stringLights(K, reg, [-5.3 * sx, 1.05, -4.3 * sz], [5.3 * sx, 1.05, -4.3 * sz], 22));
-    addS(buildBush(K, 4, 0xffffff), -0.4, 4.45, -0.2);
   }
   if (tier >= 4) {
-    addS(bridgePond(K), -4.15, 2.95);
-    addS(gazebo(K, reg), 2.35, -3.45, 0, 0.9);
-    addS(statue(K), 0.7, 4.55, 0.6);
     staticBatch.add(stringLights(K, reg, [-5.3 * sx, 1.1, -4.3 * sz], [-5.3 * sx, 1.1, 3.4 * sz], 18));
     staticBatch.add(stringLights(K, reg, [5.3 * sx, 1.1, -4.3 * sz], [5.3 * sx, 1.1, 3.4 * sz], 18));
   }
-  // 路灯：数量随等级增加；只有前 4 盏带真实点光源（照亮周围），其余只发光，控制性能
-  const lampSpots = [[-3.55, -1.5], [-2.95, 3.35], [3.05, 3.2], [-2.9, 0.6], [3.2, -2.3], [-5.0, -1.8], [0.2, -3.6], [4.8, 1.2]];
-  const nLamps = [0, 2, 4, 6, 8][tier];
-  for (let i = 0; i < nLamps; i++) {
-    const L = addS(buildLantern(K, reg, { light: i < 4 }), lampSpots[i][0], lampSpots[i][1]);
-    lamps.push(L);
-  }
-  // 商店装饰 → 全部按件独立摆放（26 件全开互不重叠、全等级可见、零真光源）
-  if (decor.fountain) {
-    if (tier < 3) addS(buildFountain(K, reg), -1.45, -3.3, 0, 0.8);
-    else addS(buildFountain(K, reg), -3.82, 0.62, 0, 0.56);   // Lv.21+ 挪到左院草坪（水车与小路之间），彻底避开右后凉亭
-  }
-  if (decor.gold_mill) addS(buildGoldMill(K, reg), 1.25, -3.72, 0.32, 0.78);
-  if (decor.star_house) addS(buildStarHouse(K, reg), 4.52, 1.25, -0.5, 0.58);
-  if (decor.cottage) addS(buildCottage(K, reg, { thatch: false }), 4.68, 0.05, -0.45, 0.48);
-  if (decor.waterwheel) addS(buildWaterwheel(K), -4.85, 0.55, 0.66);
-  if (decor.scarecrow) addS(buildScarecrow(K), 3.08, 1.05, -0.45, 0.78);
 
-  // 4.4.6 新增 13 件软陶可见装饰（紧贴田边的彩旗和萤火罐随 4×4 / 5×5 自适应宽度）
-  const fh = fieldHalf(dim);
-  if (decor.bunting) {
-    if (dim >= 5) add(buildBunting(K, reg, fh + 0.08), 0, 0.3 - fh - 0.36, 0, 1);
-    else add(buildBunting(K, reg), 0, -2.42, 0, 1);
+  // 庄园各档固定物件（单源 fixedLayout；商店版豪华喷泉 / 稻草人摆出时自动隐藏免费素款）
+  const fList = Array.isArray(fixedLayout) && fixedLayout.length ? fixedLayout : defaultFixedLayout(tier, expanded, decor);
+  let sign = null;
+  let petHousePos = new THREE.Vector3(3.25 * sx, 0, -0.15 * sz);
+  for (const fo of fList) {
+    const kind = fo.kind;
+    let obj = null;
+    let bake = true;
+    if (kind === 'main_house') {
+      obj = buildHouse(K, reg, HOUSE_SPECS[tier]);
+      bake = true;
+    } else if (kind === 'sign') {
+      obj = buildSign(K);
+      bake = false;
+      sign = obj;
+    } else if (kind === 'mailbox') {
+      obj = mailbox(K);
+    } else if (kind === 'pet_house') {
+      obj = buildPetHouse(K);
+      petHousePos = new THREE.Vector3(fo.x, 0, fo.z);
+    } else if (kind === 'tree') {
+      obj = buildTree(K, fo.treeScale ?? 1, fo.seed ?? 1, fo.fruit ?? null);
+    } else if (kind === 'bush') {
+      obj = buildBush(K, fo.seed ?? 1, fo.flowers ?? 0xff8fa3);
+    } else if (kind === 'haystack') {
+      obj = buildHaystack(K);
+    } else if (kind === 'stump') {
+      obj = new THREE.Group();
+      obj.add(K.mesh(K.cyl(0.18, 0.22, 0.22, 7), K.toon(0x8a6a48), 0, 0.11, 0));
+      obj.add(K.mesh(K.cyl(0.17, 0.17, 0.02, 7), K.toon(0xd9b98a), 0, 0.23, 0));
+    } else if (kind === 'free_scarecrow') {
+      obj = buildScarecrow(K);
+    } else if (kind === 'pond') {
+      obj = buildPond(K);
+    } else if (kind === 'bridge_pond') {
+      obj = bridgePond(K);
+    } else if (kind === 'arch') {
+      obj = arch(K);
+    } else if (kind === 'well') {
+      obj = well(K);
+    } else if (kind === 'bench') {
+      obj = bench(K);
+    } else if (kind === 'free_fountain') {
+      obj = buildFountain(K, reg);
+      bake = false;
+    } else if (kind === 'gazebo') {
+      obj = gazebo(K, reg);
+    } else if (kind === 'statue') {
+      obj = statue(K);
+    } else if (kind === 'lamp') {
+      obj = buildLantern(K, reg, { light: !!fo.withLight });
+      bake = false;
+      lamps.push(obj);
+    }
+    if (obj) add(obj, fo.x, fo.z, fo.rot || 0, fo.scale || 1, bake && !obj.userData.anim);
   }
-  if (decor.firefly_jars) {
-    if (dim >= 5) add(buildFireflyJars(K, reg, fh + 0.42, 0.3 - fh - 0.32, 0.3 + fh + 0.32), 0, 0, 0, 1);
-    else add(buildFireflyJars(K, reg), 0, 0, 0, 1);
-  }
-  if (decor.pinwheel_bed) addS(buildPinwheelBed(K), -1.35, 3.82, 0.22, 0.9);
-  if (decor.mushroom_lamps) addS(buildMushroomLamps(K, reg), 2.65, 3.12, -0.25, 0.92);
-  if (decor.lucky_cat) addS(buildLuckyCat(K), -0.18, 3.62, 0.28, 0.9);
-  if (decor.sakura_tea) addS(buildSakuraTea(K), 3.55, 2.22, -0.35, 0.84);
-  if (decor.onsen_pool) addS(buildOnsenPool(K, reg), -4.72, -0.78, 0.3, 0.92);
-  if (decor.carousel) addS(buildCarousel(K, reg), 3.95, -2.05, -0.2, 0.78);
-  if (decor.beehive) addS(buildBeehive(K), -3.78, 3.88, 0.42, 0.95);
-  if (decor.camp_tent) addS(buildCampTent(K, reg), 1.38, 3.55, -0.35, 0.82);
-  if (decor.hot_balloon) {
-    const hb = buildHotBalloon(K, reg);
-    hb.position.y = 1.35;
-    addS(hb, 3.55, -4.65, -0.35, 0.95);
-  }
-  if (decor.sky_lanterns) addS(buildSkyLanterns(K, reg), 2.2, -5.0, 0, 1.0);
-  if (decor.ferris_wheel) addS(buildFerrisWheel(K, reg), -0.45, -4.08, 0.18, 0.88);
 
-  // 4.5.0 / 4.5.1 新增高阶温馨特效装饰 + Lv.8 入门迷你泡泡机（全部零真光源）
-  if (decor.mini_bubble) addS(buildBubbleMachine(K, reg), -2.25, 3.15, 0.35, 0.62);
-  if (decor.sakura_tree) addS(buildSakuraTree(K, reg), 5.05, -1.55, -0.35, 0.9);
-  if (decor.rainbow_arch) add(buildRainbowArch(K, reg, expanded ? 2.38 : 1.92), 0, expanded ? -3.28 : -2.62, 0, 1);
-  if (decor.bubble_machine) addS(buildBubbleMachine(K, reg), 0.62, 3.72, -0.28, 0.9);
-  if (decor.observatory) addS(buildObservatory(K, reg), -5.82, -0.25, 0.12, 0.92);
-  if (decor.fairy_treehouse) addS(buildFairyTreehouse(K, reg), 5.05, -4.95, 2.25, 0.92);
+  // 商店 27 件装饰（单源 decorLayout；装修模式下可拖件独立挂载并附带拾取圆柱，正常模式 5 件奇观附带彩蛋点击区）
+  const dList = Array.isArray(decorLayout) ? decorLayout : defaultDecorLayout(decor, expanded, dim);
+  for (const row of dList) {
+    const id = row.id;
+    const fn = DECOR_BUILDERS[id];
+    if (!fn) continue;
+    const built = fn(K, reg, row, expanded, dim);
+    if (!built || !built.o) continue;
+    const o = built.o;
+    const s = built.s != null ? built.s : (row.scale || 1);
+    const x = built.x != null ? built.x : (row.x || 0);
+    const z = built.z != null ? built.z : (row.z || 0);
+    const y = built.y != null ? built.y : (row.y != null ? row.y : null);
+    const ry = built.ry != null ? built.ry : ((row.deg || 0) * DEG2RAD);
+    const isMovable = !!row.movable;
+    const isWonder = !!o.userData.isWonder || (row.grade || 0) >= 4;
+    const shouldBake = !editMode && !isWonder && !o.userData.anim;
+    add(o, x, z, ry, s, shouldBake, y);
+
+    if (editMode && isMovable) {
+      const invS = 1 / Math.max(0.25, s);
+      const hr = Math.max(0.46, (row.r || 0.45) * 1.15);
+      const hb = new THREE.Mesh(new THREE.CylinderGeometry(hr * invS, hr * invS, 1.7 * invS, 10), hitMat);
+      hb.position.y = 0.85 * invS;
+      hb.userData.decorId = id;
+      o.add(hb);
+      decorHitboxes.push(hb);
+      const bx = row.bx != null ? row.bx : (x / sx);
+      const bz = row.bz != null ? row.bz : (z / sz);
+      const deg = ((Math.round(row.deg || 0) % 360) + 360) % 360;
+      decorEntries.set(id, {
+        id,
+        name: row.name || (DEFAULT_DECOR_SPECS[id] && DEFAULT_DECOR_SPECS[id].name) || id,
+        group: o,
+        hit: hb,
+        r: row.r || 0.45,
+        bx, bz, deg,
+        defBx: row.defBx != null ? row.defBx : bx,
+        defBz: row.defBz != null ? row.defBz : bz,
+        defDeg: row.defDeg != null ? row.defDeg : deg,
+        origBx: bx, origBz: bz, origDeg: deg,
+        grade: row.grade || 1,
+        isWonder,
+      });
+    }
+
+    if (isWonder) {
+      const wName = row.name || (DEFAULT_DECOR_SPECS[id] && DEFAULT_DECOR_SPECS[id].name) || id;
+      wonderEntries.set(id, {
+        id,
+        name: wName,
+        group: o,
+        playLand: o.userData.playLand || (() => {}),
+        triggerEgg: o.userData.triggerEgg || (() => {}),
+      });
+      if (!editMode) {
+        const invS = 1 / Math.max(0.25, s);
+        if (id === 'rainbow_arch') {
+          const sp = built.span || (expanded ? 2.52 : 1.98);
+          for (const [hx, hy, hr] of [[-sp, 0.75, 0.72], [0, 2.15, 0.85], [sp, 0.75, 0.72]]) {
+            const wh = new THREE.Mesh(new THREE.SphereGeometry(hr, 8, 6), hitMat);
+            wh.position.set(hx, hy, 0);
+            wh.userData.wonderId = id;
+            o.add(wh);
+            wonderHitboxes.push(wh);
+          }
+        } else if (id === 'fairy_treehouse') {
+          const wh = new THREE.Mesh(new THREE.CylinderGeometry(1.4 * invS, 1.3 * invS, 2.9 * invS, 10), hitMat);
+          wh.position.y = 2.65 * invS;
+          wh.userData.wonderId = id;
+          o.add(wh);
+          wonderHitboxes.push(wh);
+        } else {
+          const wr = Math.max(0.68, (row.r || 0.58) * 1.25);
+          const wh = new THREE.Mesh(new THREE.CylinderGeometry(wr * invS, wr * invS, 2.25 * invS, 10), hitMat);
+          wh.position.y = 1.12 * invS;
+          wh.userData.wonderId = id;
+          o.add(wh);
+          wonderHitboxes.push(wh);
+        }
+      }
+    }
+  }
+
   bakeStatic(staticBatch, 4);
   g.userData.anim = (t) => anim.forEach(fn => fn(t));
   g.userData.billboards = bill;
   g.userData.sign = sign;
+  g.userData.petHousePos = petHousePos;
+  g.userData.decorEntries = decorEntries;
+  g.userData.decorHitboxes = decorHitboxes;
+  g.userData.wonderEntries = wonderEntries;
+  g.userData.wonderHitboxes = wonderHitboxes;
   return g;
 }

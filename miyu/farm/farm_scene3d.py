@@ -14,7 +14,7 @@ from . import farm_config as CFG
 # 3D 网页端 → Python 的消息白名单
 BRIDGE_PREFIX = "MIYU3D:"
 QUICK_ACTS = ("harvest", "steal_all", "water_all_friend")
-_MSG_TYPES = ("ready", "error", "lost", "hover", "click", "showcase_click", "quick", "wheel")
+_MSG_TYPES = ("ready", "error", "lost", "hover", "click", "showcase_click", "quick", "wheel", "decor_layout")
 FARM_AA_MODES: tuple[str, ...] = ("auto", "smaa", "off")
 _ACTIVE_AA_MODES: frozenset[str] = frozenset(("msaa", "smaa", "off"))
 
@@ -373,7 +373,17 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
     pet = guard_pet(visit_snap, my_pet_info)
     weather = str(fc.get("weather_id") or "sunny")
     q = quick_action(model, visit_snap, now, rem_daily_steal)
-    return {
+    cur_level = max(1, min(CFG.FARM_MAX_LEVEL, int((visit_snap or {}).get("level", 1) or 1) if visit_snap is not None else model.level))
+    if visit_snap is not None:
+        raw_dpos = CFG.clean_decor_pos_map(visit_snap.get("decor_pos"), active=active_decors)
+    else:
+        raw_dpos = CFG.clean_decor_pos_map(getattr(model, "decor_pos", None), active=active_decors)
+    layout_info = CFG.effective_decor_layout(
+        raw_dpos, active=active_decors, tier=CFG.estate_tier_of(cur_level),
+        expanded=is_expanded, dim=5 if is_expanded else 4,
+        include_obstacles=(visit_snap is None),
+    )
+    out_state = {
         "grid": 5 if is_expanded else (4 if unlocked > 9 else 3),
         "expanded": is_expanded,
         "visit": visit_snap is not None,
@@ -385,11 +395,13 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
             "path": legacy_eq.get("path") == "path_stone",
         },
         "decors": sorted(active_decors),
+        "decorLayout": layout_info["decorLayout"],
+        "fixedLayout": layout_info["fixedLayout"],
         "sign": sign_text(visit_snap, fc),
         "pet": {"species": str(pet.get("species") or "cat"), "name": str(pet.get("name") or "萌宠")[:10]},
         "guardTag": guard_tag(pet) if visit_snap is not None else "",
         "night": CFG.is_game_night(now),
-        "level": max(1, min(CFG.FARM_MAX_LEVEL, int((visit_snap or {}).get("level", 1) or 1) if visit_snap is not None else model.level)),
+        "level": cur_level,
         "gallery": gallery_state(model, visit_snap),
         "galOwner": (str(visit_snap.get("nick") or "好友")[:8] if visit_snap is not None else "我"),
         "showcase": showcase_state(model, visit_snap),
@@ -400,6 +412,9 @@ def scene_state(model, visit_snap: dict | None, my_pet_info: dict, *, now: float
         "hover": int(hover),
         "selected": int(selected) if selected is not None else -1,
     }
+    if "obstacles" in layout_info:
+        out_state["obstacles"] = layout_info["obstacles"]
+    return out_state
 
 
 def dumps_state(state: dict) -> str:
@@ -455,6 +470,19 @@ def parse_bridge_message(raw: str) -> dict | None:
         if not isinstance(samples, bool) and isinstance(samples, int) and 0 <= samples <= 16:
             out["samples"] = samples
         return out
+    if kind == "decor_layout":
+        raw_pos = msg.get("pos")
+        if not isinstance(raw_pos, dict) or len(raw_pos) > len(CFG.MOVABLE_DECOR_IDS):
+            return None
+        cleaned: dict[str, list] = {}
+        for k, v in raw_pos.items():
+            if not isinstance(k, str):
+                return None
+            entry = CFG.clean_decor_pos_entry(k, v)
+            if entry is None:
+                return None
+            cleaned[k] = entry
+        return {"t": kind, "pos": cleaned}
     if kind == "error":
         return {"t": kind, "msg": str(msg.get("msg") or "")[:300]}
     return {"t": kind}

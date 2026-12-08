@@ -326,6 +326,8 @@ class FarmDialog(Dialog):
         self.canvas.plot_clicked.connect(self._on_plot_click)
         if hasattr(self.canvas, "showcase_clicked") and hasattr(self.canvas.showcase_clicked, "connect"):
             self.canvas.showcase_clicked.connect(self._on_showcase_click)
+        if hasattr(self.canvas, "decor_layout_saved") and hasattr(self.canvas.decor_layout_saved, "connect"):
+            self.canvas.decor_layout_saved.connect(self._on_decor_layout_saved)
         if hasattr(self.canvas, "idle_ticked") and hasattr(self.canvas.idle_ticked, "connect"):
             self.canvas.idle_ticked.connect(self._check_mystery_reveals)
         self.canvas.quick_action_clicked.connect(self._on_canvas_quick_action)
@@ -423,6 +425,10 @@ class FarmDialog(Dialog):
         """4.5.4：检测刚成熟尚未揭晓的神秘地块，按品质播放 4 档揭晓演出与提示。"""
         if self.visiting_pid is not None:
             return
+        notice = self.model.pop_layout_adjust_notice() if hasattr(self.model, "pop_layout_adjust_notice") else ""
+        if notice:
+            self.status_lab.setText(notice)
+            self._mark_dirty()
         reveals = self.model.collect_unrevealed_mystery_plots()
         if not reveals:
             return
@@ -440,6 +446,18 @@ class FarmDialog(Dialog):
         self.canvas.update()
         if mythic_hit is not None:
             MythicRevealDialog(self, mythic_hit["crop"], mythic_hit["name"], mythic_hit["ico"]).exec()
+
+    def _on_decor_layout_saved(self, pos_map: dict) -> None:
+        """4.6.3：收到 3D 装修模式提交的摆放坐标，后端校验后持久化并立即刷新画布。"""
+        if self.visiting_pid is not None:
+            return
+        ok, msg = self.model.set_decor_layout(pos_map)
+        self.status_lab.setText(msg)
+        if ok:
+            self._mark_dirty(immediate=True)
+            play_game_sfx(self.win, "combo", 0.72)
+        self.canvas.update()
+        self._sync_hud()
 
     def _on_showcase_click(self, slot_idx: int) -> None:
         """4.5.4：点击农场展台弹出该展品的详情卡（自家可快速撤下，串门只读查看）。"""

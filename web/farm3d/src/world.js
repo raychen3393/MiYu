@@ -6,8 +6,8 @@ import { CROP_BY_ID, MYSTERY_HIDDEN_SPEC, isMysteryCropId, buildCrop, animateCro
 import { SOILS, plotCenter, fieldHalf, pitchFor, FIELD, MOUND_TOP, buildFieldBed, buildMound } from './props.js';
 import { buildPet, animatePet, SPECIES } from './pets.js';
 import { createSky, gameHour, dewRainLevel } from './sky.js';
-import { buildEstate, tierOf } from './estate.js';
-import { buildIsland, EXPAND_SX, EXPAND_SZ } from './island.js';
+import { buildEstate, tierOf, FENCE_LINES, PATH_PTS } from './estate.js';
+import { buildIsland, ISLAND, ISLAND_BIG, insideIsland, EXPAND_SX, EXPAND_SZ } from './island.js';
 import { createAmbient } from './ambient.js';
 import { createGallery } from './gallery.js';
 import { createRevealFX } from './reveal-fx.js';
@@ -39,7 +39,7 @@ export function makePath(points, speed, tStart) {
 }
 
 const STRIDE_K = TAU / 0.34;
-const HOME = [3.4, -0.3];
+const HOME = [2.95, 0.25];
 
 function buildPatrol(dim, expanded = false) {
   const home = expanded ? [HOME[0] * EXPAND_SX, HOME[1] * EXPAND_SZ] : HOME;
@@ -91,7 +91,122 @@ export function createWorld(K, look, opts = {}) {
     if (g.userData.billboards) billboards.push(...g.userData.billboards);
     return g;
   };
-  const PET_HOUSE = new THREE.Vector3(3.85, 0, -0.85);   // 萌宠小窝由庄园模块摆放，这里只记位置给铭牌用
+  const PET_HOUSE = new THREE.Vector3(3.25, 0, -0.15);   // 萌宠小窝由庄园模块摆放，重建庄园时同步最新位置
+
+  // ---------------------------------------------------------------- 4.6.3 装修模式地面网格 + 红绿占地圈 + 几何校验（与 farm_config.py 规则 1:1 同步）
+  const DEG2RAD = Math.PI / 180;
+  const editRoot = new THREE.Group();
+  editRoot.visible = false;
+  scene.add(editRoot);
+  let editGrid = null;
+  let editGridExpanded = null;
+
+  function rebuildEditGrid(expanded) {
+    if (editGrid && editGridExpanded === expanded) return;
+    if (editGrid) editRoot.remove(editGrid);
+    editGridExpanded = expanded;
+    const isl = expanded ? ISLAND_BIG : ISLAND;
+    const pts = [];
+    const step = 0.5;
+    const xMax = Math.ceil(isl.rx);
+    const zMin = Math.floor(isl.cz - isl.rzBack);
+    const zMax = Math.ceil(isl.cz + isl.rzFront);
+    const y = 0.032;
+    const ok = (x, z) => insideIsland(x, z, 0.32, isl);
+    for (let x = -xMax; x <= xMax + 0.01; x += step) {
+      for (let z = zMin; z < zMax; z += step) {
+        if (ok(x, z) && ok(x, z + step)) pts.push(x, y, z, x, y, z + step);
+      }
+    }
+    for (let z = zMin; z <= zMax + 0.01; z += step) {
+      for (let x = -xMax; x < xMax; x += step) {
+        if (ok(x, z) && ok(x + step, z)) pts.push(x, y, z, x + step, y, z);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const mat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthWrite: false });
+    editGrid = new THREE.LineSegments(geo, mat);
+    editGrid.renderOrder = 2;
+    editRoot.add(editGrid);
+  }
+  rebuildEditGrid(false);
+
+  // 选中摆件红绿占地圈 + 朝向小箭头（外圈与箭头关闭深度遮挡，即使拖到高底座或凸起菜田上也清晰醒目）
+  const editRingGroup = new THREE.Group();
+  editRingGroup.visible = false;
+  const editRingFillMat = new THREE.MeshBasicMaterial({ color: 0x40c057, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide });
+  editRingFillMat.userData.outlineParameters = { visible: false };
+  const editRingLineMat = new THREE.MeshBasicMaterial({ color: 0x51cf66, transparent: true, opacity: 0.96, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+  editRingLineMat.userData.outlineParameters = { visible: false };
+  const editRingFill = new THREE.Mesh(new THREE.CircleGeometry(1, 36), editRingFillMat);
+  editRingFill.rotation.x = -Math.PI / 2;
+  editRingFill.renderOrder = 18;
+  const editRingBorder = new THREE.Mesh(new THREE.RingGeometry(0.88, 1.08, 44), editRingLineMat);
+  editRingBorder.rotation.x = -Math.PI / 2;
+  editRingBorder.position.y = 0.008;
+  editRingBorder.renderOrder = 20;
+  const arrowShape = new THREE.Shape();
+  arrowShape.moveTo(0, 1.38); arrowShape.lineTo(-0.24, 1.06); arrowShape.lineTo(0.24, 1.06); arrowShape.closePath();
+  const arrowGeo = new THREE.ShapeGeometry(arrowShape);
+  arrowGeo.rotateX(Math.PI / 2);
+  const editRingArrow = new THREE.Mesh(arrowGeo, editRingLineMat);
+  editRingArrow.position.y = 0.01;
+  editRingArrow.renderOrder = 21;
+  editRingGroup.add(editRingFill, editRingBorder, editRingArrow);
+  editRoot.add(editRingGroup);
+
+  const editHoverMat = new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide });
+  editHoverMat.userData.outlineParameters = { visible: false };
+  const editHoverRing = new THREE.Mesh(new THREE.RingGeometry(0.94, 1.05, 36), editHoverMat);
+  editHoverRing.rotation.x = -Math.PI / 2;
+  editHoverRing.visible = false;
+  editHoverRing.renderOrder = 4;
+  editRoot.add(editHoverRing);
+
+  function segDist(px, pz, ax, az, bx, bz) {
+    const vx = bx - ax, vz = bz - az;
+    const l2 = vx * vx + vz * vz;
+    if (l2 <= 1e-9) return Math.hypot(px - ax, pz - az);
+    const u = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / l2));
+    return Math.hypot(px - (ax + vx * u), pz - (az + vz * u));
+  }
+  function distToPathWorld(x, z, expanded) {
+    const sx = expanded ? EXPAND_SX : 1, sz = expanded ? EXPAND_SZ : 1;
+    let best = 1e9;
+    for (let i = 0; i < PATH_PTS.length - 1; i++) {
+      const a = PATH_PTS[i], b = PATH_PTS[i + 1];
+      const d = segDist(x, z, a[0] * sx, a[1] * sz, b[0] * sx, b[1] * sz);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+  function distToFenceWorld(x, z, expanded) {
+    const sx = expanded ? EXPAND_SX : 1, sz = expanded ? EXPAND_SZ : 1;
+    let best = 1e9;
+    for (const [a, b] of FENCE_LINES) {
+      const d = segDist(x, z, a[0] * sx, a[1] * sz, b[0] * sx, b[1] * sz);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+  function distToCreekWorld(x, z, expanded) {
+    const isl = expanded ? ISLAND_BIG : ISLAND;
+    const sx = expanded ? EXPAND_SX : 1, sz = expanded ? EXPAND_SZ : 1;
+    const cx1 = -4.85 * sx, cz1 = 3.6 * sz;
+    const a = Math.atan2(0.82, -1.0);
+    const c = Math.cos(a), s = Math.sin(a), k = 2.0 / isl.p;
+    const rz = s < 0 ? isl.rzBack : isl.rzFront;
+    const fx = isl.cx + isl.rx * Math.sign(c) * (Math.abs(c) ** k);
+    const fz = isl.cz + rz * Math.sign(s) * (Math.abs(s) ** k);
+    return segDist(x, z, cx1, cz1, fx, fz);
+  }
+  function fieldRectDist(x, z, dim) {
+    const fh = fieldHalf(dim) + 0.16;
+    const dx = Math.max(0, Math.abs(x) - fh);
+    const dz = Math.max(0, Math.abs(z - FIELD.z0) - fh);
+    return Math.hypot(dx, dz);
+  }
 
   // 田床（随 3×3 / 4×4 切换）
   const slots = { bed: null };
@@ -107,6 +222,11 @@ export function createWorld(K, look, opts = {}) {
   const cur = {
     estateKey: '', dim: 0, expanded: false, hasAnimDecors: false, hasAnimCrops: false,
     pet: '', sign: '', weather: '', S: null, revealGlow: 0, showcaseKey: '',
+    editMode: false, decorLayout: null, fixedLayout: null, obstacles: [],
+    lastEstateArgs: null, hasInitialEstate: false, lastWonderIds: new Set(), eggUntil: -99,
+  };
+  const edit = {
+    selectedId: null, hoverId: null, dragging: false, dragValid: true, dragReason: '', lastValid: null,
   };
   const revealFx = createRevealFX(K);
   scene.add(revealFx.root);
@@ -272,11 +392,16 @@ export function createWorld(K, look, opts = {}) {
     'sakura_tree', 'rainbow_arch', 'bubble_machine', 'observatory', 'fairy_treehouse',
   ]);
   const ANIM_DECORS = new Set([
-    'waterwheel', 'fountain', 'gold_mill', 'pinwheel_bed', 'bunting', 'firefly_jars', 'lucky_cat',
-    'onsen_pool', 'hot_balloon', 'carousel', 'sky_lanterns', 'ferris_wheel', 'mini_bubble',
+    'cottage', 'scarecrow', 'waterwheel', 'fountain', 'gold_mill', 'star_house',
+    'pinwheel_bed', 'bunting', 'beehive', 'mini_bubble', 'sakura_tea', 'mushroom_lamps', 'camp_tent',
+    'firefly_jars', 'lucky_cat', 'onsen_pool', 'hot_balloon', 'carousel', 'sky_lanterns', 'ferris_wheel',
     'sakura_tree', 'rainbow_arch', 'bubble_machine', 'observatory', 'fairy_treehouse',
   ]);
-  function setEstate(level, decor, decors, expanded, dim) {
+  function layoutSig(list) {
+    if (!Array.isArray(list)) return '';
+    return list.map(r => `${r.id}:${r.bx ?? r.x ?? 0}:${r.bz ?? r.z ?? 0}:${r.deg ?? 0}`).join(';');
+  }
+  function setEstate(level, decor, decors, expanded, dim, decorLayout, fixedLayout, force = false) {
     const tier = tierOf(level);
     const flags = {};
     if (Array.isArray(decors)) {
@@ -287,17 +412,280 @@ export function createWorld(K, look, opts = {}) {
       if (decor.fence) flags.fence_wood = true;
       if (decor.path) flags.path_stone = true;
     }
+    cur.lastEstateArgs = { level, decor, decors, expanded, dim, decorLayout, fixedLayout };
     cur.hasAnimDecors = Object.keys(flags).some(k => ANIM_DECORS.has(k));
-    const key = `${tier}|${expanded ? 1 : 0}|${dim}|${Object.keys(flags).sort().join(',')}`;
-    if (key === cur.estateKey) return;
+    const key = `${tier}|${expanded ? 1 : 0}|${dim}|${cur.editMode ? 1 : 0}|${Object.keys(flags).sort().join(',')}|${layoutSig(decorLayout)}`;
+    if (!force && key === cur.estateKey) return;
     cur.estateKey = key;
     if (estate) scene.remove(estate);
     reg.nights.length = 0; reg.lights.length = 0; reg.halos.length = 0;
-    estate = buildEstate(K, reg, tier, flags, { expanded, dim });
+    estate = buildEstate(K, reg, tier, flags, { expanded, dim, decorLayout, fixedLayout, editMode: cur.editMode });
     sign = estate.userData.sign;
     if (sign && cur.sign) sign.userData.setText(cur.sign);
+    if (estate.userData.petHousePos) PET_HOUSE.copy(estate.userData.petHousePos);
     scene.add(estate);
+
+    // 新摆出奇观档时触发金色星环落地冲击波（首次初始化除外）
+    const wEntries = estate.userData.wonderEntries;
+    const nextWonders = new Set(wEntries ? wEntries.keys() : []);
+    if (cur.hasInitialEstate && !cur.editMode && wEntries) {
+      for (const [wid, we] of wEntries.entries()) {
+        if (!cur.lastWonderIds.has(wid)) {
+          we.playLand(S.lastT);
+          cur.eggUntil = Math.max(cur.eggUntil, S.lastT + 1.8);
+        }
+      }
+    }
+    cur.hasInitialEstate = true;
+    cur.lastWonderIds = nextWonders;
     if (cur.S) sky.update(cur.S.h, 0, null);   // 新庄园的灯立刻对上当前天色
+  }
+
+  // ---------------------------------------------------------------- 4.6.3 装修模式与奇观点击彩蛋 API
+  function decorEntries() { return (estate && estate.userData && estate.userData.decorEntries) || new Map(); }
+  function wonderEntries() { return (estate && estate.userData && estate.userData.wonderEntries) || new Map(); }
+
+  function updateEditRing(entry, valid = true) {
+    if (!cur.editMode || !entry) {
+      editRingGroup.visible = false;
+      return;
+    }
+    editRingGroup.visible = true;
+    editRingGroup.position.set(entry.group.position.x, valid ? 0.06 : 0.24, entry.group.position.z);
+    editRingGroup.scale.setScalar(Math.max(entry.r * 1.28, entry.r + 0.18));
+    editRingGroup.rotation.y = entry.group.rotation.y;
+    editRingFillMat.color.setHex(valid ? 0x2ecc71 : 0xff3b30);
+    editRingFillMat.opacity = valid ? 0.24 : 0.34;
+    editRingLineMat.color.setHex(valid ? 0x51cf66 : 0xff4d4f);
+  }
+
+  function validateDecorPos(id, bx, bz) {
+    const entries = decorEntries();
+    const entry = entries.get(id);
+    if (!entry) return { ok: false, reason: '装饰不存在' };
+    const expanded = !!cur.expanded;
+    const isl = expanded ? ISLAND_BIG : ISLAND;
+    const sx = expanded ? EXPAND_SX : 1, sz = expanded ? EXPAND_SZ : 1;
+    const wx = bx * sx, wz = bz * sz;
+    const r = entry.r;
+    const checkDim = expanded ? 5 : 4;
+    if (!insideIsland(wx, wz, r + 0.25, isl)) return { ok: false, reason: '超出浮岛边缘' };
+    if (fieldRectDist(wx, wz, checkDim) < r) return { ok: false, reason: '不能压在菜田上' };
+    for (const ob of cur.obstacles || []) {
+      if (Math.hypot(wx - ob.x, wz - ob.z) < r + ob.r + 0.05) {
+        const oid = String(ob.id || '');
+        if (oid.startsWith('showcase_')) return { ok: false, reason: '与展台重叠' };
+        if (oid.startsWith('bunting_') || oid.startsWith('rainbow_') || oid.startsWith('ff_')) return { ok: false, reason: '与田边装饰重叠' };
+        return { ok: false, reason: '与庄园建筑重叠' };
+      }
+    }
+    if (distToPathWorld(wx, wz, expanded) < r + 0.34) return { ok: false, reason: '不能挡住石板小路' };
+    if (distToFenceWorld(wx, wz, expanded) < r + 0.16) return { ok: false, reason: '不能压在围栏上' };
+    if (distToCreekWorld(wx, wz, expanded) < r + 0.36) return { ok: false, reason: '不能压在小溪上' };
+    for (const [oid, other] of entries.entries()) {
+      if (oid === id) continue;
+      if (Math.hypot(wx - other.group.position.x, wz - other.group.position.z) < r + other.r + 0.05) {
+        return { ok: false, reason: `与「${other.name}」重叠` };
+      }
+    }
+    return { ok: true, reason: '' };
+  }
+
+  function setEditMode(on) {
+    const next = !!on;
+    if (next === cur.editMode) return next;
+    cur.editMode = next;
+    holo.hide(holoT);
+    S.hover = -1;
+    edit.selectedId = null;
+    edit.hoverId = null;
+    edit.dragging = false;
+    edit.dragValid = true;
+    edit.dragReason = '';
+    edit.lastValid = null;
+    editRoot.visible = next;
+    editRingGroup.visible = false;
+    editHoverRing.visible = false;
+    if (next) rebuildEditGrid(!!cur.expanded);
+    if (cur.lastEstateArgs) {
+      const a = cur.lastEstateArgs;
+      setEstate(a.level, a.decor, a.decors, a.expanded, a.dim, a.decorLayout, a.fixedLayout, true);
+    }
+    return cur.editMode;
+  }
+
+  function pickDecor(raycaster) {
+    if (!cur.editMode || !estate || !estate.userData.decorHitboxes) return null;
+    const hits = raycaster.intersectObjects(estate.userData.decorHitboxes, false);
+    for (const h of hits) {
+      if (h.object && h.object.userData && h.object.userData.decorId) return h.object.userData.decorId;
+    }
+    return null;
+  }
+
+  function pickWonder(raycaster) {
+    if (cur.editMode || !estate || !estate.userData.wonderHitboxes) return null;
+    const hits = raycaster.intersectObjects(estate.userData.wonderHitboxes, false);
+    for (const h of hits) {
+      if (h.object && h.object.userData && h.object.userData.wonderId) return h.object.userData.wonderId;
+    }
+    return null;
+  }
+
+  function setEditHover(id) {
+    edit.hoverId = id || null;
+    const entry = id && id !== edit.selectedId ? decorEntries().get(id) : null;
+    if (cur.editMode && entry) {
+      editHoverRing.visible = true;
+      editHoverRing.position.set(entry.group.position.x, 0.042, entry.group.position.z);
+      editHoverRing.scale.setScalar(entry.r * 1.04);
+    } else {
+      editHoverRing.visible = false;
+    }
+  }
+
+  function selectDecor(id) {
+    const entry = id ? decorEntries().get(id) : null;
+    edit.selectedId = entry ? entry.id : null;
+    if (!entry) {
+      editRingGroup.visible = false;
+      return null;
+    }
+    const v = validateDecorPos(entry.id, entry.bx, entry.bz);
+    edit.dragValid = v.ok;
+    edit.dragReason = v.reason;
+    updateEditRing(entry, v.ok);
+    setEditHover(edit.hoverId);
+    return { id: entry.id, name: entry.name, deg: entry.deg, bx: entry.bx, bz: entry.bz, ok: v.ok, reason: v.reason };
+  }
+
+  function beginDragDecor(id) {
+    const info = selectDecor(id);
+    const entry = id ? decorEntries().get(id) : null;
+    if (!entry) return null;
+    edit.dragging = true;
+    edit.lastValid = { bx: entry.bx, bz: entry.bz, deg: entry.deg };
+    return { ...info, x: entry.group.position.x, z: entry.group.position.z };
+  }
+
+  function moveDecorToBase(id, bx, bz) {
+    const entry = decorEntries().get(id);
+    if (!entry) return { ok: false, reason: '装饰不存在' };
+    const sx = cur.expanded ? EXPAND_SX : 1, sz = cur.expanded ? EXPAND_SZ : 1;
+    const sxBx = Math.max(-7.8, Math.min(7.8, Math.round(bx * 10) / 10));
+    const sxBz = Math.max(-6.8, Math.min(7.8, Math.round(bz * 10) / 10));
+    entry.bx = sxBx;
+    entry.bz = sxBz;
+    entry.group.position.set(sxBx * sx, 0, sxBz * sz);
+    const v = validateDecorPos(entry.id, sxBx, sxBz);
+    edit.dragValid = v.ok;
+    edit.dragReason = v.reason;
+    if (edit.selectedId === entry.id) updateEditRing(entry, v.ok);
+    return { ok: v.ok, reason: v.reason, bx: sxBx, bz: sxBz, name: entry.name, deg: entry.deg };
+  }
+
+  function dragDecorToWorld(wx, wz) {
+    if (!edit.selectedId) return null;
+    const sx = cur.expanded ? EXPAND_SX : 1, sz = cur.expanded ? EXPAND_SZ : 1;
+    return moveDecorToBase(edit.selectedId, wx / sx, wz / sz);
+  }
+
+  function endDragDecor() {
+    const id = edit.selectedId;
+    const entry = id ? decorEntries().get(id) : null;
+    const prev = edit.lastValid;
+    edit.dragging = false;
+    edit.lastValid = null;
+    if (!entry) return { snappedBack: false, moved: false, reason: '' };
+    const v = validateDecorPos(entry.id, entry.bx, entry.bz);
+    if (!v.ok && prev) {
+      const sx = cur.expanded ? EXPAND_SX : 1, sz = cur.expanded ? EXPAND_SZ : 1;
+      entry.bx = prev.bx;
+      entry.bz = prev.bz;
+      entry.group.position.set(prev.bx * sx, 0, prev.bz * sz);
+      edit.dragValid = true;
+      edit.dragReason = '';
+      updateEditRing(entry, true);
+      return { snappedBack: true, moved: false, reason: v.reason, name: entry.name, deg: entry.deg };
+    }
+    const moved = !prev || Math.abs(entry.bx - prev.bx) > 0.01 || Math.abs(entry.bz - prev.bz) > 0.01;
+    if (moved && entry.isWonder && entry.group.userData.playLand) {
+      entry.group.userData.playLand(S.lastT);
+      cur.eggUntil = Math.max(cur.eggUntil, S.lastT + 1.8);
+    }
+    updateEditRing(entry, true);
+    return { snappedBack: false, moved, reason: '', name: entry.name, deg: entry.deg };
+  }
+
+  function rotateSelectedDecor(deltaDeg) {
+    const entry = edit.selectedId ? decorEntries().get(edit.selectedId) : null;
+    if (!entry) return null;
+    entry.deg = ((Math.round(entry.deg + deltaDeg) % 360) + 360) % 360;
+    entry.group.rotation.y = entry.deg * DEG2RAD;
+    updateEditRing(entry, edit.dragValid);
+    return { id: entry.id, name: entry.name, deg: entry.deg };
+  }
+
+  function resetAllDecorsToDefault() {
+    const sx = cur.expanded ? EXPAND_SX : 1, sz = cur.expanded ? EXPAND_SZ : 1;
+    let cnt = 0;
+    for (const entry of decorEntries().values()) {
+      entry.bx = entry.defBx;
+      entry.bz = entry.defBz;
+      entry.deg = entry.defDeg;
+      entry.group.position.set(entry.bx * sx, 0, entry.bz * sz);
+      entry.group.rotation.y = entry.deg * DEG2RAD;
+      cnt++;
+    }
+    if (edit.selectedId) selectDecor(edit.selectedId);
+    return cnt;
+  }
+
+  function collectDecorLayoutPayload() {
+    const out = {};
+    for (const [id, e] of decorEntries().entries()) {
+      const samePos = Math.abs(e.bx - e.defBx) < 0.005 && Math.abs(e.bz - e.defBz) < 0.005;
+      const sameDeg = ((e.deg - e.defDeg + 360) % 360) === 0;
+      if (!samePos || !sameDeg) {
+        out[id] = [Math.round(e.bx * 100) / 100, Math.round(e.bz * 100) / 100, ((Math.round(e.deg) % 360) + 360) % 360];
+      }
+    }
+    return out;
+  }
+
+  function commitEditMode() {
+    const payload = collectDecorLayoutPayload();
+    if (cur.lastEstateArgs && Array.isArray(cur.lastEstateArgs.decorLayout)) {
+      const sx = cur.expanded ? EXPAND_SX : 1, sz = cur.expanded ? EXPAND_SZ : 1;
+      const entries = decorEntries();
+      cur.lastEstateArgs.decorLayout = cur.lastEstateArgs.decorLayout.map(row => {
+        const e = entries.get(row.id);
+        if (!e) return row;
+        return { ...row, bx: e.bx, bz: e.bz, x: e.bx * sx, z: e.bz * sz, deg: e.deg };
+      });
+    }
+    setEditMode(false);
+    return payload;
+  }
+
+  const WONDER_EGG_POP = {
+    sakura_tree:     { text: '🌸 千年樱舞祈愿！',     col: '#ff8fab', hex: 0xff8fab, y: 2.8 },
+    rainbow_arch:    { text: '🌈 彩虹极光流光！',     col: '#74c0fc', hex: 0x74c0fc, y: 2.5 },
+    bubble_machine:  { text: '🫧 超级梦幻泡泡喷泉！', col: '#66d9e8', hex: 0x66d9e8, y: 2.1 },
+    observatory:     { text: '🌠 星愿流星雨许愿！',   col: '#ffd43b', hex: 0xffd43b, y: 2.8 },
+    fairy_treehouse: { text: '✨ 精灵星海协奏曲！',   col: '#d0bfff', hex: 0xd0bfff, y: 4.3 },
+  };
+  function triggerWonderEgg(id, t = S.lastT) {
+    const we = wonderEntries().get(id);
+    if (!we) return false;
+    we.triggerEgg(t);
+    cur.eggUntil = Math.max(cur.eggUntil, t + 3.4);
+    const meta = WONDER_EGG_POP[id] || { text: `✨ ${we.name}！`, col: '#ffd43b', hex: 0xffd43b, y: 2.2 };
+    const p = we.group.position.clone();
+    p.y += meta.y;
+    push({ t0: t, kind: 'pop', text: meta.text, pos: p, color: meta.col, big: true });
+    push({ t0: t, kind: 'burst', pos: p.clone().setY(Math.max(0.8, p.y - 0.6)), color: meta.hex, n: 12, coins: false });
+    return true;
   }
 
   // ---------------------------------------------------------------- 农田
@@ -376,7 +764,8 @@ export function createWorld(K, look, opts = {}) {
       scene.add(ambient.root);
       const sx = expanded ? EXPAND_SX : 1;
       const sz = expanded ? EXPAND_SZ : 1;
-      PET_HOUSE.set(3.85 * sx, 0, -0.85 * sz);
+      PET_HOUSE.set(3.25 * sx, 0, -0.15 * sz);
+      rebuildEditGrid(expanded);
       S.patrol = buildPatrol(dim, expanded);
       S.patrolT = 0;
     }
@@ -399,7 +788,11 @@ export function createWorld(K, look, opts = {}) {
       if (p.crop === 'mystery' || isMysteryCropId(p.crop)) hasMystery = true;
     });
     const d = state.decor || {};
-    setEstate(Number.isFinite(+state.level) ? +state.level : 1, d, state.decors, expanded, dim);
+    if (cur.editMode && state.visit) setEditMode(false);
+    cur.decorLayout = Array.isArray(state.decorLayout) ? state.decorLayout : null;
+    cur.fixedLayout = Array.isArray(state.fixedLayout) ? state.fixedLayout : null;
+    cur.obstacles = Array.isArray(state.obstacles) ? state.obstacles : [];
+    setEstate(Number.isFinite(+state.level) ? +state.level : 1, d, state.decors, expanded, dim, cur.decorLayout, cur.fixedLayout);
     if (Array.isArray(state.gallery)) {
       cur.gallery = state.gallery.slice(0, 24);
       cur.galOwner = String(state.galOwner || '我').slice(0, 8);
@@ -660,14 +1053,14 @@ export function createWorld(K, look, opts = {}) {
     } else {
       cur.revealGlow = 0;
     }
-    if (S.hover >= 0 && S.hover < nShow && !(plots[S.hover].st && plots[S.hover].st.locked)) {
+    if (!cur.editMode && S.hover >= 0 && S.hover < nShow && !(plots[S.hover].st && plots[S.hover].st.locked)) {
       const g = plots[S.hover].group;
       const rs = cur.dim >= 5 ? 0.92 : 1;
       ring.visible = true;
       ring.position.set(g.position.x, MOUND_TOP + 0.02 + plots[S.hover].lift, g.position.z);
       ring.scale.setScalar(rs);
     } else ring.visible = false;
-    const sel = st ? st.selected : -1;
+    const sel = !cur.editMode && st ? st.selected : -1;
     if (sel >= 0 && sel < nShow) {
       const g = plots[sel].group;
       const rs = cur.dim >= 5 ? 0.92 : 1;
@@ -675,6 +1068,9 @@ export function createWorld(K, look, opts = {}) {
       selRing.position.set(g.position.x, MOUND_TOP + 0.03 + plots[sel].lift, g.position.z);
       selRing.scale.setScalar(rs * (1 + Math.sin(t * 4) * 0.03));
     } else selRing.visible = false;
+    if (cur.editMode && editRingGroup.visible) {
+      editRingLineMat.opacity = 0.8 + Math.sin(t * 5.2) * 0.16;
+    }
 
     // 看家萌宠
     let pose;
@@ -783,6 +1179,8 @@ export function createWorld(K, look, opts = {}) {
   }
 
   function busy(t) {
+    if (cur.editMode) return true;
+    if (t < cur.eggUntil) return true;
     if (revealFx.active) return true;
     if (holo.active) return true;
     if (S.chase && t <= S.chase.tEnd + 0.1) return true;
@@ -797,6 +1195,15 @@ export function createWorld(K, look, opts = {}) {
     get revealGlow() { return cur.revealGlow || 0; },
     get grid() { return cur.dim || 4; },
     get expanded() { return !!cur.expanded; },
+    get editMode() { return !!cur.editMode; },
+    get movableCount() {
+      if (Array.isArray(cur.decorLayout)) return cur.decorLayout.filter(r => r && r.movable).length;
+      return decorEntries().size;
+    },
+    get selectedDecorId() { return edit.selectedId; },
+    setEditMode, pickDecor, pickWonder, setEditHover, selectDecor,
+    beginDragDecor, dragDecorToWorld, moveDecorToBase, endDragDecor,
+    rotateSelectedDecor, resetAllDecorsToDefault, collectDecorLayoutPayload, commitEditMode, triggerWonderEgg,
     sky() {
       const SS = cur.S;
       if (!SS) return ['#bfe6ff', '#effaff'];

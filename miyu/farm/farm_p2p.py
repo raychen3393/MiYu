@@ -386,6 +386,12 @@ class FarmP2PService:
         snap["pid"] = peer_id
         snap["nick"] = str(data.get("nick") or peer_nick)[:20]
         snap["received_at"] = now
+        if "decor_pos" in data:
+            peer_act = CFG.active_decor_set(
+                decor_active=data.get("decor_active") if "decor_active" in data else None,
+                decor_eq=data.get("decor_eq"),
+            )
+            snap["decor_pos"] = CFG.clean_decor_pos_map(data.get("decor_pos"), active=peer_act)
         with self._state_lock:
             self.snapshots[peer_id] = snap
             cur = self.peer_farms.setdefault(peer_id, {"pid": peer_id})

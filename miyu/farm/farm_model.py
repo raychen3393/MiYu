@@ -296,6 +296,8 @@ class FarmModel(SocialMixin, SeasonMixin):
         self.decor_owned: set[str] = set()
         self.decor_active: set[str] = set()        # 4.4.6：按件独立摆出/收起，互不顶替
         self.decor_equipped: dict[str, str] = {}   # 向旧版联机/存档保留的槽位兼容视图
+        self.decor_pos: dict[str, list] = {}       # 4.6.3：玩家自定义摆放坐标 {did: [bx, bz, deg]}
+        self._layout_adjust_notice: str = ""       # 换档/扩建冲突自动避让的一次性界面提示
         self.shop_limits: dict[str, dict] = {}
         self.prestige_level: int = 0
         self.achievements: dict[str, str] = {}
@@ -490,6 +492,16 @@ class FarmModel(SocialMixin, SeasonMixin):
             self.decor_owned |= cand
         self.decor_active = {x for x in cand if x in self.decor_owned}
         self._sync_legacy_decor_eq()
+        # 4.6.3：逐项校验自定义摆放坐标，非法/未拥有/越界条目安全丢弃回退默认
+        raw_dpos = CFG.clean_decor_pos_map(d.get("decor_pos"), owned=self.decor_owned)
+        is_exp = self.is_island_expanded()
+        sx_l = CFG.EXPAND_SX if is_exp else 1.0
+        sz_l = CFG.EXPAND_SZ if is_exp else 1.0
+        self.decor_pos = {}
+        for did, coords in raw_dpos.items():
+            r_item = float(CFG.DECOR_LAYOUT_SPECS[did]["r"])
+            if CFG.inside_island_world(coords[0] * sx_l, coords[1] * sz_l, r_item + 0.25, is_exp):
+                self.decor_pos[did] = coords
         if isinstance(d.get("shop_limits"), dict):
             self.shop_limits = dict(d["shop_limits"])
         self.prestige_level = max(0, int(d.get("prestige", 0) or 0))
@@ -619,6 +631,7 @@ class FarmModel(SocialMixin, SeasonMixin):
             "decor_owned": sorted(self.decor_owned),
             "decor_active": sorted(self.decor_active),
             "decor_eq": dict(self.decor_equipped),
+            "decor_pos": {k: list(v) for k, v in sorted(self.decor_pos.items())},
             "shop_limits": dict(self.shop_limits),
             "prestige": self.prestige_level,
             "ach": dict(self.achievements),
@@ -737,6 +750,8 @@ class FarmModel(SocialMixin, SeasonMixin):
             self.total_gold_spent += cost
             self.reclaimed_plots.add(exp_idx)
         expanded_now = exp_idx == CFG.LEGACY_MAX_PLOTS
+        if expanded_now:
+            self.reconcile_decor_layout("浮岛扩建")
         msg = (
             f"🏝️ 浮空岛扩建成功！已开垦第 {exp_idx + 1} 块农田，正式步入 5×5 大庄园！（-{cost:,} 💰）"
             if expanded_now else f"🌱 成功开垦第 {exp_idx + 1} 块农田！（-{cost:,} 💰）"
@@ -1192,6 +1207,7 @@ class FarmModel(SocialMixin, SeasonMixin):
         ups = 0
         if self.level >= CFG.FARM_MAX_LEVEL:
             return 0
+        old_tier = CFG.estate_tier_of(self.level)
         self.xp += gain
         while self.level < CFG.FARM_MAX_LEVEL:
             need = CFG.xp_for_next_level(self.level)
@@ -1202,6 +1218,8 @@ class FarmModel(SocialMixin, SeasonMixin):
             ups += 1
         if self.level >= CFG.FARM_MAX_LEVEL:
             self.xp = 0
+        if CFG.estate_tier_of(self.level) != old_tier:
+            self.reconcile_decor_layout("庄园升档")
         return ups
 
     def _record_codex(self, crop_id: str, form: str, *, now: float | None = None) -> dict:
@@ -1488,7 +1506,46 @@ class FarmModel(SocialMixin, SeasonMixin):
             return True, f"已收起「{spec['name']}」"
         self.decor_active.add(decor_id)
         self._sync_legacy_decor_eq()
+        self.reconcile_decor_layout("摆出装饰")
         return True, f"✨ 已在田园摆出「{spec['name']}」"
+
+    def set_decor_layout(self, pos_map: dict) -> tuple[bool, str]:
+        """4.6.3：保存玩家装修提交的自定义摆放方案（全量校验合法且零碰撞后落盘）。"""
+        is_exp = self.is_island_expanded()
+        dim = 5 if is_exp else 4
+        tier = CFG.estate_tier_of(self.level)
+        with self._op_lock:
+            ok, reason, cleaned = CFG.validate_decor_layout(
+                pos_map, owned=self.decor_owned, active=self.decor_active,
+                tier=tier, expanded=is_exp, dim=dim,
+            )
+            if not ok:
+                return False, f"⚠️ 无法保存布局：{reason}"
+            self.decor_pos = cleaned
+        return True, ("✨ 已恢复默认布局" if not cleaned else "✨ 已保存自定义庄园布局！")
+
+    def reconcile_decor_layout(self, reason: str = "") -> list[str]:
+        """换档、扩建或新摆出装饰导致自定义位冲突时，自动将冲突件挪到最近合法空位并记一次性提示。"""
+        if not self.decor_pos:
+            return []
+        is_exp = self.is_island_expanded()
+        dim = 5 if is_exp else 4
+        tier = CFG.estate_tier_of(self.level)
+        new_map, moved = CFG.resolve_layout_conflicts(
+            self.decor_pos, active=self.decor_active, tier=tier, expanded=is_exp, dim=dim,
+        )
+        if moved:
+            self.decor_pos = new_map
+            names = "、".join(CFG.FARM_DECOR_BY_ID.get(x, {}).get("name", x) for x in moved[:3])
+            more = f"等 {len(moved)} 件" if len(moved) > 3 else ""
+            prefix = f"{reason}后，" if reason else ""
+            self._layout_adjust_notice = f"🛠️ {prefix}「{names}」{more}已自动挪到附近空位避免重叠"
+        return moved
+
+    def pop_layout_adjust_notice(self) -> str:
+        msg = self._layout_adjust_notice
+        self._layout_adjust_notice = ""
+        return msg
 
     def prestige_box_cost(self) -> int:
         return min(80_000, int(round(18_000 * (1.15 ** min(self.prestige_level, 12)))))
