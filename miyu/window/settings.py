@@ -283,6 +283,8 @@ def build_specs(w) -> list[Spec]:
              set=w.show_merge_game, keys="小游戏 合成 大西瓜 萌宠"),
         Spec("pet", "宠物", "🌱 萌宠小农场", "2.5D 黏土实时种菜、租地、局域网偷菜、商店与每周赛季", action="打开…",
              set=w.show_farm_game, keys="小游戏 农场 种菜 偷菜 商店 赛季"),
+        Spec("pet", "宠物", "🌸 萌宠花园岛", "局域网多人同岛种花、帮浇水、采花粉杂交出新颜色和魔法植物", action="打开…",
+             set=w.open_garden, keys="小游戏 花园 种花 杂交 育种 授粉 多人 联机"),
         Spec("pet", "萌宠小农场", "3D 农场抗锯齿", "修改后重新打开农场生效（个别电脑闪烁时可改成 SMAA 或关闭）", "choice",
              get=lambda: w.fun.get("farm_aa") if w.fun.get("farm_aa") in ("auto", "smaa", "off") else "auto",
              set=lambda v: w.set_fun("farm_aa", v if v in ("auto", "smaa", "off") else "auto"),

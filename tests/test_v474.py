@@ -29,9 +29,9 @@ def _read(*parts: str) -> str:
 
 class V474LiarVisualAndLogicTests(unittest.TestCase):
     def test_version_and_changelog_474(self):
-        self.assertEqual(version.VERSION, "4.7.4")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.7.4")
-        notes = "\n".join(changelog.CHANGELOG[0][2])
+        self.assertGreaterEqual(tuple(int(x) for x in version.VERSION.split(".")), (4, 7, 4))
+        entry = next(e for e in changelog.CHANGELOG if e[0] == "4.7.4")
+        notes = "\n".join(entry[2])
         self.assertIn("恶魔牌", notes)
         self.assertIn("举白旗", notes)
         self.assertIn("小橘猫", notes)

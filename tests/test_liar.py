@@ -391,8 +391,8 @@ class WiringTests(unittest.TestCase):
         self.assertIn("open_liar", read("miyu", "window", "games.py"))
         self.assertIn("tests.test_liar", read("test.bat"))
         from miyu import changelog, version
-        self.assertEqual(version.VERSION, "4.7.4")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.7.4")
+        self.assertEqual(version.VERSION, "4.8.0")
+        self.assertEqual(changelog.CHANGELOG[0][0], version.VERSION)
         rules_src = read("miyu", "liar", "rules.py")
         self.assertNotIn("PySide6", rules_src)                                   # 规则层不依赖界面
         self.assertNotIn("PySide6", read("miyu", "liar", "client.py"))

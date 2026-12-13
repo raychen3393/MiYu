@@ -615,6 +615,8 @@ class ArcadeHubDialog(Dialog):
         party_row.addWidget(button("🦆 谁是坏鸭", "", lambda: self._open_after(self.win.open_duck), 102))
         party_row.addWidget(button("🕵 谁是卧底", "", lambda: self._open_after(self.win.open_spy), 102))
         party_row.addWidget(button("🍺 骗子酒馆", "", lambda: self._open_after(self.win.open_liar), 102))
+        if hasattr(self.win, "open_garden"):
+            party_row.addWidget(button("🌸 花园岛", "", lambda: self._open_after(self.win.open_garden), 96))
         party_row.addStretch(1)
         party_row.addWidget(button("关闭", "primary", self.accept, 78))
         lay.addLayout(party_row)

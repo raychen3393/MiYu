@@ -614,6 +614,7 @@ class GamesMixin:
         m.addAction("🎨  一起画", self.start_board)
         m.addAction("🎮  萌宠游乐厅(4 款小游戏 / 萌宠小农场)…", self.show_arcade_hub)
         m.addAction("🌱  萌宠小农场(实时种菜 / 巨型变异)…", self.show_farm_game)
+        m.addAction("🌸  萌宠花园岛(多人一起种花 / 杂交育种)…", self.open_garden)
         m.addAction("🏆  五子棋大厅(排行榜对战)…", lambda: self.open_gomoku())
         m.addAction("🦆  谁是坏鸭(多人推理)…", lambda: self.open_duck())
         m.addAction("🕵  谁是卧底(说一句话猜身份)…", lambda: self.open_spy())
@@ -661,6 +662,7 @@ class GamesMixin:
         party_tiles: list[tuple[str, str, str, object]] = [
             ("🎮", "萌宠游乐厅", "4款2.5D小游戏统一大厅", self.show_arcade_hub),
             ("🌱", "萌宠小农场", "实时养成种菜/巨型变异", self.show_farm_game),
+            ("🌸", "萌宠花园岛", "多人同岛种花/杂交育种", self.open_garden),
             ("🍉", "合成大萌宠", "3大道具 + COMBO倍率", self.show_merge_game),
             ("🏆", "五子棋大厅", "2.5D 立体棋盘对弈", lambda: self.open_gomoku()),
             ("🦆", "谁是坏鸭", "2.5D 潮玩跑图推理", lambda: self.open_duck()),

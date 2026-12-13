@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>萌宠花园岛</title>
+<style>
+/* 和「感谢花园」一样：白纸底，四周漂着几张白色小卡片，什么都不做圆角 */
+:root{
+  --paper:#ffffff; --panel:rgba(255,255,255,0.96); --ink:#2b2a27; --ink-2:#5d5a54; --clay:#d9623b; --moss:#4f6a33;
+  --rule:rgba(43,42,39,0.14); --wash:rgba(43,42,39,0.06);
+  --shadow:0 1px 0 rgba(43,42,39,0.05),0 6px 22px rgba(74,60,40,0.13);
+  --font:"PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Hiragino Sans GB","Noto Sans SC",system-ui,sans-serif;
+}
+*{box-sizing:border-box;border-radius:0;user-select:none;-webkit-user-select:none}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font:14px/1.45 var(--font);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+#stage{position:relative;width:100%;height:100%;overflow:hidden}
+#scene{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;cursor:grab;touch-action:none}
+#scene.pointing{cursor:pointer}
+#scene.dragging{cursor:grabbing}
+#tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.panel{background:var(--panel);box-shadow:var(--shadow)}
+
+/* 地图上的标签 */
+.tag{position:absolute;left:0;top:0;white-space:nowrap;will-change:transform}
+.tag.bed{display:flex;align-items:center;gap:7px;padding:5px 11px 6px;background:var(--panel);box-shadow:var(--shadow),inset 0 -3px 0 var(--c,var(--clay));font-size:13.5px}
+.tag.bed i{width:11px;height:11px;background:var(--c,var(--clay));display:block}
+.tag.bed b{font-weight:700}
+.tag.bed span{color:var(--ink-2);font-size:12.5px}
+.tag.bed em{font-style:normal;color:#c2416a;font-size:12.5px;font-weight:600}
+.tag.bed .off{color:#a19c93}
+.tag.pet{font-size:12px;font-weight:600;padding:1px 7px 2px;background:rgba(255,255,255,0.92);box-shadow:0 2px 8px rgba(74,60,40,0.16),inset 0 -2px 0 var(--c,var(--clay))}
+.tag.pet.me{background:var(--ink);color:#fff}
+.tag.bubble{font-size:22px;background:#fff;padding:2px 9px;box-shadow:var(--shadow)}
+.tag.pop{font-size:14px;font-weight:800;color:var(--moss);text-shadow:0 1px 0 #fff,0 0 6px #fff,0 0 2px #fff}
+.tag.pop.gold{color:#b7791f}
+.tag.pop.pink{color:#c2416a}
+
+/* 左上：标题卡 */
+#title{position:absolute;z-index:5;top:16px;left:16px;padding:12px 16px 12px;min-width:220px;max-width:340px}
+#title h1{margin:0;font-size:21px;line-height:1.15;font-weight:700;letter-spacing:-0.01em}
+#title .line{display:flex;align-items:center;gap:10px;margin-top:5px;font-size:13.5px;color:var(--ink-2)}
+#title .line b{color:var(--ink);font-weight:600}
+#title .exp{margin-top:8px;height:4px;background:var(--wash)}
+#title .exp i{display:block;height:100%;width:0;background:var(--moss)}
+#newbie{margin-top:7px;font-size:12.5px;color:var(--moss)}
+
+/* 右上：在岛上的人 */
+#here{position:absolute;z-index:5;top:16px;right:16px;display:flex;gap:4px}
+#here .peer{width:34px;height:34px;display:grid;place-items:center;font-weight:600;font-size:13px;color:#fff;background:var(--ink);box-shadow:inset 0 -3px 0 var(--c,var(--clay))}
+
+/* 底部工具栏 */
+#dock{position:absolute;z-index:5;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:4px;max-width:calc(100% - 140px)}
+.ib{all:unset;box-sizing:border-box;min-width:44px;height:44px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;color:var(--ink);white-space:nowrap;font-size:14px;transition:background .15s}
+.ib:hover{background:var(--wash)}
+.ib .ic{font-size:17px;line-height:1}
+.ib.on{background:var(--ink);color:#fff}
+.ib.dark{background:var(--ink);color:#fff;font-weight:600}
+.ib.dark:hover{background:#000}
+.sep{width:1px;height:24px;background:var(--rule);margin:0 4px}
+#seedBtn{min-width:150px;justify-content:flex-start;border:1px solid var(--rule);height:38px;margin-right:4px}
+
+/* 右下：缩放 */
+#zoom{position:absolute;z-index:5;right:16px;bottom:16px;display:flex;flex-direction:column;gap:2px;padding:4px}
+#zoom .ib{padding:0;width:44px;font-size:20px}
+
+/* 点格子的小菜单 */
+#ctx{position:absolute;z-index:8;min-width:230px;max-width:290px;padding:14px 16px 14px;display:none}
+#ctx h4{margin:0 0 3px;font-size:16px;font-weight:700}
+#ctx .sub{color:var(--ink-2);margin-bottom:12px;line-height:1.45;font-size:13px}
+#ctx .acts{display:flex;flex-direction:column;gap:6px}
+.btn{height:38px;padding:0 14px;border:1px solid var(--ink);cursor:pointer;white-space:nowrap;background:#fff;color:var(--ink);font-weight:600;font-size:13.5px;text-align:left;transition:background .15s}
+.btn:hover{background:var(--wash)}
+.btn.primary{background:var(--ink);color:#fff}
+.btn.primary:hover{background:#000}
+.btn.green{background:var(--moss);border-color:var(--moss);color:#fff}
+.btn.blue{background:#3f78a8;border-color:#3f78a8;color:#fff}
+.btn:disabled{opacity:.4;cursor:default}
+
+/* 右侧面板：商店 / 背包 / 图鉴 */
+#panel{position:absolute;z-index:9;right:16px;top:66px;bottom:176px;width:350px;display:none;flex-direction:column;overflow:hidden}
+#panel.show{display:flex}
+#panelHead{display:flex;align-items:center;gap:6px;padding:14px 12px 6px 16px}
+#panelHead b{font-size:18px;font-weight:700;flex:1}
+#panelClose{all:unset;cursor:pointer;width:32px;height:32px;display:grid;place-items:center;font-size:16px}
+#panelClose:hover{background:var(--wash)}
+.tabs{display:flex;gap:0;padding:0 16px;border-bottom:1px solid var(--rule)}
+.tab{all:unset;cursor:pointer;padding:9px 12px 8px;font-size:13.5px;color:var(--ink-2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab.on{color:var(--ink);font-weight:600;border-bottom-color:var(--ink)}
+#panelBody{flex:1;overflow:auto;padding:4px 16px 16px}
+.sec{font-size:12px;font-weight:600;color:var(--ink-2);margin:14px 0 6px;letter-spacing:.02em}
+.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--rule)}
+.row .ico{width:32px;height:32px;display:flex;align-items:center;justify-content:center;font-size:19px;background:var(--wash);flex-shrink:0}
+.row .tx{flex:1;min-width:0;font-size:13px;line-height:1.35}
+.row .tx b{font-size:13.5px;font-weight:600}
+.row .tx span{color:var(--ink-2)}
+.row .btn{height:30px;padding:0 10px;font-size:12.5px}
+.row.lock{opacity:.45}
+.row.sel{box-shadow:inset 3px 0 0 var(--clay);padding-left:8px}
+.dots{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.dot{width:15px;height:15px;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,0.15);cursor:pointer}
+.dot.on{box-shadow:0 0 0 2px var(--ink)}
+.dot.miss{opacity:.16;cursor:default}
+.empty{color:var(--ink-2);font-size:13px;padding:14px 0}
+
+#emoPop{position:absolute;z-index:9;left:50%;bottom:76px;transform:translateX(-50%);display:none;gap:2px;padding:4px}
+#emoPop.show{display:flex}
+#emoPop button{all:unset;cursor:pointer;width:42px;height:42px;display:grid;place-items:center;font-size:22px}
+#emoPop button:hover{background:var(--wash)}
+
+/* 提示：底部中间的白卡片（和感谢花园的说明卡一样） */
+#toasts{position:absolute;left:50%;bottom:78px;transform:translateX(-50%);z-index:10;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+.toast{padding:10px 16px;background:var(--panel);box-shadow:var(--shadow),inset 3px 0 0 var(--ink);font-size:14px;opacity:0;transform:translateY(6px);transition:opacity .2s,transform .2s;max-width:560px}
+.toast.show{opacity:1;transform:none}
+.toast.warn{box-shadow:var(--shadow),inset 3px 0 0 #a3261b}
+.toast.good{box-shadow:var(--shadow),inset 3px 0 0 var(--moss)}
+.toast.big{font-size:15px;font-weight:600;padding:13px 20px;box-shadow:var(--shadow),inset 3px 0 0 var(--clay)}
+
+#hint{position:absolute;left:16px;top:118px;z-index:4;font-size:12.5px;color:var(--ink-2);padding:10px 14px;line-height:1.55;pointer-events:none;max-width:300px}
+#hint b{color:var(--ink)}
+#paused{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(255,255,255,0.55);z-index:20;font-size:16px;font-weight:600}
+@media (max-width:980px){ .ib .lb{display:none} #hint{display:none} }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="scene" tabindex="0"></canvas>
+  <div id="tags"></div>
+
+  <div id="title" class="panel">
+    <h1>萌宠花园岛</h1>
+    <div class="line"><span><b id="lv">Lv.1</b></span><span>💧 <b id="dew">0</b> 花露</span><span id="clock">白天</span></div>
+    <div class="exp"><i id="expBar"></i></div>
+    <div id="newbie" style="display:none">🌱 新人加速中：前 3 天花长得快一半</div>
+  </div>
+
+  <div id="here"></div>
+
+  <div id="dock" class="panel">
+    <button class="ib" id="seedBtn" title="点自己的空地时种下的种子">🌱 选种子</button>
+    <button class="ib" id="btnShop" title="买种子、扩建花圃"><span class="ic">🛒</span><span class="lb">商店</span></button>
+    <button class="ib" id="btnBag" title="种子、花粉、花篮"><span class="ic">🎒</span><span class="lb">背包</span></button>
+    <button class="ib" id="btnCodex" title="收集了哪些花和颜色"><span class="ic">📖</span><span class="lb">图鉴</span></button>
+    <div class="sep"></div>
+    <button class="ib" id="btnEmo" title="冒个表情"><span class="ic">😀</span></button>
+    <button class="ib" id="btnHelp" title="玩法说明"><span class="ic">？</span></button>
+    <div class="sep"></div>
+    <button class="ib" id="btnWaterAll" title="给自己所有没浇过的花浇水"><span class="ic">💧</span><span class="lb">一键浇水</span></button>
+    <button class="ib dark" id="btnHarvestAll" title="收获所有开好的花"><span class="ic">🧺</span><span class="lb">一键收获</span></button>
+  </div>
+  <div id="emoPop" class="panel"></div>
+
+  <div id="zoom" class="panel">
+    <button class="ib" id="zoomIn" title="放大">＋</button>
+    <button class="ib" id="zoomOut" title="缩小">－</button>
+    <button class="ib" id="btnView" title="看整座岛">⤢</button>
+  </div>
+
+  <div id="ctx" class="panel"><h4 id="ctxTitle"></h4><div class="sub" id="ctxSub"></div><div class="acts" id="ctxActs"></div></div>
+
+  <div id="panel" class="panel">
+    <div id="panelHead"><b id="panelTitle">商店</b><button id="panelClose" title="关闭">✕</button></div>
+    <div class="tabs" id="panelTabs"></div>
+    <div id="panelBody"></div>
+  </div>
+
+  <div id="toasts"></div>
+  <div id="hint" class="panel"><b>WASD / 方向键</b>走路，点地面走过去，拖动看别处<br><b>点花圃格子</b>种花、浇水、收获<br>去好友的花圃帮浇水、采花粉，回来给自己的花授粉，杂交出新颜色和魔法植物</div>
+  <div id="paused">已暂停</div>
+</div>
+<script src="garden3d.bundle.js"></script>
+</body>
+</html>

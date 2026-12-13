@@ -74,6 +74,10 @@ EVENTS = {
     **{name: (True, "peer+name", "_ev_farm") for name in (
         "farm_pres", "farm_snap_req", "farm_snap_resp", "farm_steal_req", "farm_steal_resp",
         "farm_water_req", "farm_water_resp", "farm_news", "farm_coop_push")},
+    # 萌宠花园岛(garden.py,4.8),点对点私聊加密,去中心化:谁的花圃谁的电脑裁判
+    **{name: (True, "peer+name", "_ev_garden") for name in (
+        "gd_pres", "gd_pos", "gd_emo", "gd_snap_req", "gd_snap", "gd_water_req", "gd_water_resp",
+        "gd_pollen_req", "gd_pollen_resp")},
     # 游乐厅 3.0 通用局域网多榜、回放同步与同种对决/竞速(arcade_net.py),带 pv=1 版本号,点对点私聊加密
     **{name: (True, "peer+name", "_ev_arcade") for name in (
         "ac_lb_sub", "ac_lb_req", "ac_lb_sync", "mg_duel_snap", "mg_duel_ice", "cl_race_pos")},

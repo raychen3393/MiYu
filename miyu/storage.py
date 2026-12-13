@@ -29,6 +29,7 @@ BG_FILE = "b.bin"                 # 自定义聊天背景图
 GAMES_FILE = "g.bin"              # 五子棋:对局记录(大家互相同步的)、人机练习战绩、没下完的对局
 FARM_FILE = "farm.bin"            # 萌宠小农场存档(DPAPI + 可选启动密码加密)
 ARCADE_FILE = "arcade.bin"        # 游乐厅 3.0 多榜成绩与确定性回放存档(DPAPI + 可选启动密码加密)
+GARDEN_FILE = "garden.bin"        # 4.8 萌宠花园岛存档(DPAPI + 可选启动密码加密)
 FAV_IMAGE_MAX = 8 * 1024 * 1024
 VERSION = 1
 HISTORY_PER_CONV = 200            # 每个会话最多保存最近 200 条
@@ -136,7 +137,7 @@ class AccountStore:
     def set_password(self, password: str | None) -> None:
         """设置 / 修改 / 去掉启动密码,并自动将已有的收藏、背景图、战绩等文件用新密钥重加密落盘。"""
         existing: list[tuple[str, object]] = []
-        for name in (ACCOUNT_FILE, FAVS_FILE, BG_FILE, GAMES_FILE, FARM_FILE, ARCADE_FILE, HISTORY_FILE):
+        for name in (ACCOUNT_FILE, FAVS_FILE, BG_FILE, GAMES_FILE, FARM_FILE, ARCADE_FILE, GARDEN_FILE, HISTORY_FILE):
             if os.path.exists(self._path(name)):
                 try:
                     val = self._read(name)
@@ -310,6 +311,17 @@ class AccountStore:
             return {}
         return d if isinstance(d, dict) else {}
 
+    # ---- 4.8 萌宠花园岛(DPAPI + 可选启动密码加密,独立文件便于防抖落盘)
+    def save_garden(self, d: dict) -> bool:
+        return self._write(GARDEN_FILE, dict(d))
+
+    def load_garden(self) -> dict:
+        try:
+            d = self._read(GARDEN_FILE)
+        except Locked:
+            return {}
+        return d if isinstance(d, dict) else {}
+
     # ---- 自定义背景图等二进制小文件(同样 DPAPI + 启动密码加密)
     def save_blob(self, name: str, data: bytes | None) -> bool:
         if not data:
@@ -347,8 +359,8 @@ class AccountStore:
     # ---- 注销
     def wipe(self, stickers: bool = False) -> None:
         for name in (ACCOUNT_FILE, ACCOUNT_BACKUP, HISTORY_FILE, FAVS_FILE, BG_FILE, GAMES_FILE, FARM_FILE, ARCADE_FILE,
-                     ACCOUNT_FILE + ".tmp", HISTORY_FILE + ".tmp", FAVS_FILE + ".tmp",
-                     BG_FILE + ".tmp", GAMES_FILE + ".tmp", FARM_FILE + ".tmp", ARCADE_FILE + ".tmp",
+                     GARDEN_FILE, ACCOUNT_FILE + ".tmp", HISTORY_FILE + ".tmp", FAVS_FILE + ".tmp",
+                     BG_FILE + ".tmp", GAMES_FILE + ".tmp", FARM_FILE + ".tmp", ARCADE_FILE + ".tmp", GARDEN_FILE + ".tmp",
                      HISTORY_FILE + V1_BACKUP):
             p = self._path(name)
             if os.path.exists(p):

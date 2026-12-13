@@ -1453,6 +1453,7 @@ class PetLifeMixin:
         ci_tag = "  🔴 可签到" if can_checkin(g) else ""
         m.addAction("🎮  萌宠游乐厅（全部 4 款含农场）…", self.show_arcade_hub)
         m.addAction("🌱  萌宠小农场（实时种菜/偷菜）…", self.show_farm_game)
+        m.addAction("🌸  萌宠花园岛（多人一起种花/杂交育种）…", self.open_garden)
         m.addAction(f"🎁  每日签到与萌宠通行证…{ci_tag}", self.show_pet_pass)
         m.addAction("🍉  合成大萌宠（含道具/连击）…", self.show_merge_game)
         m.addAction("🐟  接零食大作战（黄金雨版）…", self.show_snack_game)

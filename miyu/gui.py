@@ -53,6 +53,7 @@ from .window.liar import LiarMixin
 from .window.enter import EnterMixin
 from .window.events import EventsMixin
 from .window.farm import FarmMixin
+from .window.garden import GardenMixin
 from .window.favorites import FavoritesMixin
 from .window.files import FilesMixin
 from .window.games import GamesMixin
@@ -96,10 +97,10 @@ STICKER_GIF_MAX = 2 * 1024 * 1024     # 动图表情包最大 2MB(太大的动�
 
 class MainWindow(EventsMixin, SecurityMixin, ChatMixin, FavoritesMixin, FilesMixin, GamesMixin, PetMixin, PetLifeMixin,
                  LookMixin, StyleMixin, UxMixin, RecordsMixin, SystemMixin, SettingsMixin, GomokuMixin, ThrowsMixin,
-                 PetRankMixin, DuckMixin, SpyMixin, LiarMixin, EnterMixin, FarmMixin, ArcadeNetMixin, QMainWindow):
+                 PetRankMixin, DuckMixin, SpyMixin, LiarMixin, EnterMixin, FarmMixin, GardenMixin, ArcadeNetMixin, QMainWindow):
     # 各功能模块(window/ 文件夹)的钩子按这个顺序调用,见 window/__init__.py
     TOPICS = ("security", "chat", "files", "games", "pet", "petlife", "look", "style", "ux", "records", "system",
-              "gomoku", "throws", "petrank", "duck", "spy", "liar", "enter", "farm", "arcade")
+              "gomoku", "throws", "petrank", "duck", "spy", "liar", "enter", "farm", "garden", "arcade")
 
     def _hooks(self, kind: str, *args) -> list:
         """调用每个功能模块的 _<kind>_<模块> 钩子(没有就跳过),返回结果列表。"""
