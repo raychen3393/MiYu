@@ -30,18 +30,33 @@ export function phaseName(h) {
 }
 
 // 关键帧：天顶 / 中天 / 地平线 / 雾色 / 主光 / 半球光 / 轮廓补光 / 路灯 / 星空 / 曝光 / 泛光 / IBL 强度
+// 4.6.4 画面底子：每个关键帧再带一组调色（lift 暗部提亮 / sat 饱和 / con 幂次反差 / warm 亮部 / cool 暗部）
+// 和泛光半径 brad。去灰去奶白：夜里 lift = 0、暖金亮部 + 深蓝暗部；白天只轻修。
+// 夜里轮廓补光 rim 改成冷青蓝、加强并压低到画面左后方（见 update()），让轮廓从夜色里跳出来。
+// 夜里去掉 lift 后，阴影只剩半球光补光：半球光天空色提亮成偏蓝的 #6a86d8、强度 0.9，
+// 让暗部是「深蓝」而不是死黑（4.6.3 的暗部主要靠线性 0.05 的 lift 撑着，所以发灰）。
+const NIGHT = {
+  top: '#060b24', mid: '#101c4a', hor: '#1b2f62', fog: '#111c3a', key: ['#a8c0ff', 0.78], hemi: ['#6a86d8', '#1c2226', 0.9],
+  rim: ['#8cc8ff', 0.85], lamp: 1, star: 1, exp: 1.08, bloom: 0.58, brad: 0.82, env: 0.7,
+  lift: 0, sat: 1.08, con: 1.05, warm: [1.06, 0.99, 0.9], cool: [0.86, 0.93, 1.12],
+};
+const DAY_GRADE = { lift: 0.006, sat: 1.07, con: 1.05, warm: [1.05, 1.0, 0.93], cool: [0.93, 0.97, 1.06] };
+const GLOW_GRADE = { lift: 0.004, sat: 1.1, con: 1.05, warm: [1.09, 1.0, 0.9], cool: [0.97, 0.93, 1.05] };
 const K = [
-  { h: 0,    top: '#070c22', mid: '#121e46', hor: '#1d305e', fog: '#131e38', key: ['#9fb8ff', 0.7],  hemi: ['#485fa2', '#232a24', 0.56], rim: ['#6680d0', 0.3],  lamp: 1,    star: 1,    exp: 1.02, bloom: 0.52, env: 0.68 },
-  { h: 4.8,  top: '#101840', mid: '#2a2e64', hor: '#503f6e', fog: '#2b2a50', key: ['#b0a4f8', 0.6],  hemi: ['#4e5490', '#292622', 0.52], rim: ['#8272c0', 0.28], lamp: 1,    star: 0.78, exp: 1.0,  bloom: 0.48, env: 0.65 },
-  { h: 6.1,  top: '#3256a4', mid: '#9872a4', hor: '#f59c66', fog: '#d89b7e', key: ['#ffae70', 1.48], hemi: ['#b0bce8', '#807458', 0.72], rim: ['#7ea8ee', 0.32], lamp: 0.28, star: 0.04, exp: 0.94, bloom: 0.36, env: 0.9 },
-  { h: 7.8,  top: '#347ad4', mid: '#74b5ee', hor: '#cde6fa', fog: '#c6dff2', key: ['#ffeed2', 2.02], hemi: ['#badbff', '#7a985c', 0.74], rim: ['#96c6f8', 0.24], lamp: 0,    star: 0,    exp: 0.9,  bloom: 0.16, env: 0.95 },
-  { h: 12.0, top: '#2b70cc', mid: '#6aaeea', hor: '#c4e1f8', fog: '#c0dbf0', key: ['#fff5e2', 2.12], hemi: ['#c0dfff', '#7c9b5c', 0.76], rim: ['#9cc9f8', 0.22], lamp: 0,    star: 0,    exp: 0.88, bloom: 0.14, env: 0.98 },
-  { h: 16.3, top: '#3572be', mid: '#88addc', hor: '#f6cb94', fog: '#dec7aa', key: ['#ffd092', 1.98], hemi: ['#bdd2f4', '#8a865c', 0.74], rim: ['#8bb2f0', 0.28], lamp: 0,    star: 0,    exp: 0.92, bloom: 0.24, env: 0.96 },
-  { h: 18.0, top: '#26347c', mid: '#9c4e74', hor: '#f57642', fog: '#cb7a5e', key: ['#ff8848', 1.64], hemi: ['#a48ac8', '#6e5444', 0.68], rim: ['#727ed0', 0.38], lamp: 0.68, star: 0.03, exp: 0.96, bloom: 0.42, env: 0.94 },
-  { h: 19.3, top: '#151d50', mid: '#423670', hor: '#a45474', fog: '#443a60', key: ['#bd96f8', 0.82], hemi: ['#6068a6', '#363032', 0.58], rim: ['#7482cc', 0.34], lamp: 1,    star: 0.52, exp: 1.0,  bloom: 0.48, env: 0.74 },
-  { h: 21.0, top: '#070c22', mid: '#121e46', hor: '#1d305e', fog: '#131e38', key: ['#9fb8ff', 0.7],  hemi: ['#485fa2', '#232a24', 0.56], rim: ['#6680d0', 0.3],  lamp: 1,    star: 1,    exp: 1.02, bloom: 0.52, env: 0.68 },
-  { h: 24.0, top: '#070c22', mid: '#121e46', hor: '#1d305e', fog: '#131e38', key: ['#9fb8ff', 0.7],  hemi: ['#485fa2', '#232a24', 0.56], rim: ['#6680d0', 0.3],  lamp: 1,    star: 1,    exp: 1.02, bloom: 0.52, env: 0.68 },
+  { h: 0, ...NIGHT },
+  { h: 4.8,  top: '#0e1742', mid: '#272c66', hor: '#4c3d70', fog: '#272850', key: ['#b0a4f8', 0.66], hemi: ['#6070b4', '#232224', 0.78], rim: ['#8aa8f0', 0.6],  lamp: 1,    star: 0.78, exp: 1.04, bloom: 0.52, brad: 0.78, env: 0.66, lift: 0, sat: 1.06, con: 1.04, warm: [1.05, 0.99, 0.92], cool: [0.9, 0.94, 1.1] },
+  { h: 6.1,  top: '#3256a4', mid: '#9872a4', hor: '#f59c66', fog: '#d89b7e', key: ['#ffae70', 1.52], hemi: ['#b0bce8', '#7a6e54', 0.66], rim: ['#7ea8ee', 0.34], lamp: 0.28, star: 0.04, exp: 0.95, bloom: 0.36, brad: 0.7,  env: 0.9,  ...GLOW_GRADE },
+  { h: 7.8,  top: '#347ad4', mid: '#74b5ee', hor: '#cde6fa', fog: '#c6dff2', key: ['#ffecc8', 2.06], hemi: ['#badbff', '#74925a', 0.67], rim: ['#96c6f8', 0.24], lamp: 0,    star: 0,    exp: 0.9,  bloom: 0.16, brad: 0.6,  env: 0.95, ...DAY_GRADE },
+  { h: 12.0, top: '#2b70cc', mid: '#6aaeea', hor: '#c4e1f8', fog: '#c0dbf0', key: ['#fff2da', 2.16], hemi: ['#c0dfff', '#76955a', 0.68], rim: ['#9cc9f8', 0.22], lamp: 0,    star: 0,    exp: 0.88, bloom: 0.14, brad: 0.6,  env: 0.98, ...DAY_GRADE },
+  { h: 16.3, top: '#3572be', mid: '#88addc', hor: '#f6cb94', fog: '#dec7aa', key: ['#ffcc88', 2.02], hemi: ['#bdd2f4', '#84805a', 0.66], rim: ['#8bb2f0', 0.28], lamp: 0,    star: 0,    exp: 0.92, bloom: 0.24, brad: 0.62, env: 0.96, ...DAY_GRADE },
+  { h: 18.0, top: '#26347c', mid: '#9c4e74', hor: '#f57642', fog: '#cb7a5e', key: ['#ff8848', 1.68], hemi: ['#a48ac8', '#664e42', 0.62], rim: ['#7a8ce0', 0.46], lamp: 0.68, star: 0.03, exp: 0.97, bloom: 0.44, brad: 0.72, env: 0.94, ...GLOW_GRADE },
+  { h: 19.3, top: '#121b50', mid: '#3a3272', hor: '#9a5076', fog: '#36325e', key: ['#bd96f8', 0.86], hemi: ['#6a78c0', '#2a2830', 0.78], rim: ['#86b4f4', 0.7],  lamp: 1,    star: 0.52, exp: 1.05, bloom: 0.54, brad: 0.8,  env: 0.74, lift: 0.002, sat: 1.07, con: 1.05, warm: [1.07, 0.99, 0.9], cool: [0.88, 0.93, 1.11] },
+  { h: 21.0, ...NIGHT },
+  { h: 24.0, ...NIGHT },
 ];
+// 夜里轮廓补光的方向：画面左后方、低仰角（镜头方位角 = CAM_AZIMUTH × 0.8，见 embed.js），
+// 只照亮物体朝向画面左侧的边缘，不会把正面再打亮一层。
+const NIGHT_RIM_POS = [-15.5, 4.2, -2.5];
 
 const _a = new THREE.Color();
 const _b = new THREE.Color();
@@ -73,7 +88,13 @@ export function sample(h) {
     star: n(A.star, B.star),
     exp: n(A.exp, B.exp),
     bloom: n(A.bloom, B.bloom),
+    brad: n(A.brad, B.brad),
     env: n(A.env, B.env),
+    lift: n(A.lift, B.lift),
+    sat: n(A.sat, B.sat),
+    con: n(A.con, B.con),
+    warm: [0, 1, 2].map(i => n(A.warm[i], B.warm[i])),
+    cool: [0, 1, 2].map(i => n(A.cool[i], B.cool[i])),
   };
 }
 
@@ -171,7 +192,7 @@ const STAR_FS = `
     gl_FragColor = vec4(vColor, core * vAlpha);
   }`;
 
-export function createSky(scene, K3, { high = true } = {}) {
+export function createSky(scene, K3, { high = true, shadowRes = 0 } = {}) {
   const root = new THREE.Group();
   scene.add(root);
 
@@ -282,7 +303,8 @@ export function createSky(scene, K3, { high = true } = {}) {
   // 主光（太阳/月亮）
   const key = new THREE.DirectionalLight(0xffffff, 2.5);
   key.castShadow = true;
-  key.shadow.mapSize.set(high ? 2048 : 1024, high ? 2048 : 1024);
+  const shRes = shadowRes > 0 ? shadowRes : (high ? 2048 : 1024);   // 画质「中」传 1024
+  key.shadow.mapSize.set(shRes, shRes);
   const sc = key.shadow.camera;
   sc.left = -12; sc.right = 12; sc.top = 12; sc.bottom = -12; sc.near = 1; sc.far = 65;
   key.shadow.bias = -0.00045;
@@ -300,8 +322,9 @@ export function createSky(scene, K3, { high = true } = {}) {
   rim.position.set(-14, 9, -12);
   scene.add(rim);
 
-  // 远景大气雾：28 米以内农场本体 0 雾气保持通透清晰，28 米以外平滑渐入空气透视
-  scene.fog = new THREE.Fog(0xc0dbf0, 28, 122);
+  // 远景大气雾：农场本体 0 雾气保持通透清晰，远处平滑渐入空气透视。
+  // 4.6.4：起雾距离 28 → 32，5×5 大浮岛拉到最远（约 28 米）时后半岛也不再蒙一层雾。
+  scene.fog = new THREE.Fog(0xc0dbf0, 32, 122);
 
   const lampHooks = [];
   const sunDir = new THREE.Vector3();
@@ -330,7 +353,13 @@ export function createSky(scene, K3, { high = true } = {}) {
     hemi.groundColor.setHex(S.hemiGround);
     hemi.intensity = S.hemiI;
 
-    rim.position.set(-L.x * 16, 8.5, -L.z * 16);
+    // 白天：轮廓补光在主光对面；夜里平滑转到画面左后方低仰角（冷青蓝月光描边）
+    const nk = S.star;
+    rim.position.set(
+      -L.x * 16 * (1 - nk) + NIGHT_RIM_POS[0] * nk,
+      8.5 * (1 - nk) + NIGHT_RIM_POS[1] * nk,
+      -L.z * 16 * (1 - nk) + NIGHT_RIM_POS[2] * nk,
+    );
     rim.color.setHex(S.rimCol);
     rim.intensity = S.rimI;
 
@@ -374,15 +403,18 @@ export function createSky(scene, K3, { high = true } = {}) {
       if (look.applyEnv) look.applyEnv(scene, pickEnvMode(h), S.env);
       if (look.renderer) look.renderer.toneMappingExposure = S.exp;
       if (look.setGrade) {
+        // 4.6.4：调色全部来自关键帧平滑插值（不再按时段硬切），夜里亮部暖金、暗部深蓝
         const isSunset = (h >= 5.3 && h < 7.3) || (h >= 16.8 && h < 19.6);
-        const warm = isSunset ? [1.09, 1.0, 0.9] : S.star > 0.5 ? [0.98, 1.0, 1.04] : [1.04, 1.0, 0.94];
-        const cool = isSunset ? [0.97, 0.93, 1.05] : S.star > 0.5 ? [0.9, 0.96, 1.1] : [0.94, 0.98, 1.05];
-        look.setGrade({
+        const g = {
           bloomStrength: S.bloom * 0.85,
+          bloomRadius: S.brad,
           vignette: 0.16 + 0.11 * S.star + (isSunset ? 0.04 : 0),
-          warm,
-          cool,
-        });
+          warm: S.warm,
+          cool: S.cool,
+        };
+        // 暗部提亮 / 饱和 / 反差只接管软陶风（预览工作台里的其它画风保持各自的固定调色）
+        if (look.clay) Object.assign(g, { lift: S.lift, sat: S.sat, contrast: S.con });
+        look.setGrade(g);
       }
     }
     return S;

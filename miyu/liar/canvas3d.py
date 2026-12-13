@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import os
 import sys
 
@@ -22,7 +23,9 @@ LOG_FMT_ROULETTE = {
     "trust": lambda c, e: f"👌 {c.nick(e.get('by'))} 选择相信",
     "liar": lambda c, e: f"🚨 {c.nick(e.get('by'))}：骗子！",
     "reveal": lambda c, e: ("🃏 翻开：" + " ".join(R.CARD_NAME.get(x, "?") for x in e.get("cards") or [])
-                            + (" → 有假牌" if e.get("lie") else " → 全是真的")),
+                            + (" → 😈 恶魔牌！其他人都要开枪" if e.get("devil")
+                               else (" → 有假牌" if e.get("lie") else " → 全是真的"))),
+    "aim": lambda c, e: f"🔫 {c.nick(e.get('by'))} 扣下第 {e.get('n')} 枪……",
     "drink": lambda c, e: (f"🔫 {c.nick(e.get('by'))} 扣下第 {e.get('n')} 枪："
                            + ("💥 砰！中弹出局！" if e.get("chili") else "咔哒，空弹")),
     "auto": lambda c, e: f"⏳ {c.nick(e.get('by'))} 超时托管",
@@ -76,6 +79,9 @@ def parse_liar_bridge(raw: str) -> dict | None:
     t = d.get("t")
     if t in ("ready", "lost", "liar", "quit"):
         return {"t": t}
+    if t == "bgm":
+        on = d.get("on")
+        return {"t": "bgm", "on": on} if type(on) is bool else None
     if t == "error":
         return {"t": "error", "msg": str(d.get("msg") or "error")[:200]}
     if t == "play":
@@ -90,18 +96,28 @@ def parse_liar_bridge(raw: str) -> dict | None:
         if type(e) is int and 0 <= e < len(R.EMOTES):
             return {"t": "emote", "e": e}
         return None
+    if t == "lastword":                                     # 4.7.3 遗言
+        w = d.get("w")
+        if type(w) is int and 0 <= w < len(R.LAST_WORDS):
+            return {"t": "lastword", "w": w}
+        return None
     return None
 
 
-def liar_scene_state(c, now: float, *, muted: bool = False) -> dict:
-    """从 LiarClient 构造发给 3D 酒馆网页的脱敏画面状态（严禁泄露他人暗牌）。"""
+def liar_scene_state(c, now: float, *, muted: bool = False, bgm: bool = False) -> dict:
+    """从 LiarClient 构造发给 3D 酒馆网页的脱敏画面状态（严禁泄露他人暗牌）。
+    4.7.0：枪响之前，中弹的人照样显示为活着、记录里只写「扣下第 n 枪……」，枪响后才揭晓。"""
     me = c.me
-    alive = me in c.alive
-    my_turn = c.phase == "play" and c.turn == me and alive
+    shown_alive = c.shown_alive(now)
+    shown_drunk = c.shown_drunk(now)
+    alive = me in shown_alive
+    my_turn = c.phase == "play" and c.turn == me and me in c.alive
     has_cards = bool(c.hand)
 
-    if not alive and c.phase != "over":
-        hint = "你已中弹出局，观战看大家继续吹牛…"
+    if c.watch and c.phase != "over":
+        hint = f"👀 正在观战（看不到任何人的手牌）· {c.nick(c.turn)} 出牌中…" if c.phase == "play" else "👀 正在观战…"
+    elif not alive and c.phase != "over":
+        hint = "你已中弹出局，变成小幽灵继续看大家吹牛…"
     elif c.phase == "play":
         if my_turn:
             if not has_cards:
@@ -131,11 +147,12 @@ def liar_scene_state(c, now: float, *, muted: bool = False) -> dict:
         seats.append({
             "id": pid,
             "nick": c.nick(pid),
-            "alive": pid in c.alive,
+            "alive": pid in shown_alive,
             "gone": pid in c.gone,
             "cards": int(c.cards.get(pid, 0)),
-            "drunk": int(c.drunk.get(pid, 0)),
+            "drunk": int(shown_drunk.get(pid, 0)),
             "pet": pet if isinstance(pet, dict) else {},
+            "bot": pid in c.bots,
         })
 
     rev = None
@@ -149,19 +166,28 @@ def liar_scene_state(c, now: float, *, muted: bool = False) -> dict:
             "lie": bool(c.rev.get("lie")),
             "loser": c.rev.get("loser"),
             "t": c.rev.get("t") or c.table,
+            "devil": bool(c.rev.get("devil")),
+            "losersNick": [c.nick(p) for p in (c.rev.get("losers") or []) if isinstance(p, str)][:R.MAX_PLAYERS],
         }
 
     drink = None
     if isinstance(c.drink, dict):
+        # 4.7.3 ds = 淘汰动作(0~6 普通,7 稀有礼花),ss = 空枪庆祝动作;每台电脑按同样的局号 / 轮数 / id 算,看到的一样
+        shots = [{"who": x["who"], "whoNick": c.nick(x["who"]), "n": x["n"], "chili": x["chili"], "at": x["at"],
+                  "ds": R.death_style(c.gid, c.round, x["who"]), "ss": R.survive_style(c.gid, c.round, x["who"], x["n"])}
+                 for x in c.shots()]
         drink = {
             "who": c.drink.get("who"),
             "whoNick": c.nick(c.drink.get("who")),
             "n": int(c.drink.get("n") or 1),
             "chili": bool(c.drink.get("chili")),
+            "shots": shots,
+            # 已经过了多久(只给第一次看到这次开枪的网页对齐用):前 1 秒恒为 0、之后按 0.5 秒一档,避免局面每帧都变
+            "el": 0.0 if c.drink_elapsed(now) < 1.0 else math.floor(c.drink_elapsed(now) * 2) / 2,
         }
 
     logs = []
-    for e in (c.log or [])[-40:]:
+    for e in (c.shown_log(now) or [])[-40:]:
         kind = e.get("k")
         if kind == "round":
             logs.append({"kind": "round", "text": f"—— 第 {e.get('r')} 轮 · 桌牌 {R.CARD_NAME.get(e.get('t'), e.get('t'))} ——"})
@@ -172,6 +198,8 @@ def liar_scene_state(c, now: float, *, muted: bool = False) -> dict:
                 pass
 
     total = {"play": c.s.get("think", 30), "reveal": R.REVEAL_SECS, "drink": R.DRINK_SECS}.get(c.phase, 1)
+    reacts = [{"n": x["n"], "e": x["e"], "nick": str(x.get("nick") or "")[:12]} for x in c.reacts
+              if 0 <= x["e"] < len(R.EMOTES)]
     return {
         "gid": c.gid,
         "v": c.version,
@@ -180,7 +208,8 @@ def liar_scene_state(c, now: float, *, muted: bool = False) -> dict:
         "phase": c.phase,
         "round": c.round,
         "table": c.table,
-        "left": round(c.phase_left(now), 1),
+        # 4.7.0：倒计时只按整秒变化（网页自己平滑插值），局面 JSON 一秒最多变一次，不再每 0.1 秒整页重排
+        "left": int(math.ceil(c.phase_left(now))),
         "total": total,
         "turn": c.turn,
         "last": dict(c.last) if isinstance(c.last, dict) else None,
@@ -193,8 +222,32 @@ def liar_scene_state(c, now: float, *, muted: bool = False) -> dict:
         "logCount": len(c.log or []),
         "hint": hint,
         "emotes": list(R.EMOTES),
+        "emoteN": int(getattr(c, "emote_n", len(R.EMOTES))),   # 4.7.2:房主认几个表情(旧房主 6 个)
+        "gt": bool(getattr(c, "guarantee", False)),
         "muted": bool(muted),
+        "bgm": bool(bgm),
+        "watch": bool(c.watch),
+        "wn": int(c.watchers),
+        "wr": reacts,
+        "devil": bool(c.devil),
+        # 4.7.3 遗言:全桌大字幕;lwCan = 我现在能留遗言(被打中出局、枪已经响过、还没留过)
+        "lw": [{"n": x["n"], "by": x["by"], "nick": c.nick(x["by"]), "text": R.LAST_WORDS[x["w"]]}
+               for x in getattr(c, "lastwords", [])][-6:],
+        "lwLines": list(R.LAST_WORDS),
+        "lwCan": bool(c.can_lastword(now)) if hasattr(c, "can_lastword") else False,
+        "shotAt": R.SHOT_AT,
+        "shotGap": R.SHOT_GAP,
     }
+
+
+def get_liar_compat(win=None) -> bool:
+    """4.7.0「画面兼容模式」:个别电脑(尤其部分 N 卡驱动)整屏闪烁时打开,关掉多重采样、泛光和软阴影。"""
+    fun = getattr(win, "fun", None)
+    return isinstance(fun, dict) and fun.get("liar_compat") is True
+
+
+def liar_query(aa: str, compat: bool) -> str:
+    return f"aa={aa}&compat=1" if compat else f"aa={aa}"
 
 
 _WE_CACHE = None
@@ -272,8 +325,10 @@ def create_liar_3d_stage(win, parent=None):
         play_requested = Signal(list)
         liar_requested = Signal()
         emote_requested = Signal(int)
+        lastword_requested = Signal(int)
         quit_requested = Signal()
         fell_back = Signal(str)
+        bgm_toggled = Signal(bool)
 
         def __init__(self, host_win, p=None) -> None:
             super().__init__(p)
@@ -298,7 +353,7 @@ def create_liar_3d_stage(win, parent=None):
                 home_path = os.path.join(liar3d_dir(), "index.html")
                 url = we["QUrl"].fromLocalFile(home_path)
                 if hasattr(url, "setQuery"):
-                    url.setQuery(f"aa={get_farm_aa(host_win)}")
+                    url.setQuery(liar_query(get_farm_aa(host_win), get_liar_compat(host_win)))
                 view = we["View"](self)
                 page = we["Page"](we["profile"], self._on_bridge, home_path, view)
                 view.setPage(page)
@@ -340,8 +395,12 @@ def create_liar_3d_stage(win, parent=None):
                 self.liar_requested.emit()
             elif t == "emote":
                 self.emote_requested.emit(msg["e"])
+            elif t == "lastword":
+                self.lastword_requested.emit(msg["w"])
             elif t == "quit":
                 self.quit_requested.emit()
+            elif t == "bgm":
+                self.bgm_toggled.emit(bool(msg["on"]))
 
         def _fail(self, reason: str) -> None:
             if self._failed:

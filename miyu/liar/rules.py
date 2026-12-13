@@ -11,6 +11,8 @@
         4) 翻开后只要有一张既不是桌牌也不是大王,出牌的人输;全是真的,喊骗子的人输;
         5) 输的人喝下一杯,喝到辣椒就出局。然后重新洗牌开新一轮。
 胜负  最后一个没出局的人获胜。
+恶魔牌(4.7.0 房间选项,规则版本 rv=3) 每轮发牌后把其中一个人的一张牌换成「恶魔牌」。恶魔牌照样算假牌;
+      但出了恶魔牌被喊骗子时,出牌的人不用开枪,桌上其他还活着的人轮流各扣一枪。
 边界  手里没牌的人轮到时只能喊骗子(所以每轮一定会结束);思考超时就托管:有上一手就相信并随机出 1 张,没牌就喊骗子。
 防作弊  开局时房主公布「洗牌种子」的指纹(sha256),结束时公开种子。每一轮的牌、桌牌、每人的辣椒在第几杯
       都由种子算出来,大家的软件在结算时自动核对:房主中途改牌会被发现。
@@ -23,32 +25,94 @@ import os
 import random
 from collections import Counter
 
-K, Q, A, T, JOKER = "K", "Q", "A", "T", "J"
-RULE_VERSION = 2                                         # 2 = 26 张(4.6.2 起);1 = 旧的 20 张
+K, Q, A, T, JOKER, DEVIL = "K", "Q", "A", "T", "J", "D"
+RULE_VERSION = 5                                         # 5 = 5~6 人局 35 张(4.7.3);4 = 保底发牌(4.7.2);3 = 恶魔牌(4.7.0);2 = 26 张(4.6.2 起);1 = 旧的 20 张
+BASE_RULE_VERSION = 2                                    # 普通房间仍按 rv=2 发开局信息:4.6.2~4.6.5 照常同桌、照常核对
 RANKS = (K, Q, A, T)
 DECK = (K,) * 6 + (Q,) * 6 + (A,) * 6 + (T,) * 6 + (JOKER,) * 2
+# 4.7.3:5~6 人的局用 35 张(各 8 张 + 3 张王,发掉 30 张剩 5 张);桌牌 + 王占整副牌的比例和 26 张时差不多(31%)
+BIG_DECK = (K,) * 8 + (Q,) * 8 + (A,) * 8 + (T,) * 8 + (JOKER,) * 3
+BASE_SEATS = 4                                           # 26 张牌堆最多 4 人;再多就换 BIG_DECK
 LEGACY_RANKS = (K, Q, A)
 LEGACY_DECK = (K,) * 6 + (Q,) * 6 + (A,) * 6 + (JOKER,) * 2
-CARD_ORDER = {K: 0, Q: 1, A: 2, T: 3, JOKER: 4}
-CARD_NAME = {K: "K", Q: "Q", A: "A", T: "10", JOKER: "王"}
+CARD_ORDER = {K: 0, Q: 1, A: 2, T: 3, JOKER: 4, DEVIL: 5}
+CARD_NAME = {K: "K", Q: "Q", A: "A", T: "10", JOKER: "王", DEVIL: "恶魔"}
 HAND = 5
 CUPS = 6
 MAX_PLAY = 3
-MIN_PLAYERS, MAX_PLAYERS = 2, 4
+MIN_PLAYERS, MAX_PLAYERS = 2, 6
 THINK_CHOICES = (20, 30, 45)
 DEFAULTS = {"think": 30}
 REVEAL_SECS = 3.6
-DRINK_SECS = 3.6
-EMOTES = ("😏 我从不骗人", "🤨 你确定?", "😂 哈哈哈", "😰 好紧张", "🍺 干杯!", "👀 我看穿你了")
+# 4.7.0 开枪悬念:扣扳机后第 SHOT_AT 秒才响枪(心跳 + 慢推镜头),在这之前所有画面都不透露是不是中弹;
+# 恶魔牌一次要好几个人开枪时,后面的人每隔 SHOT_GAP 秒依次扣一枪。
+SHOT_AT = 2.5
+SHOT_GAP = 2.2
+DRINK_SECS = SHOT_AT + 1.6
+EMOTES = ("😏 我从不骗人", "🤨 你确定?", "😂 哈哈哈", "😰 好紧张", "🍺 干杯!", "👀 我看穿你了",
+          # 4.7.2 新增 10 个(房主是旧版本时只能用前 6 个,见 LEGACY_EMOTES)
+          "🙏 放我一马", "😎 稳如老狗", "🤫 嘘……", "😭 我太难了", "🔫 来啊开枪!", "👏 漂亮!",
+          "🥶 手在抖", "🤡 我是小丑", "💀 我完了", "🤝 合作愉快")
+LEGACY_EMOTES = 6                                        # 4.7.1 及以前的房主只认前 6 个
+# 4.7.3 遗言:被淘汰的人可以选一句,大字幕显示给全桌(每局每人一次)
+LAST_WORDS = ("😤 我会回来的!", "🤥 你们都是骗子!", "🥲 告诉我妈我爱她", "🙅 这把不算!",
+              "🍺 替我喝完这杯", "👋 我先走一步了", "😈 做鬼也不放过你们", "🤡 下辈子还当骗子")
+DEATH_STYLES = 8                                         # 4.7.3 淘汰动作:0~6 普通,7 是稀有的礼花(约 5%)
+RARE_DEATH = 7
+SURVIVE_STYLES = 4                                       # 4.7.3 空枪庆祝:擦汗 / 比耶 / 亲一下枪 / 瘫椅背喘气
 EMOTE_GAP = 1.2
 LOG_MAX = 400
 
 
 def clean_settings(d) -> dict:
+    """房间设置。恶魔牌 / 保底发牌只有打开时才出现 "devil": True / "gt": True(关着时和 4.6.x 的设置一模一样)。"""
     out = dict(DEFAULTS)
     if isinstance(d, dict) and d.get("think") in THINK_CHOICES and type(d.get("think")) is int:
         out["think"] = d["think"]
+    if isinstance(d, dict) and d.get("devil") is True:
+        out["devil"] = True
+    if isinstance(d, dict) and d.get("gt") is True:
+        out["gt"] = True
     return out
+
+
+def rule_version_for(settings, players: int = 0) -> int:
+    """这局需要的最低规则版本:5~6 人 5,保底发牌房间 4,恶魔牌房间 3,其它 2。"""
+    if players > BASE_SEATS:
+        return 5
+    s = clean_settings(settings)
+    if s.get("gt"):
+        return 4
+    return 3 if s.get("devil") else BASE_RULE_VERSION
+
+
+def version_text(rv: int) -> str:
+    """这个规则版本最低要哪个密语版本(提示文字用)。"""
+    return {5: "4.7.3", 4: "4.7.2", 3: "4.7.0"}.get(rv, "4.6.2")
+
+
+def deck_for(big: bool) -> tuple:
+    return BIG_DECK if big else DECK
+
+
+def _hash_int(*parts) -> int:
+    return int(hashlib.sha256("|".join(str(p) for p in parts).encode()).hexdigest()[:12], 16)
+
+
+def death_style(gid: str, rd: int, pid: str) -> int:
+    """4.7.3 这个人这一轮被淘汰时用哪个动作(大家按同样的局号 / 轮数 / id 算,看到的是同一个;约 5% 是稀有礼花)。"""
+    v = _hash_int("death", gid, rd, pid)
+    return RARE_DEATH if v % 100 < 5 else (v // 100) % RARE_DEATH
+
+
+def survive_style(gid: str, rd: int, pid: str, n: int) -> int:
+    """4.7.3 空枪活下来时的庆祝动作。"""
+    return _hash_int("survive", gid, rd, pid, n) % SURVIVE_STYLES
+
+
+def drink_secs(shooters: int) -> float:
+    """一次开枪惩罚的演出时长(恶魔牌时好几个人依次开枪)。"""
+    return DRINK_SECS + max(0, int(shooters) - 1) * SHOT_GAP
 
 
 # ---------------------------------------------------------------- 由种子决定的一切(客户端结算时用来核对)
@@ -66,13 +130,57 @@ def sort_hand(cards) -> list[str]:
     return sorted(cards, key=lambda c: CARD_ORDER.get(c, 9))
 
 
-def deal_round(seed_hex: str, rd: int, order: list[str], rv: int = RULE_VERSION) -> tuple[dict[str, list[str]], str]:
-    """第 rd 轮:按 order(本轮还活着的人,座位顺序)发牌,并翻出桌牌。rv=1 是 4.6.0/4.6.1 的旧牌堆。"""
+def deal_round(seed_hex: str, rd: int, order: list[str], rv: int = RULE_VERSION,
+               devil: bool = False, guarantee: bool = False, big: bool = False) -> tuple[dict[str, list[str]], str]:
+    """第 rd 轮:按 order(本轮还活着的人,座位顺序)发牌,并翻出桌牌。rv=1 是 4.6.0/4.6.1 的旧牌堆。
+    devil=True(且 rv>=3)时,再用单独的随机序列把某个人的一张牌换成恶魔牌:普通牌和桌牌与不开恶魔牌时完全一样。
+    guarantee=True(且 rv>=4,4.7.2 保底发牌)时,最后再保证每人至少有 1 张桌牌或王(见 _guarantee)。
+    big=True(且 rv>=5,4.7.3 开局时 5~6 人)时整局都用 35 张的 BIG_DECK(后面人少了也不换)。"""
     rng = _rng(seed_hex, "deal", rd)
-    deck = list(DECK if rv >= 2 else LEGACY_DECK)
+    deck = list(BIG_DECK if big and rv >= 5 else DECK if rv >= 2 else LEGACY_DECK)
     rng.shuffle(deck)
+    n = len(order[:MAX_PLAYERS])
     hands = {pid: sort_hand(deck[i * HAND:(i + 1) * HAND]) for i, pid in enumerate(order[:MAX_PLAYERS])}
-    return hands, rng.choice(RANKS if rv >= 2 else LEGACY_RANKS)
+    table = rng.choice(RANKS if rv >= 2 else LEGACY_RANKS)
+    if devil and rv >= 3 and hands:
+        drng = _rng(seed_hex, "devil", rd)
+        holder = drng.choice(list(hands))
+        h = list(hands[holder])
+        h[drng.randrange(len(h))] = DEVIL
+        hands[holder] = sort_hand(h)
+    if guarantee and rv >= 4 and hands:
+        _guarantee(hands, deck[n * HAND:], table, _rng(seed_hex, "guarantee", rd))
+    return hands, table
+
+
+def _good(c: str, table: str) -> bool:
+    return c == table or c == JOKER
+
+
+def _guarantee(hands: dict[str, list[str]], rest: list[str], table: str, grng: random.Random) -> None:
+    """4.7.2 保底发牌:谁手里一张桌牌和王都没有,就用没发出去的牌里第一张桌牌 / 王换掉他一张牌;
+    没发出去的牌里也没有了,就从手里有 2 张以上的人那里换一张过来(给他换回一张普通牌)。恶魔牌不会被换走。"""
+    rest = list(rest)
+    for pid in list(hands):
+        h = list(hands[pid])
+        if any(_good(c, table) for c in h):
+            continue
+        swap = [i for i, c in enumerate(h) if c != DEVIL]
+        if not swap:
+            continue
+        k = swap[grng.randrange(len(swap))]
+        j = next((i for i, c in enumerate(rest) if _good(c, table)), None)
+        if j is not None:
+            h[k], rest[j] = rest[j], h[k]
+        else:
+            donor = next((q for q in hands if q != pid and sum(_good(c, table) for c in hands[q]) >= 2), None)
+            if donor is None:
+                continue
+            d = list(hands[donor])
+            gi = next(i for i, c in enumerate(d) if _good(c, table))
+            h[k], d[gi] = d[gi], h[k]
+            hands[donor] = sort_hand(d)
+        hands[pid] = sort_hand(h)
 
 
 def chili_cup(seed_hex: str, pid: str) -> int:
@@ -85,7 +193,35 @@ def first_starter(seed_hex: str, n: int) -> int:
 
 
 def is_lie(cards, table: str) -> bool:
-    return any(c != table and c != JOKER for c in cards)
+    return any(c != table and c != JOKER for c in cards)        # 恶魔牌也算假牌
+
+
+STAT_KEYS = ("lies", "bluffs", "caught", "calls_ok", "calls_bad", "pulls", "dodges", "devils", "funny")
+
+
+def awards_from_stats(stats: dict, seats: list[str]) -> list[dict]:
+    """4.7.0 结算颁奖:由房主结算时公开的每人统计算出来(并列就都给)。
+    🦊 最佳骗子(骗过去最多) 👁 火眼金睛(喊对最多) 🤡 冤种(喊错最多) 🍀 命硬(空枪最多) 😈 恶魔之手(恶魔牌坑到人)
+    💀 最搞笑出局(4.7.3:抽到稀有的礼花淘汰动作)。"""
+    defs = (("bluffs", "🦊", "最佳骗子", "骗过去 {n} 次"), ("calls_ok", "👁", "火眼金睛", "喊对 {n} 次"),
+            ("calls_bad", "🤡", "冤种", "喊错 {n} 次"), ("dodges", "🍀", "命硬", "空枪 {n} 次"),
+            ("devils", "😈", "恶魔之手", "恶魔牌坑到 {n} 次"), ("funny", "💀", "最搞笑出局", "被礼花炸出局"))
+    out = []
+    if not isinstance(stats, dict):
+        return out
+    for key, ico, title, fmt in defs:
+        vals = {}
+        for pid in seats:
+            st = stats.get(pid)
+            v = st.get(key) if isinstance(st, dict) else None
+            if type(v) is int and v > 0:
+                vals[pid] = v
+        if not vals:
+            continue
+        best = max(vals.values())
+        out.append({"k": key, "ico": ico, "title": title, "text": fmt.format(n=best),
+                    "who": [p for p in seats if vals.get(p) == best]})
+    return out
 
 
 def is_sub_multiset(part, whole) -> bool:
@@ -99,6 +235,12 @@ class Game:
         if not (MIN_PLAYERS <= len(roster) <= MAX_PLAYERS):
             raise ValueError("人数不对")
         self.s = clean_settings(settings)
+        self.devil = bool(self.s.get("devil"))
+        self.guarantee = bool(self.s.get("gt"))
+        self.big = len(roster) > BASE_SEATS                     # 4.7.3:开局时 5~6 人,整局用 35 张
+        self.rv = rule_version_for(self.s, len(roster))
+        self.lastwords: list[dict] = []                         # 4.7.3 遗言 [{"by", "w", "n"}]
+        self._lw_n = 0
         raw = seed if seed is not None else int.from_bytes(os.urandom(16), "big")
         self.seed_hex = "%032x" % (int(raw) & ((1 << 128) - 1))
         self.gid = "%012x" % _rng(self.seed_hex, "gid").getrandbits(48)
@@ -106,11 +248,13 @@ class Game:
         self.seats = [r["id"] for r in roster]           # 座位顺序 = 进房间的顺序 = 出牌顺序
         self.nick = {r["id"]: str(r.get("nick", "?"))[:20] for r in roster}
         self.pets = {r["id"]: r["pet"] for r in roster if isinstance(r.get("pet"), dict)}
+        self.bots = {r["id"] for r in roster if r.get("bot")}          # 4.7.0 人机座位(房主替它们出手)
         self.alive = set(self.seats)
         self.left: set[str] = set()
         self.out: list[dict] = []                         # [{id, r, why: chili / left}]
         self.drunk = {pid: 0 for pid in self.seats}
         self.chili = {pid: chili_cup(self.seed_hex, pid) for pid in self.seats}
+        self.stats = {pid: {k: 0 for k in STAT_KEYS} for pid in self.seats}     # 4.7.0 结算颁奖用
         self.hands: dict[str, list[str]] = {}
         self.table = ""
         self.round = 0
@@ -159,7 +303,8 @@ class Game:
     def new_round(self, now: float, starter: str) -> None:
         self.round += 1
         order = [p for p in self.seats if p in self.alive]
-        self.hands, self.table = deal_round(self.seed_hex, self.round, order)
+        self.hands, self.table = deal_round(self.seed_hex, self.round, order, self.rv, self.devil, self.guarantee,
+                                            self.big)
         self.last_play = None
         self.reveal = None
         self.drink = None
@@ -190,27 +335,45 @@ class Game:
         self.new_round(now, loser if loser in self.alive else (self.next_alive(loser) or loser))
 
     def _after_reveal(self, now: float) -> None:
-        loser = (self.reveal or {}).get("loser")
-        if loser not in self.alive:                      # 翻牌的时候输的人跑了:不用喝了
+        rev = self.reveal or {}
+        loser = rev.get("loser")
+        losers = rev.get("losers") if isinstance(rev.get("losers"), list) else [loser]
+        shots = []
+        for who in losers:
+            if who not in self.alive:                    # 翻牌的时候输的人跑了:不用开枪了
+                continue
+            self.drunk[who] += 1
+            n = self.drunk[who]
+            chili = n >= self.chili[who]
+            self.stats[who]["pulls"] += 1
+            if chili:
+                self.alive.discard(who)
+                self.out.append({"id": who, "r": self.round, "why": "chili"})
+                if death_style(self.gid, self.round, who) == RARE_DEATH:
+                    self.stats[who]["funny"] += 1            # 4.7.3 稀有礼花淘汰 → 💀 最搞笑出局
+            else:
+                self.stats[who]["dodges"] += 1
+            shots.append({"who": who, "n": n, "chili": chili})
+            self._log({"k": "drink", "r": self.round, "by": who, "n": n, "chili": chili})
+        if not shots:
             self._next_round_or_finish(now, loser or self.seats[0])
             return
-        self.drunk[loser] += 1
-        n = self.drunk[loser]
-        chili = n >= self.chili[loser]
-        if chili:
-            self.alive.discard(loser)
-            self.out.append({"id": loser, "r": self.round, "why": "chili"})
-        self.drink = {"who": loser, "n": n, "chili": chili}
-        self._log({"k": "drink", "r": self.round, "by": loser, "n": n, "chili": chili})
+        self.drink = dict(shots[0])
+        if len(shots) > 1:
+            self.drink["multi"] = shots                  # 4.7.0 恶魔牌:好几个人依次开枪(旧客户端只看第一个)
         self.phase = "drink"
-        self.phase_end = now + DRINK_SECS
+        self.phase_end = now + drink_secs(len(shots))
         self.bump()
 
     # ---------------------------------------------------------------- 操作
     def act(self, pid: str, a: str, data: dict, now: float) -> str | None:
-        if pid not in self.seats or pid in self.left or self.over:
+        if pid not in self.seats or pid in self.left:
             return "不在游戏中"
         data = data if isinstance(data, dict) else {}
+        if a == "lastword":                              # 4.7.3 遗言:结束以后(最后一枪)也能留
+            return self._lastword(pid, data.get("w"))
+        if self.over:
+            return "不在游戏中"
         if a == "play":
             return self._play(pid, data.get("c"), now)
         if a == "liar":
@@ -232,6 +395,11 @@ class Game:
         cards = [hand[i] for i in sorted(pick)]
         if self.last_play is not None:
             self._log({"k": "trust", "r": self.round, "by": pid})
+            prev = self.last_play
+            if is_lie(prev["cards"], self.table) and prev["by"] in self.stats:
+                self.stats[prev["by"]]["bluffs"] += 1          # 骗过去了:下一个人信了
+        if is_lie(cards, self.table):
+            self.stats[pid]["lies"] += 1
         self.hands[pid] = [c for i, c in enumerate(hand) if i not in pick]
         self.last_play = {"by": pid, "cards": cards}
         self._log({"k": "play", "r": self.round, "by": pid, "n": len(cards)})
@@ -245,15 +413,47 @@ class Game:
         if lp is None:
             return "这轮还没人出牌"
         lie = is_lie(lp["cards"], self.table)
+        devil = DEVIL in lp["cards"]
         loser = lp["by"] if lie else pid
+        losers = None
+        if devil:                                          # 恶魔牌:出牌的人没事,其他活着的人从喊骗子的人起依次开枪
+            n = len(self.seats)
+            k = self.seats.index(pid)
+            losers = [q for q in (self.seats[(k + i) % n] for i in range(n)) if q in self.alive and q != lp["by"]]
+            loser = losers[0] if losers else lp["by"]
+            self.stats[lp["by"]]["devils"] += 1
+            self.stats[pid]["calls_bad"] += 1
+        elif lie:
+            self.stats[pid]["calls_ok"] += 1
+            self.stats[lp["by"]]["caught"] += 1
+        else:
+            self.stats[pid]["calls_bad"] += 1
         self.reveal = {"by": lp["by"], "caller": pid, "cards": list(lp["cards"]), "lie": lie, "loser": loser,
                        "t": self.table}
+        rev_log = {"k": "reveal", "r": self.round, "by": lp["by"], "cards": list(lp["cards"]), "lie": lie,
+                   "loser": loser}
+        if losers is not None:
+            self.reveal["devil"] = True
+            self.reveal["losers"] = list(losers)
+            rev_log["devil"] = True
+            rev_log["losers"] = list(losers)
         self._log({"k": "liar", "r": self.round, "by": pid})
-        self._log({"k": "reveal", "r": self.round, "by": lp["by"], "cards": list(lp["cards"]), "lie": lie,
-                   "loser": loser})
+        self._log(rev_log)
         self.turn = None
         self.phase = "reveal"
         self.phase_end = now + REVEAL_SECS
+        self.bump()
+        return None
+
+    def _lastword(self, pid: str, w) -> str | None:
+        if type(w) is not int or not 0 <= w < len(LAST_WORDS):
+            return "没有这句遗言"
+        if not any(o.get("id") == pid and o.get("why") == "chili" for o in self.out):
+            return "还没出局"
+        if any(x["by"] == pid for x in self.lastwords):
+            return "遗言只能留一次"
+        self._lw_n += 1
+        self.lastwords.append({"by": pid, "w": w, "n": self._lw_n})
         self.bump()
         return None
 
@@ -317,8 +517,9 @@ class Game:
 
     # ---------------------------------------------------------------- 发给每个人的画面
     def start_info_for(self, pid: str) -> dict:
-        return {"gid": self.gid, "s": self.s, "commit": self.commit, "rv": RULE_VERSION,
-                "roster": [{"id": p, "nick": self.nick[p], "pet": self.pets.get(p) or {}} for p in self.seats]}
+        return {"gid": self.gid, "s": self.s, "commit": self.commit, "rv": self.rv, "ne": len(EMOTES), "lw": 1,
+                "roster": [{"id": p, "nick": self.nick[p], "pet": self.pets.get(p) or {}, **({"bot": True} if p in self.bots else {})}
+                           for p in self.seats]}
 
     def state_for(self, pid: str, now: float) -> dict:
         st = {
@@ -331,11 +532,14 @@ class Game:
             "hand": list(self.hands.get(pid) or []),
             "log": self.log[-60:], "emo": list(self.emo), "out": list(self.out),
         }
+        if self.lastwords:
+            st["lw"] = list(self.lastwords)
         if self.phase in ("reveal", "drink") and self.reveal is not None:
             st["rev"] = dict(self.reveal)
         if self.phase == "drink" and self.drink is not None:
             st["drink"] = dict(self.drink)
         if self.over:
             st["over"] = {"win": self.winner, "why": self.win_reason, "seed": self.seed_hex,
-                          "chili": dict(self.chili), "drunk": dict(self.drunk)}
+                          "chili": dict(self.chili), "drunk": dict(self.drunk),
+                          "stats": {p: dict(v) for p, v in self.stats.items()}}
         return st

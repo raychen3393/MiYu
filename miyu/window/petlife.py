@@ -1442,6 +1442,12 @@ class PetLifeMixin:
             else:
                 show.addAction(f"🔒 {name}  ·  签到/通行证解锁").setEnabled(False)
         m.addMenu(show)
+        ttl = make_menu(m)                               # 4.7.2 佩戴称号(成就墙 / 农场赛季 / 骗子酒馆)
+        cur_t = self.current_title_text() if hasattr(self, "current_title_text") else ""
+        ttl.setTitle("🏷  佩戴称号" + (f"  ·  「{cur_t}」" if cur_t else ""))
+        if hasattr(self, "fill_title_menu"):
+            self.fill_title_menu(ttl)
+        m.addMenu(ttl)
         m.addSeparator()
         from ..petpass import can_checkin
         ci_tag = "  🔴 可签到" if can_checkin(g) else ""

@@ -931,6 +931,7 @@ export function buildLantern(K, reg, { light: withLight = true } = {}) {
   h.position.set(0, 1.14, 0);
   reg.haloNight(h, 0, 0.55);
   g.add(h);
+  g.add(K.contactShadow(0.26, 0.26));   // 4.6.4：路灯底座贴地柔影
   g.userData.billboards = [h];
   return g;
 }

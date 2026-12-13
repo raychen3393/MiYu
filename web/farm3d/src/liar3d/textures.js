@@ -182,6 +182,7 @@ const CARD_STYLE = {
   A: { label: 'A', sub: 'ACE', col: '#0c855e', accent: '#38d9a9', glyph: '♠' },
   T: { label: '10', sub: 'TEN', col: '#6741d9', accent: '#9775fa', glyph: '♣' },
   J: { label: '王', sub: 'JOKER', col: '#d97706', accent: '#ffd43b', glyph: '★' },
+  D: { label: '恶魔', sub: 'DEVIL', col: '#ff4d4f', accent: '#c92a2a', glyph: '♆' },   // 4.7.0 恶魔牌
 };
 
 const cardCache = new Map();
@@ -237,6 +238,42 @@ export function getCardTexture(rank, { bad = false } = {}) {
     g.beginPath();
     g.arc(w / 2, h / 2, 13, 0, Math.PI * 2);
     g.fill();
+  } else if (rank === 'D') {
+    // 4.7.0 恶魔牌：焦黑底 + 血红描边 + 一对小恶魔角 + 三叉戟
+    const bg = g.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, h * 0.7);
+    bg.addColorStop(0, '#3a0b10');
+    bg.addColorStop(1, '#0d0405');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#ff4d4f';
+    g.lineWidth = 8;
+    g.strokeRect(10, 10, w - 20, h - 20);
+    g.strokeStyle = 'rgba(255,77,79,0.35)';
+    g.lineWidth = 2;
+    g.strokeRect(22, 22, w - 44, h - 44);
+    g.fillStyle = '#ff4d4f';
+    for (const sx of [-1, 1]) {                     // 小恶魔角
+      g.beginPath();
+      g.moveTo(w / 2 + sx * 30, h / 2 - 70);
+      g.quadraticCurveTo(w / 2 + sx * 62, h / 2 - 112, w / 2 + sx * 48, h / 2 - 132);
+      g.quadraticCurveTo(w / 2 + sx * 46, h / 2 - 96, w / 2 + sx * 14, h / 2 - 76);
+      g.closePath();
+      g.fill();
+    }
+    g.font = '900 96px "Microsoft YaHei", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('♆', w / 2, h / 2 - 8);
+    g.font = '900 40px "Microsoft YaHei", sans-serif';
+    g.fillText('恶 魔', w / 2, h / 2 + 76);
+    g.font = '800 18px "Microsoft YaHei", sans-serif';
+    g.fillStyle = 'rgba(255,200,200,0.7)';
+    g.fillText('DEVIL', w / 2, h / 2 + 112);
+    g.textAlign = 'left';
+    g.textBaseline = 'top';
+    g.font = '900 26px "Microsoft YaHei", sans-serif';
+    g.fillStyle = '#ff4d4f';
+    g.fillText('♆', 26, 24);
   } else {
     const st = CARD_STYLE[rank] || CARD_STYLE.K;
     // 做旧象牙羊皮纸卡面

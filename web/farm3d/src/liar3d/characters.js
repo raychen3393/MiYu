@@ -1,6 +1,7 @@
 // 萌宠骗子酒馆 3D · 拟人酷飒酒馆动物角色（7 物种 + 毛色/瞳色/饰品）+ 3D 金属 6 发左轮 + 第一人称玩家双手
 import * as THREE from 'three';
 import { getCardTexture, makeSoftGlowTexture, makeFurTextures, makeFabricTextures } from './textures.js';
+import { applyFx, resetFx } from './fx.js';
 
 const SPECIES_PRESET = {
   shiba:   { fur: 0xc97d3c, muzzle: 0xf0d5b5, outfit: 0x201d22, shirt: 0x161418, chain: true,  ears: 'pointed', snout: 'long',  bulk: 1.04 },
@@ -182,6 +183,7 @@ export function buildAnthroCharacter(pet = {}) {
   const goldM = makeMat(0xe5b84b, 0.25, 0.88);
 
   const root = new THREE.Group();
+  root.rotation.order = 'YXZ';                       // 4.7.3：先按座位转向，再在自己的方向上往后翻（连人带椅后翻）
 
   // 木椅靠背（角色背后可见轮廓）
   const chairBack = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.76, 0.07), chairM);
@@ -498,12 +500,20 @@ export function buildAnthroCharacter(pet = {}) {
   faceAnchor.position.set(0, 1.48, 0.12);
   root.add(faceAnchor);
 
+  const snoutLen = preset.snout === 'beak' ? 0.16
+    : preset.snout === 'long' ? 0.21
+    : preset.snout === 'sharp' ? 0.20
+    : preset.snout === 'boxy' ? 0.17 : 0.125;
+  const hasHat = wear.some(w => w.includes('hat') || w.includes('beret') || w.includes('helmet'));
+  const hasShades = wear.some(w => w.includes('shade') || w.includes('glass') || w.includes('goggle'));
+
   root.userData = {
     bodyRig, head, jaw, eyes, brows, ears, leftArm, leftFore, rightArm, rightFore,
-    handCards, revolver, tagAnchor, faceAnchor, bulk: bk,
+    handCards, revolver, tagAnchor, faceAnchor, bulk: bk, snoutLen, hasHat, hasShades,
     // 动画内部平滑态
     lookYaw: 0, lookPitch: 0, slump: 0, playPulse: 0, accusePulse: 0,
     rouletteMode: 'none', rouletteT: 0, alive: true,
+    ghost: false, ghostK: 0, flinch: 0,
     seed: Math.random() * 20,
   };
   return root;
@@ -594,37 +604,84 @@ const _eIdleFore = new THREE.Euler(0.08, 0.12, 0);
 const _eIdleGun = new THREE.Euler(-0.08, 0.22, 0);
 
 /** 逐帧驱动某位对手角色的呼吸、眨眼、盯人转头、出牌、喊骗子、左轮轮盘演出与中弹出局倒地 */
+/** 4.7.0 幽灵模式：出局的人变成半透明的小幽灵继续观战（一次性把材质换成半透明冷蓝色） */
+export function setGhost(char, on) {
+  const ud = char.userData;
+  if (!!on === ud.ghost) return;
+  ud.ghost = !!on;
+  char.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (on) {
+      if (!o.userData.solidMat) o.userData.solidMat = o.material;
+      const gm = mats.map((m) => {
+        const c = m.clone();
+        c.transparent = true;
+        c.opacity = 0.38;
+        c.depthWrite = false;
+        if (c.color) c.color.lerp(new THREE.Color(0xbfe4ff), 0.55);
+        if ('emissive' in c && c.emissive) { c.emissive.setHex(0x5fa8d8); c.emissiveIntensity = 0.35; }
+        return c;
+      });
+      o.material = Array.isArray(o.material) ? gm : gm[0];
+      o.castShadow = false;
+    } else if (o.userData.solidMat) {
+      o.material = o.userData.solidMat;
+      o.castShadow = true;
+    }
+  });
+  ud.revolver.visible = !on;
+  ud.handCards.visible = !on;
+  resetFx(char);                                     // 4.7.3：收起淘汰动作的道具，幽灵坐直
+}
+
 export function animateCharacter(char, t, dt, {
   isTurn = false,
   alive = true,
   lookTargetWorld = null,
-  rouletteState = null, // null | { elapsed, bang, phase: 'aim' | 'fire' }
+  rouletteState = null, // null | { elapsed, bang, fireAt }
+  watchShot = null,     // 4.7.0 别人在扣扳机：{ elapsed, bang, fireAt }（旁观者往后缩、枪响时一哆嗦）
 } = {}) {
   const ud = char.userData;
   const s = ud.seed;
   ud.alive = alive;
+  const fireAt = rouletteState ? (rouletteState.fireAt || 1.95) : 1.95;
 
-  // 1. 出局倒地插值
-  const wantSlump = alive ? 0 : 1;
+  // 1. 出局倒地插值（幽灵：先倒下，再慢慢飘起来坐直）
+  const wantSlump = (alive || ud.ghost) ? 0 : 1;
   ud.slump += (wantSlump - ud.slump) * Math.min(1, dt * 6.5);
+  ud.ghostK += ((ud.ghost ? 1 : 0) - ud.ghostK) * Math.min(1, dt * 1.6);
   const sl = ud.slump;
+  const gk = ud.ghostK;
+
+  // 旁观者反应：扣扳机前往后缩，枪响那一下哆嗦
+  let flinchGoal = 0;
+  if (watchShot && alive && !ud.ghost) {
+    const el = watchShot.elapsed;
+    const fa = watchShot.fireAt || 2.5;
+    if (el > 0.5 && el < fa) flinchGoal = 0.6 + 0.4 * Math.min(1, (el - 0.5) / Math.max(0.1, fa - 0.5));
+    if (el >= fa && el < fa + 0.35 && watchShot.bang) flinchGoal = 1.6;
+  }
+  ud.flinch += (flinchGoal - ud.flinch) * Math.min(1, dt * 9);
+  const fl = ud.flinch;
 
   // 2. 呼吸与轮到时的前倾压迫
   const breath = Math.sin(t * 2.1 + s) * 0.016 * (1 - sl);
   const turnLean = (isTurn && alive && !rouletteState) ? 0.11 : 0;
-  ud.bodyRig.position.y = 0.68 + breath - sl * 0.24;
-  ud.bodyRig.rotation.x = turnLean + sl * 0.72;
-  ud.bodyRig.rotation.z = sl * 0.26;
+  const ghostBob = gk * (0.2 + Math.sin(t * 1.6 + s) * 0.05);
+  ud.bodyRig.position.y = 0.68 + breath - sl * 0.24 + ghostBob;
+  ud.bodyRig.rotation.x = turnLean + sl * 0.72 - fl * 0.12 + gk * Math.sin(t * 0.9 + s) * 0.06;
+  ud.bodyRig.rotation.z = sl * 0.26 + gk * Math.sin(t * 1.3 + s) * 0.05 + (fl > 1.2 ? Math.sin(t * 60) * 0.02 : 0);
 
   // 3. 眨眼（自然非同步）
   const blinkCycle = (t * 0.36 + s * 0.7) % 1;
-  const eyeScaleY = (!alive) ? 0.12 : (blinkCycle > 0.94 ? 0.15 : 1.0);
+  const eyeScaleY = (!alive && !ud.ghost) ? 0.12 : (fl > 1.2 ? 0.2 : (blinkCycle > 0.94 ? 0.15 : 1.0));
   for (const e of ud.eyes) e.scale.y = eyeScaleY;
 
   // 4. 转头盯人（盯住当前出牌/喊骗子的人，或在轮到你时直视镜头！）
   let targetYaw = 0;
   let targetPitch = 0;
-  if (alive && lookTargetWorld && !rouletteState) {
+  if ((alive || ud.ghost) && lookTargetWorld && !rouletteState) {
     const local = char.worldToLocal(lookTargetWorld.clone());
     targetYaw = Math.max(-0.62, Math.min(0.62, Math.atan2(local.x, Math.max(0.2, local.z))));
     targetPitch = Math.max(-0.22, Math.min(0.24, -Math.atan2(local.y - 1.48, Math.hypot(local.x, local.z))));
@@ -636,7 +693,8 @@ export function animateCharacter(char, t, dt, {
   ud.lookYaw += (targetYaw - ud.lookYaw) * Math.min(1, dt * 6.0);
   ud.lookPitch += (targetPitch - ud.lookPitch) * Math.min(1, dt * 6.0);
   ud.head.rotation.y = ud.lookYaw * (1 - sl);
-  ud.head.rotation.x = ud.lookPitch * (1 - sl) + sl * 0.35;
+  ud.head.rotation.x = ud.lookPitch * (1 - sl) + sl * 0.35 - fl * 0.08;
+  ud.head.rotation.z = 0;                               // 4.7.4 每帧归零侧倾，防止中弹后坐力 += 累乘永久歪头
 
   // 5. 眉骨神态（轮到/喊骗子时更凶狠，受罚时紧绷）
   const browTilt = rouletteState ? 0.32 : (isTurn ? 0.24 : 0.15);
@@ -649,8 +707,8 @@ export function animateCharacter(char, t, dt, {
   ud.playPulse = Math.max(0, ud.playPulse - dt * 2.4);
   ud.accusePulse = Math.max(0, ud.accusePulse - dt * 1.8);
   const pp = Math.sin(ud.playPulse * Math.PI);
-  ud.leftArm.rotation.x = -pp * 0.65 - sl * 0.3;
-  ud.leftFore.rotation.x = pp * 0.35;
+  ud.leftArm.rotation.x = -pp * 0.65 - sl * 0.3 - Math.min(1, fl) * 0.9;   // 旁观者抬起左手半捂眼
+  ud.leftFore.rotation.x = pp * 0.35 + Math.min(1, fl) * 1.1;
 
   // 7. 右臂左轮手枪动作（平时稳稳架在桌沿指着牌桌 / 惩罚时高举旋转弹巢并扣扳机！）
   const gun = ud.revolver;
@@ -665,17 +723,21 @@ export function animateCharacter(char, t, dt, {
   if (rouletteState && alive) {
     const el = rouletteState.elapsed;
     // 用 bodyRig 空间精确四元数解算：右臂外展举至太阳穴外侧，左轮枪管水平直指太阳穴、准星朝上、6 孔弹巢正对镜头！
+    // 4.7.4 空弹后迅速放下枪臂，避免 6 人桌举枪一直横捅邻座脸部
     const lift = Math.min(1, el / 0.55);
-    const ease = 1 - (1 - lift) * (1 - lift);
-    const shiver = el > 0.9 && el < 1.95 ? Math.sin(t * 48) * 0.022 : 0;
+    const raiseEase = 1 - (1 - lift) * (1 - lift);
+    const ease = (!rouletteState.bang && el > fireAt + 0.1)
+      ? Math.max(0, 1 - (el - fireAt - 0.1) / 0.32)
+      : raiseEase;
+    const shiver = el > 0.9 && el < fireAt ? Math.sin(t * 48) * 0.022 : 0;
 
     let kick = 0;
-    if (el >= 1.95 && el < 2.45) {
-      const fireK = (el - 1.95) / 0.5;
+    if (el >= fireAt && el < fireAt + 0.5) {
+      const fireK = (el - fireAt) / 0.5;
       kick = Math.sin(Math.min(1, fireK * 2.5) * Math.PI);
       if (rouletteState.bang) {
-        ud.head.rotation.z += kick * 0.42;
-        ud.head.rotation.x -= kick * 0.30;
+        ud.head.rotation.z = kick * 0.36;
+        ud.head.rotation.x -= kick * 0.28;
         gud.flashMat.opacity = Math.max(0, 1 - fireK * 3.0);
         gud.flash.scale.setScalar(0.95 + fireK * 1.45);
         if (fireK < 0.22) {
@@ -694,12 +756,12 @@ export function animateCharacter(char, t, dt, {
 
     const bk = ud.bulk || 1.0;
     const armRecoil = kick * (rouletteState.bang ? 0.24 : 0.08);
-    ud.rightArm.rotation.set(0.06 * ease + shiver, 0, -1.42 * ease - armRecoil);
+    ud.rightArm.rotation.set(0.06 * ease + shiver, 0, -1.25 * ease - armRecoil);
     _qArm.setFromEuler(ud.rightArm.rotation);
 
-    // 计算肘部在 bodyRig 中的位置，让小臂自然竖起指向太阳穴外侧
+    // 计算肘部在 bodyRig 中的位置（4.7.4 略收紧外展幅度，6 人桌不再捅到邻座嘴筒）
     _vElbow.copy(ud.rightFore.position).applyQuaternion(_qArm).add(ud.rightArm.position);
-    _vHandTarget.set(-0.62 * bk - 0.05, 0.76 + armRecoil * 0.18, 0.15);
+    _vHandTarget.set(-0.48 * bk - 0.04, 0.76 + armRecoil * 0.18, 0.16);
     _m4.lookAt(_vHandTarget, _vElbow, _vFwd);
     _qForeGoal.setFromRotationMatrix(_m4);
     _qForeLocal.copy(_qArm).invert().multiply(_qForeGoal);
@@ -709,15 +771,16 @@ export function animateCharacter(char, t, dt, {
     // 计算左轮在 bodyRig 中的准确枢轴位置，让 +Z 枪管水平直指右太阳穴、+Y 准星与击锤严格朝上！
     _qForeBody.copy(_qArm).multiply(ud.rightFore.quaternion);
     _vGunPos.copy(gun.position).applyQuaternion(_qForeBody).add(_vElbow);
-    _vTemple.set(-0.18, 0.80 + kick * (rouletteState.bang ? 0.30 : 0.08), 0.09);
+    _vTemple.set(-0.16, 0.80 + kick * (rouletteState.bang ? 0.30 : 0.08), 0.11);
     _m4.lookAt(_vTemple, _vGunPos, _vUp);
     _qGunGoal.setFromRotationMatrix(_m4);
     _qGunLocal.copy(_qForeBody).invert().multiply(_qGunGoal);
     _qGunIdle.setFromEuler(_eIdleGun);
     gun.quaternion.copy(_qGunIdle).slerp(_qGunLocal, ease);
 
-    if (el < 1.35) {
-      const spinSpeed = Math.max(0, (1.35 - el) * 16.0);
+    const spinEnd = Math.max(1.35, fireAt - 0.6);
+    if (el < spinEnd) {
+      const spinSpeed = Math.max(0, (spinEnd - el) * 16.0 / Math.max(1, spinEnd / 1.35));
       gud.cylinder.rotation.z += dt * spinSpeed;
     }
   } else {
@@ -732,4 +795,7 @@ export function animateCharacter(char, t, dt, {
     ud.rightFore.rotation.z = 0;
     gun.rotation.set(-0.08, 0.22, 0);
   }
+
+  // 8. 4.7.3 淘汰动作 / 空枪庆祝（覆盖上面的默认姿势，见 fx.js）
+  applyFx(char, t, dt, { alive, rouletteState });
 }

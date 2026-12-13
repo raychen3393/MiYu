@@ -23,6 +23,20 @@ def clean_farm_aa(val) -> str:
     """规范化 fun['farm_aa'] 设置值；旧存档缺省或非法值一律按 'auto' 处理。"""
     return val if isinstance(val, str) and val in FARM_AA_MODES else "auto"
 
+
+# 4.6.4：3D 农场画质档位（高 / 中 / 低）与移轴开关
+FARM_QUALITY_MODES: tuple[str, ...] = ("high", "medium", "low")
+
+
+def clean_farm_quality(val) -> str:
+    """规范化 fun['farm_quality']；旧存档缺省或非法值一律按 'high' 处理。"""
+    return val if isinstance(val, str) and val in FARM_QUALITY_MODES else "high"
+
+
+def clean_farm_tilt(val) -> bool:
+    """规范化 fun['farm_tilt']；只有明确的 False 才关闭移轴，缺省或其它值都按开启处理。"""
+    return val is not False
+
 # farm_config.WEATHER_SPECS 的 id，3D 端按此切换灯光与天气粒子
 WEATHER_IDS = ("sunny", "bright", "dew", "drought")
 HOUSE_IDS = ("", "cottage", "fountain", "gold_mill", "star_house")

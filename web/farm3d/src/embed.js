@@ -39,6 +39,10 @@ canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); send(
 const Q = new URLSearchParams(location.search);
 const aaParam = Q.get('aa');
 const aa = (aaParam === 'smaa' || aaParam === 'off') ? aaParam : 'auto';
+// 4.6.4：画质档位（?q=high|medium|low，缺省高）与移轴开关（?tilt=0 关闭，缺省开），由 Python 端 fun 设置透传
+const qParam = Q.get('q');
+const quality = (qParam === 'medium' || qParam === 'low') ? qParam : 'high';
+const tiltOn = Q.get('tilt') !== '0';
 
 function detectGpuName(r) {
   try {
@@ -53,9 +57,9 @@ function detectGpuName(r) {
 }
 
 const gpuName = detectGpuName(renderer);
-const look = createPainterlyLook(renderer, { quality: 'high', style: 'clay', maxDpr: 1.5, aa });
+const look = createPainterlyLook(renderer, { quality, style: 'clay', maxDpr: 1.5, aa, tilt: tiltOn });
 const K = makeKit(look);
-const world = createWorld(K, look, { high: true });
+const world = createWorld(K, look, { high: quality !== 'low', shadowRes: quality === 'high' ? 2048 : 1024 });
 const galBtn = $('galBtn');
 const editBtn = $('editBtn');
 const editBanner = $('editBanner');
@@ -615,7 +619,8 @@ function renderOnce(now) {
     const g = world.gallery();
     g.update(t, camera);
     look.setTilt(0);
-    look.setGrade({ bloomStrength: 0.42, vignette: 0.32, warm: [1.05, 1.0, 0.93], cool: [0.95, 0.97, 1.04] });
+    look.setGrade({ bloomStrength: 0.42, bloomRadius: 0.65, vignette: 0.32, warm: [1.05, 1.0, 0.93], cool: [0.95, 0.97, 1.04], lift: 0.006, sat: 1.06, contrast: 1.04 });
+    look.applyEnv(g.scene, 'gallery', 1.15);   // 展品里的亮面材质（金属 / 玻璃）挂上展厅环境反射
     renderer.toneMappingExposure = 1.02;
     look.render(g.scene, camera, t);
   } else {

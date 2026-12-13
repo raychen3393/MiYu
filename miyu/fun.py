@@ -196,6 +196,8 @@ ACCESSORIES = [
     ("bee_pack", "蜜蜂小背包", 999, "body"),
     ("lucky_clover", "幸运四叶草", 999, "top"),
     ("harvest_ribbon", "丰收丝带", 999, "neck"),
+    # 4.7.0 萌宠骗子酒馆限定装扮(真人局赢满 10 场解锁,纯外观)
+    ("tavern_hat", "酒馆之王礼帽", 999, "head"),
     # 3.6 真 3D 盲盒潮玩新装扮(含 Lv.1/2/4/8 立刻可穿套装 + 扭蛋限定梦幻套装)
     ("bunny_hood", "软萌兔耳帽", 1, "head"),
     ("duck_float", "小鸭泳圈", 1, "body"),
@@ -490,6 +492,15 @@ def _legacy_game_fields(d: dict) -> dict:
                 continue
     return out
 
+LIAR_STAT_KEYS = ("games", "wins", "bot_games", "bot_wins",
+                  "t_bluffs", "t_calls_ok", "t_calls_bad", "t_dodges", "t_devils", "t_funny",
+                  # 4.7.1 排行榜:真人局里各项累计次数、段位积分、本周战绩
+                  "n_bluffs", "n_calls_ok", "n_calls_bad", "n_dodges", "n_devils", "rating", "wk_games", "wk_wins")
+LIAR_HAT_WINS = 10
+LIAR_START_RATING = 1000
+LIAR_RECENT_MAX = 30
+
+
 class PetGrowth:
     """宠物养成数据:经验、等级、名字、装扮、累计敲击数。纯数据,方便保存和测试。"""
 
@@ -635,12 +646,27 @@ class PetGrowth:
         ][:10]
         ow = d.get("off_work")
         self.off_work = ow if isinstance(ow, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", ow) else ""
+        lr = d.get("liar_stats") if isinstance(d.get("liar_stats"), dict) else {}
+        self.liar_stats = {k: _int(k, lr) for k in LIAR_STAT_KEYS}     # 4.7.0 骗子酒馆生涯战绩
+        if type(lr.get("rating")) is not int:
+            self.liar_stats["rating"] = LIAR_START_RATING
+        self.liar_stats["rating"] = min(4000, self.liar_stats["rating"])
+        lw = d.get("liar_week")
+        self.liar_week = lw if isinstance(lw, str) and len(lw) <= 10 else ""
+        self.liar_recent = [
+            {"g": str(x["g"])[:24], "w": 1 if x.get("w") else 0,
+             "n": max(2, min(6, x["n"])) if type(x.get("n")) is int else 2,
+             "wi": str(x.get("wi") or "")[:64], "t": x["t"] if type(x.get("t")) is int else 0}
+            for x in (d.get("liar_recent") or []) if isinstance(x, dict) and isinstance(x.get("g"), str) and x["g"]
+        ][-LIAR_RECENT_MAX:]
         self.daily.setdefault("snack_xp", _int("snack_xp", daily))
         self.daily.setdefault("cloud_xp", _int("cloud_xp", daily))
         self.daily.setdefault("merge_xp", _int("merge_xp", daily))
         self.badges = {k: str(v) for k, v in (d.get("badges") or {}).items() if k in BADGE_BY_ID} \
             if isinstance(d.get("badges"), dict) else {}
-        self.title = d.get("title") if d.get("title") in self.badges else ""
+        ttl = d.get("title")                 # 4.7.2:也可能是 farm:… / liar:… 的称号键(见 titles.py)
+        self.title = ttl if ttl in self.badges or (
+            isinstance(ttl, str) and len(ttl) <= 40 and ttl.startswith(("farm:", "liar:"))) else ""
         self.diary = [{"d": str(e.get("d", "")), "t": str(e.get("t", ""))[:400]}
                       for e in (d.get("diary") or []) if isinstance(e, dict)][-60:]
         self.friends: dict[str, dict] = {}
@@ -1006,6 +1032,45 @@ class PetGrowth:
         self.pending.append((f"游乐厅限定装扮「{a[1]}」", 0))
         return a[1]
 
+    def record_liar(self, *, win: bool, vs_humans: bool, titles=(), counts=None, gid: str = "",
+                    players: int = 0, winner: str = "", rating_delta: int = 0, week: str = "",
+                    now_ms: int | None = None) -> str:
+        """4.7.0 记一局骗子酒馆。真人局(至少还有一个真人)赢满 LIAR_HAT_WINS 场解锁「酒馆之王礼帽」,
+        返回首次解锁的装扮名(否则空串)。人机局单独计数,不算礼帽进度。
+        4.7.1:真人局再累计各项次数(counts 来自结算公开的统计)、段位积分、本周战绩和最近 30 局(排行榜名片用)。"""
+        st = self.liar_stats
+        if vs_humans:
+            st["games"] += 1
+            st["wins"] += 1 if win else 0
+            cs = counts if isinstance(counts, dict) else {}
+            for k in ("bluffs", "calls_ok", "calls_bad", "dodges", "devils"):
+                v = cs.get(k)
+                if type(v) is int and 0 <= v <= 60:
+                    st["n_" + k] += v
+            st["rating"] = max(0, min(4000, st["rating"] + max(-40, min(40, int(rating_delta)))))
+            if week:
+                if self.liar_week != week:
+                    self.liar_week = week
+                    st["wk_games"] = 0
+                    st["wk_wins"] = 0
+                st["wk_games"] += 1
+                st["wk_wins"] += 1 if win else 0
+            if gid:
+                self.liar_recent.append({"g": str(gid)[:24], "w": 1 if win else 0, "n": max(2, min(6, int(players or 2))),
+                                         "wi": str(winner or "")[:64],
+                                         "t": int(time.time() * 1000) if now_ms is None else int(now_ms)})
+                self.liar_recent = self.liar_recent[-LIAR_RECENT_MAX:]
+        else:
+            st["bot_games"] += 1
+            st["bot_wins"] += 1 if win else 0
+        for k in titles:
+            key = "t_" + str(k)
+            if key in st:
+                st[key] += 1
+        if vs_humans and st["wins"] >= LIAR_HAT_WINS:
+            return self.unlock_arcade_acc("tavern_hat")
+        return ""
+
     def record_snack_score(self, score: int, today: str | None = None, diff_mul: float = 1.0) -> tuple[int, int]:
         """记录「接零食小游戏」分数,返回 (获得经验, 升了几级)。每天最多从该游戏获得 240 经验。"""
         self._roll_day(today)
@@ -1197,7 +1262,9 @@ class PetGrowth:
                 "cloud_skin": self.cloud_skin,
                 "presets": {k: dict(v) for k, v in self.presets.items()},
                 "aura": self.aura, "material": self.material, "render3d": self.render3d,
-                "custom_lines": list(self.custom_lines), "off_work": self.off_work}
+                "custom_lines": list(self.custom_lines), "off_work": self.off_work,
+                "liar_stats": dict(self.liar_stats), "liar_week": self.liar_week,
+                "liar_recent": [dict(x) for x in self.liar_recent]}
         for k, v in self._legacy_games.items():        # 已下线小游戏的旧字段：原样写回
             out.setdefault(k, copy.deepcopy(v))
         return out
@@ -1808,7 +1875,10 @@ class TypingPet(QWidget):
         if self.combo_visible(now):
             c = self.combo
             color = (T["accent"] if c < 10 else "#FFB454" if c < 20 else "#FF8A3D" if c < 40 else "#FF5C5C")
-            pop = 1.0 + 0.35 * max(0.0, 1.0 - (now - self._combo_t) / 0.15)
+            # 4.7.2:以前每按一下 ×N 就猛地放大到 1.35 倍(打拼音时一秒好几下,看着像字突然放大、闪一下),
+            # 改成轻轻弹一下(1.08 倍,0.18 秒缓出)
+            k = max(0.0, 1.0 - (now - self._combo_t) / 0.18)
+            pop = 1.0 + 0.08 * k * k
             cf = QFont(self.font())
             cf.setWeight(QFont.Weight.Black)
             cf.setPixelSize(int((15 + min(c, 60) * 0.12) * pop))
@@ -2504,6 +2574,7 @@ class TypingPet(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
         if "nebula_cloak" in wear:                              # 4.2 云端跳跳乐3.0限定:星云披风(生涯60km)
             col = self._dye("body", "#7048E8")
+            flap = math.sin(t * 3.4) * 2.6                      # 4.6.5：披风自己的星点浮动（原来借用翅膀的 flap，单穿披风会崩溃）
             cloak = QPainterPath(QPointF(cx - 26, cy - 2))
             cloak.cubicTo(cx - 42, cy + 8, cx - 45, cy + 19, cx - 47, self.EDGE + 2)
             cloak.lineTo(cx + 47, self.EDGE + 2)
@@ -3055,6 +3126,35 @@ class TypingPet(QWidget):
             p.drawEllipse(QPointF(bx, by), 2.4, 2.2)
             p.setBrush(QColor(255, 255, 255, 210))
             p.drawEllipse(QPointF(bx - 2.0, by - 2.6), 1.6, 1.3)
+        if "tavern_hat" in wear:                                # 4.7.0 骗子酒馆限定:酒馆之王礼帽(真人局赢满10场)
+            col = self._dye("head", "#2B2D42")
+            p.save()
+            p.translate(cx + 3, top - 4)
+            p.rotate(-8)
+            p.setPen(QPen(QColor("#111318"), 1.3))
+            p.setBrush(clay_brush(0, 2, 22, 6, col))
+            p.drawRoundedRect(QRectF(-19, -1, 38, 6.5), 3.2, 3.2)              # 帽檐
+            p.setBrush(clay_brush(0, -11, 14, 14, col))
+            p.drawRoundedRect(QRectF(-11.5, -22, 23, 22), 3.0, 3.0)            # 帽筒
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#C92A2A"))
+            p.drawRect(QRectF(-11.5, -7.5, 23, 5))                             # 酒红缎带
+            p.setBrush(QColor("#FFD43B"))
+            p.drawRoundedRect(QRectF(-3.2, -8.2, 6.4, 6.4), 1.2, 1.2)          # 金扣
+            p.setBrush(QColor("#FFF8E7"))
+            p.setPen(QPen(QColor("#C92A2A"), 0.9))
+            p.save()
+            p.translate(8.5, -12)
+            p.rotate(14)
+            p.drawRoundedRect(QRectF(-3.2, -4.6, 6.4, 9.2), 1.1, 1.1)          # 插在缎带上的一张 K
+            p.setPen(QColor("#C92A2A"))
+            f = p.font()
+            f.setPixelSize(6)
+            f.setBold(True)
+            p.setFont(f)
+            p.drawText(QRectF(-3.2, -4.6, 6.4, 9.2), int(Qt.AlignmentFlag.AlignCenter), "K")
+            p.restore()
+            p.restore()
         if "sky_crown" in wear:                                 # 4.2 云端跳跳乐3.0限定:天穹星冠(生涯100km)
             col = self._dye("head", "#74C0FC")
             p.setPen(QPen(QColor("#364FC7"), 1.3))

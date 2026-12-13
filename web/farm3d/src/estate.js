@@ -478,13 +478,15 @@ function stringLights(K, reg, from, to, n = 14) {
 }
 
 // ---------------------------------------------------------------- 小摆件
-function bench(K) {
+// 4.6.4：长椅、水井、玫瑰拱门、金像、邮箱、路灯补上贴地柔影（K.contactShadow），不再像浮在草上
+function bench(K, { shadow = true } = {}) {
   const g = new THREE.Group();
   const wood = K.toon(0xa8774c);
   const iron = K.toon(0x343a40, { metalness: 0.6, roughness: 0.4 });
   for (let i = 0; i < 3; i++) g.add(K.mesh(K.box(0.9, 0.04, 0.08, 0.01), wood, 0, 0.32, -0.1 + i * 0.1));
   for (let i = 0; i < 2; i++) g.add(K.mesh(K.box(0.9, 0.08, 0.03, 0.01), wood, 0, 0.5 + i * 0.12, -0.17));
   for (const x of [-0.38, 0.38]) g.add(K.mesh(K.box(0.04, 0.6, 0.3, 0.01), iron, x, 0.3, -0.05));
+  if (shadow) g.add(K.contactShadow(0.56, 0.24));
   return g;
 }
 function well(K) {
@@ -495,6 +497,7 @@ function well(K) {
   g.add(K.mesh(prism(K, 0.9, 0.3, 0.6), K.toon(0xb5452f), 0, 1.0, 0));
   g.add(K.mesh(K.cyl(0.04, 0.04, 0.6, 6), K.toon(0x8a5a3b), 0, 0.82, 0, { r: [0, 0, Math.PI / 2] }));
   g.add(K.mesh(K.cyl(0.07, 0.06, 0.1, 8), K.toon(0x8a6a48), 0, 0.62, 0));
+  g.add(K.contactShadow(0.58, 0.28));
   return g;
 }
 function arch(K) {
@@ -510,6 +513,11 @@ function arch(K) {
     if (i % 2) g.add(K.mesh(K.sph(0.045, 6, 4), rose[i % 3], Math.cos(a) * 0.44, 1.07 + Math.sin(a) * 0.44, 0.05));
   }
   for (let i = 0; i < 6; i++) for (const x of [-0.42, 0.42]) g.add(K.mesh(K.sph(0.07, 6, 4), leaf, x + (i % 2 ? 0.04 : -0.04), 0.2 + i * 0.15, 0.03));
+  for (const x of [-0.42, 0.42]) {
+    const s = K.contactShadow(0.17, 0.26);
+    s.position.x = x;
+    g.add(s);
+  }
   return g;
 }
 function gazebo(K, reg) {
@@ -525,7 +533,7 @@ function gazebo(K, reg) {
   const lamp = K.toon(0xfff3bf, { emissive: 0xffd8a8, emissiveIntensity: 0, noBrush: true }).clone();
   reg.night(lamp, 0.05, 2.2);
   g.add(K.mesh(K.sph(0.1, 8, 6), lamp, 0, 1.2, 0, { shadow: false }));
-  g.add(bench(K).translateZ(0.3));
+  g.add(bench(K, { shadow: false }).translateZ(0.3));
   g.add(K.contactShadow(1.1, 0.25));
   return g;
 }
@@ -537,6 +545,7 @@ function statue(K) {
   g.add(K.mesh(K.sph(0.2, 8, 6), gold, 0, 0.75, 0, { s: [1, 0.85, 1.2] }));
   g.add(K.mesh(K.sph(0.17, 8, 6), gold, 0, 1.0, 0.12));
   for (const s of [-1, 1]) g.add(K.mesh(K.cone(0.06, 0.12, 4), gold, s * 0.09, 1.18, 0.1, { r: [0, 0, -s * 0.25] }));
+  g.add(K.contactShadow(0.46, 0.28));
   return g;
 }
 function mailbox(K) {
@@ -544,6 +553,7 @@ function mailbox(K) {
   g.add(K.mesh(K.box(0.06, 0.7, 0.06, 0.01), K.toon(0x8a5a3b), 0, 0.35, 0));
   g.add(K.mesh(K.caps(0.11, 0.22, 8), K.toon(0x4dabf7), 0, 0.78, 0, { r: [Math.PI / 2, 0, 0] }));
   g.add(K.mesh(K.box(0.02, 0.12, 0.08, 0.005), K.toon(0xfa5252), 0.12, 0.86, -0.05));
+  g.add(K.contactShadow(0.2, 0.24));
   return g;
 }
 function bridgePond(K) {

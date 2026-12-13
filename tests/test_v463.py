@@ -37,8 +37,8 @@ def _strip_js_comments(src: str) -> str:
 
 class V463FarmDecorUpgradeTests(unittest.TestCase):
     def test_version_and_changelog(self):
-        self.assertEqual(version.VERSION, "4.6.3")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.6.3")
+        self.assertEqual(version.VERSION, "4.7.4")
+        self.assertEqual(changelog.CHANGELOG[0][0], "4.7.4")
 
     # ---------------------------------------------------------------- 1. 默认布局全矩阵 0 穿插
     def test_default_layout_zero_overlaps_all_tiers_and_islands(self):

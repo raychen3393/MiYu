@@ -63,7 +63,8 @@ class DeckTests(unittest.TestCase):
         self.assertEqual(Counter(R.DECK), {"K": 6, "Q": 6, "A": 6, "T": 6, "J": 2})
         self.assertEqual(R.RANKS, ("K", "Q", "A", "T"))
         self.assertEqual(R.CARD_NAME["T"], "10")
-        self.assertEqual(R.RULE_VERSION, 2)
+        self.assertEqual(R.RULE_VERSION, 5)                             # 3 恶魔牌、4 保底发牌、5 = 4.7.3 的 5~6 人局
+        self.assertEqual(R.BASE_RULE_VERSION, 2)                        # 普通房间仍按 rv=2,4.6.x 照常同桌
         order = [p["id"] for p in roster(4)]
         hands, table = R.deal_round("ab" * 16, 3, order)
         self.assertIn(table, R.RANKS)
@@ -96,7 +97,7 @@ class DeckTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             R.Game(roster(1), {})
         with self.assertRaises(ValueError):
-            R.Game(roster(5), {})
+            R.Game(roster(7), {})                                       # 4.7.3 起最多 6 人
         cups = Counter(R.chili_cup("%032x" % s, "x") for s in range(600))
         self.assertEqual(sorted(cups), [1, 2, 3, 4, 5, 6])
         self.assertTrue(all(70 < v < 130 for v in cups.values()), cups)
@@ -315,7 +316,7 @@ class FairnessTests(unittest.TestCase):
         """4.6.2 的客户端进了 4.6.1 房主的房间:开局信息没有 rv,按旧牌堆核对,不会误报。"""
         old_deal = R.deal_round
         # 模拟旧房主:用旧牌堆发牌,开局信息里没有 rv
-        R.deal_round = lambda seed, rd, order, rv=1: old_deal(seed, rd, order, 1)
+        R.deal_round = lambda seed, rd, order, rv=1, devil=False, guarantee=False, big=False: old_deal(seed, rd, order, 1)
         try:
             g = R.Game(roster(3), {}, seed=55, now=0)
             for h in g.hands.values():
@@ -390,8 +391,8 @@ class WiringTests(unittest.TestCase):
         self.assertIn("open_liar", read("miyu", "window", "games.py"))
         self.assertIn("tests.test_liar", read("test.bat"))
         from miyu import changelog, version
-        self.assertEqual(version.VERSION, "4.6.3")
-        self.assertEqual(changelog.CHANGELOG[0][0], "4.6.3")
+        self.assertEqual(version.VERSION, "4.7.4")
+        self.assertEqual(changelog.CHANGELOG[0][0], "4.7.4")
         rules_src = read("miyu", "liar", "rules.py")
         self.assertNotIn("PySide6", rules_src)                                   # 规则层不依赖界面
         self.assertNotIn("PySide6", read("miyu", "liar", "client.py"))

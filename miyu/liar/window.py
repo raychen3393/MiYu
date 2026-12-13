@@ -1,7 +1,8 @@
 """
 萌宠骗子酒馆 · 游戏窗口:大厅(房间列表、创建房间、玩法)、房间(座位上的宠物、房主改思考时间、邀请、开始)、
 牌桌(围坐的宠物、桌牌、桌上那一手、每人的杯子、手牌、相信 / 骗子按钮、倒计时、记录、表情)、
-翻牌和喝杯的演出、结算(冠军、每人喝了几杯、辣椒藏在第几杯、牌序核对)。
+翻牌和喝杯的演出、结算(冠军、每人喝了几杯、辣椒藏在第几杯、牌序核对)、
+4.7.1 排行榜(六个榜单 + 段位,数据在 liar/rank.py,名片收发在 window/liar_rank.py)。
 联网和裁判在 window/liar.py(主窗口的 LiarMixin)。
 """
 from __future__ import annotations
@@ -11,15 +12,19 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QRadialGradient, QTextOption
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+)
 
 from ..dialogs import Dialog
 from ..fun import pet_pixmap
 from ..gomoku.widgets import Segmented, elide
-from ..gomoku.window import clear_layout, scroll_list
+from ..gomoku.window import avatar_label, clear_layout, scroll_list
 from ..spy.window import TimerRing
-from ..ui import button, label
+from ..ui import button, label, make_menu
+from . import bots as BOTS
 from . import canvas3d as C3
+from . import rank as RK
 from . import rules as R
 
 HOW_TO = ("· 2~4 人。一副牌 26 张:K、Q、A、10 各 6 张,大王 2 张(大王是万能牌)。每人一把 6 发左轮,里面藏着 1 发实弹。\n"
@@ -27,8 +32,12 @@ HOW_TO = ("· 2~4 人。一副牌 26 张:K、Q、A、10 各 6 张,大王 2 张(�
           "· 下一位可以相信(接着出自己的牌),也可以喊「骗子」翻开上一手:有一张不是桌牌(大王算桌牌),出牌的人输;"
           "全是真的,喊的人输。\n"
           "· 输的人扣动左轮轮盘 1 次,空弹逃过一劫,中弹立刻出局。最后活下来的人获胜。\n"
-          "· 手里没牌的人轮到时只能喊骗子;思考超时会自动帮你出 1 张。")
-CARD_COL = {R.K: "#4C6EF5", R.Q: "#E64980", R.A: "#0CA678", R.T: "#7048E8", R.JOKER: "#F59F00"}
+          "· 手里没牌的人轮到时只能喊骗子;思考超时会自动帮你出 1 张。\n"
+          "· 😈 恶魔牌模式(房主可开):每轮有一张恶魔牌混在某人手里。打出恶魔牌被喊骗子时,出牌的人没事,"
+          "其他人全部依次开枪。\n"
+          "· 🤖 人不够可以让房主加机器人(简单 / 普通 / 困难);正在玩的桌子可以 👀 观战(看不到任何人的手牌)。")
+CARD_COL = {R.K: "#4C6EF5", R.Q: "#E64980", R.A: "#0CA678", R.T: "#7048E8", R.JOKER: "#F59F00", R.DEVIL: "#1A1A1A"}
+LEVEL_OPTS = [(k, BOTS.LEVEL_NAME[k]) for k in BOTS.LEVELS]
 SEAT_TINT = ("#FFD43B", "#74C0FC", "#FF8787", "#69DB7C")
 THINK_OPTS = [(t, f"{t} 秒") for t in R.THINK_CHOICES]
 
@@ -91,6 +100,16 @@ def draw_card(p: QPainter, r: QRectF, card: str | None, *, bad: bool = False, gl
         p.setFont(_font(f, max(8, int(r.height() * 0.12))))
         p.drawText(QRectF(r.left(), r.bottom() - r.height() * 0.28, r.width(), r.height() * 0.22), "万能",
                    QTextOption(Qt.AlignmentFlag.AlignCenter))
+    if card == R.DEVIL:                                  # 4.7.0 恶魔牌:黑底红字
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#1A1012"))
+        p.drawRoundedRect(r.adjusted(3, 3, -3, -3), rad * 0.8, rad * 0.8)
+        p.setPen(QColor("#FF6B6B"))
+        p.setFont(_font(f, max(14, int(r.height() * 0.30)), QFont.Weight.Black))
+        p.drawText(r.adjusted(0, -r.height() * 0.1, 0, 0), "😈", QTextOption(Qt.AlignmentFlag.AlignCenter))
+        p.setFont(_font(f, max(8, int(r.height() * 0.13))))
+        p.drawText(QRectF(r.left(), r.bottom() - r.height() * 0.3, r.width(), r.height() * 0.22), "恶魔",
+                   QTextOption(Qt.AlignmentFlag.AlignCenter))
     if bad:
         p.setPen(QPen(QColor(224, 49, 49, 220), 3.0))
         p.drawLine(QPointF(r.left() + 6, r.bottom() - 6), QPointF(r.right() - 6, r.top() + 6))
@@ -149,15 +168,57 @@ class LiarLobby(QWidget):
         sl.addWidget(self.name_edit)
         sl.addWidget(button("创建房间", "primary", lambda: self.w.lr_create_room(self.name_edit.text().strip())))
         sl.addSpacing(6)
+        sl.addWidget(label("我的战绩", "cardTitle"))
+        self.career = label("", "faint", wrap=True)
+        sl.addWidget(self.career)
+        sl.addSpacing(4)
+        sl.addWidget(label("画面兼容模式", "cardTitle"))
+        self.compat_seg = Segmented([("off", "关(默认)"), ("on", "开")])
+        self.compat_seg.changed.connect(self._set_compat)
+        sl.addWidget(self.compat_seg)
+        sl.addWidget(label("3D 酒馆整屏闪烁时打开:关掉多重采样抗锯齿、泛光和软阴影。下次进牌桌生效。", "faint", wrap=True))
+        sl.addSpacing(4)
         sl.addWidget(label("怎么玩", "cardTitle"))
         sl.addWidget(label(HOW_TO, "faint", wrap=True))
         sl.addStretch(1)
         root.addWidget(side, 2)
         self._sig = None
 
+    def _set_compat(self, key: str) -> None:
+        on = key == "on"
+        if hasattr(self.w, "set_fun"):
+            self.w.set_fun("liar_compat", on)
+        elif isinstance(getattr(self.w, "fun", None), dict):
+            self.w.fun["liar_compat"] = on
+        if hasattr(self.w, "save_account"):
+            try:
+                self.w.save_account()
+            except Exception:                            # noqa: BLE001
+                pass
+        self.lw.toast("已打开画面兼容模式,下次进牌桌生效。" if on else "已关闭画面兼容模式。")
+
+    def _career_text(self) -> str:
+        g = getattr(self.w, "pet_growth", None)
+        st = getattr(g, "liar_stats", None)
+        if not isinstance(st, dict):
+            return "还没有记录。"
+        from ..fun import LIAR_HAT_WINS
+        hat = g.is_unlocked("tavern_hat") if hasattr(g, "is_unlocked") else False
+        t = RK.tier_of(int(st.get("rating", RK.START_RATING)), int(st.get("games", 0)))
+        lines = [f"段位 {t['ico']} {t['name']}" + (f" · 积分 {st.get('rating', RK.START_RATING)}" if t["placed"] else ""),
+                 f"真人局 {st.get('games', 0)} 局 · 赢 {st.get('wins', 0)} 场",
+                 f"人机局 {st.get('bot_games', 0)} 局 · 赢 {st.get('bot_wins', 0)} 场",
+                 f"🦊×{st.get('t_bluffs', 0)}  👁×{st.get('t_calls_ok', 0)}  🍀×{st.get('t_dodges', 0)}  😈×{st.get('t_devils', 0)}",
+                 "🎩 酒馆之王礼帽:已解锁" if hat else
+                 f"🎩 酒馆之王礼帽:真人局赢 {min(st.get('wins', 0), LIAR_HAT_WINS)} / {LIAR_HAT_WINS} 场"]
+        return "\n".join(lines)
+
     def refresh(self, force: bool = False) -> None:
+        fun = getattr(self.w, "fun", None)
+        self.compat_seg.select("on" if isinstance(fun, dict) and fun.get("liar_compat") is True else "off", emit=False)
+        self.career.setText(self._career_text())
         rooms = self.w.lr_rooms_list()
-        sig = tuple((r["id"], r["n"], r["st"], r["name"]) for r in rooms)
+        sig = tuple((r["id"], r["n"], r["st"], r["name"], r.get("w", 0), r.get("devil"), r.get("gt")) for r in rooms)
         if sig == self._sig and not force:
             return
         self._sig = sig
@@ -176,12 +237,17 @@ class LiarLobby(QWidget):
             elide(t, r["name"], 260)
             col.addWidget(t)
             st = "等人中" if r["st"] == "wait" else "游戏中"
-            col.addWidget(label(f"房主 {r['host_nick']} · {r['n']} / {R.MAX_PLAYERS} 人 · {st}", "gmRowSub"))
+            extra = ((" · 😈 恶魔牌" if r.get("devil") else "") + (" · 🛡 保底发牌" if r.get("gt") else "")
+                     + (f" · 👀 {r['w']} 人观战" if r.get("w") else ""))
+            col.addWidget(label(f"房主 {r['host_nick']} · {r['n']} / {R.MAX_PLAYERS} 人 · {st}{extra}", "gmRowSub"))
             lay.addLayout(col, 1)
-            ok = r["st"] == "wait" and r["n"] < R.MAX_PLAYERS
-            b = button("加入" if ok else ("满了" if r["st"] == "wait" else "游戏中"), "primary" if ok else "",
-                       lambda _=False, rid=r["id"]: self.w.lr_join(rid), 76)
-            b.setEnabled(ok)
+            if r["st"] == "play" and r.get("watch"):
+                b = button("👀 观战", "", lambda _=False, rid=r["id"]: self.w.lr_watch(rid), 86)
+            else:
+                ok = r["st"] == "wait" and r["n"] < R.MAX_PLAYERS
+                b = button("加入" if ok else ("满了" if r["st"] == "wait" else "游戏中"), "primary" if ok else "",
+                           lambda _=False, rid=r["id"]: self.w.lr_join(rid), 76)
+                b.setEnabled(ok)
             lay.addWidget(b)
             self.list.addWidget(row)
         self.list.addStretch(1)
@@ -224,6 +290,25 @@ class LiarRoom(QWidget):
         self.think_seg = Segmented([(str(v), t) for v, t in THINK_OPTS])
         self.think_seg.changed.connect(lambda k: self.w.lr_set_setting("think", int(k)))
         sl.addWidget(self.think_seg)
+        sl.addWidget(label("😈 恶魔牌模式", "gmSub"))
+        self.devil_seg = Segmented([("off", "关"), ("on", "开")])
+        self.devil_seg.changed.connect(lambda k: self.w.lr_set_setting("devil", k == "on"))
+        sl.addWidget(self.devil_seg)
+        sl.addWidget(label("开了以后每轮有一张恶魔牌:它被喊骗子翻开时,出牌的人没事,其他人全部开枪。需要大家都是 4.7.0 以上。",
+                           "faint", wrap=True))
+        sl.addWidget(label("🛡 保底发牌", "gmSub"))
+        self.gt_seg = Segmented([("off", "关"), ("on", "开")])
+        self.gt_seg.changed.connect(lambda k: self.w.lr_set_setting("gt", k == "on"))
+        sl.addWidget(self.gt_seg)
+        sl.addWidget(label("开了以后每人每轮至少发到 1 张桌牌或王,不会一张真牌都没有。需要大家都是 4.7.2 以上。",
+                           "faint", wrap=True))
+        sl.addSpacing(4)
+        sl.addWidget(label("🤖 人机", "gmSub"))
+        self.bot_seg = Segmented(LEVEL_OPTS)
+        self.bot_seg.select("normal", emit=False)
+        sl.addWidget(self.bot_seg)
+        self.bot_btn = button("🤖 添加机器人", "", lambda: self.w.lr_add_bot(self.bot_seg.current or "normal"))
+        sl.addWidget(self.bot_btn)
         sl.addSpacing(8)
         sl.addWidget(label("邀请在线的人", "cardTitle"))
         self.inv_area, self.inv_list = scroll_list()
@@ -242,8 +327,10 @@ class LiarRoom(QWidget):
         self.title.setText(f"🍺 {room['name']}")
         need = max(0, R.MIN_PLAYERS - n)
         self.sub.setText((f"还差 {need} 个人才能开始" if need else "人够了,房主可以开始游戏") +
-                         f" · {n} / {R.MAX_PLAYERS} 人 · 房主 {self.w.lr_nick(room['host'])}")
-        sig = (tuple((m["id"], m["nick"], tuple(sorted((m.get("pet") or {}).items(), key=str))) for m in members),
+                         f" · {n} / {R.MAX_PLAYERS} 人 · 房主 {self.w.lr_nick(room['host'])}"
+                         + (" · 5~6 人局用 35 张牌(各 8 张 + 3 张王)" if n > R.BASE_SEATS else ""))
+        sig = (tuple((m["id"], m["nick"], tuple(sorted((m.get("pet") or {}).items(), key=str)), m.get("bot"))
+                     for m in members),
                room["host"], tuple(sorted(room["s"].items())))
         if sig == self._sig and not force:
             return
@@ -263,18 +350,35 @@ class LiarRoom(QWidget):
             t.setAlignment(Qt.AlignmentFlag.AlignCenter)
             elide(t, m["nick"] + (" 👑" if m["id"] == room["host"] else ""), 130)
             cl.addWidget(t)
-            pn = (m.get("pet") or {}).get("pn") or ""
-            sub = label(pn, "gmRowSub")
-            sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cl.addWidget(sub)
-            self.grid.addWidget(card, 0, i)
+            if BOTS.is_bot_id(m["id"]):
+                lv = BOTS.LEVEL_NAME.get(BOTS.clean_level(m.get("bot")), "普通")
+                if host:
+                    rb = button(f"{lv} · 移除", "", lambda _=False, pid=m["id"]: self.w.lr_remove_bot(pid), 110)
+                    cl.addWidget(rb, 0, Qt.AlignmentFlag.AlignCenter)
+                else:
+                    sub = label(f"机器人 · {lv}", "gmRowSub")
+                    sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    cl.addWidget(sub)
+            else:
+                pn = (m.get("pet") or {}).get("pn") or ""
+                sub = label(pn, "gmRowSub")
+                sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                cl.addWidget(sub)
+            self.grid.addWidget(card, i // 3, i % 3)            # 4.7.3 最多 6 人:每排 3 个
         for j in range(n, R.MAX_PLAYERS):
             empty = QFrame()
             empty.setObjectName("dkSlot")
             empty.setFixedSize(150, 150)
-            self.grid.addWidget(empty, 0, j)
+            self.grid.addWidget(empty, j // 3, j % 3)
         self.think_seg.select(str(room["s"].get("think", 30)), emit=False)
         self.think_seg.setEnabled(host)
+        self.devil_seg.select("on" if room["s"].get("devil") else "off", emit=False)
+        self.devil_seg.setEnabled(host)
+        self.gt_seg.select("on" if room["s"].get("gt") else "off", emit=False)
+        self.gt_seg.setEnabled(host)
+        self.bot_seg.setVisible(host)
+        self.bot_btn.setVisible(host)
+        self.bot_btn.setEnabled(host and n < R.MAX_PLAYERS)
         self.set_hint.setText("你是房主,可以改设置。" if host else "只有房主能改设置。")
         self.start_btn.setVisible(host)
         self.start_btn.setEnabled(R.MIN_PLAYERS <= n <= R.MAX_PLAYERS)
@@ -306,11 +410,15 @@ class LiarTable(QWidget):
         self._phase_key = None
         self._phase_t0 = 0.0
         self._emo_seen: dict[int, float] = {}
+        self._react_seen: dict[int, float] = {}
+        self._lw_seen: dict[int, float] = {}          # 4.7.3 遗言字幕
 
     def set_client(self, c) -> None:
         self.c = c
         self._phase_key = None
         self._emo_seen = {}
+        self._react_seen = {}
+        self._lw_seen = {}
         self.update()
 
     def tick(self) -> None:
@@ -326,6 +434,12 @@ class LiarTable(QWidget):
             n = e.get("n")
             if type(n) is int and n not in self._emo_seen:
                 self._emo_seen[n] = now
+        for e in c.reacts:
+            if e["n"] not in self._react_seen:
+                self._react_seen[e["n"]] = now
+        for x in getattr(c, "lastwords", []):
+            if x["n"] not in self._lw_seen:
+                self._lw_seen[x["n"]] = now
         self.update()
 
     def seat_points(self) -> dict[str, tuple[float, float, int]]:
@@ -429,12 +543,20 @@ class LiarTable(QWidget):
             p.setFont(_font(base, 12, QFont.Weight.DemiBold))
             p.drawText(QRectF(pile_x - 20, cy - 10, 160, 20), "等第一个人出牌",
                        QTextOption(Qt.AlignmentFlag.AlignCenter))
-        # 座位
+        # 座位(4.7.0:枪响之前不透露谁中弹)
         pts = self.seat_points()
         drink = c.drink if c.phase == "drink" else None
-        outs = {o.get("id"): o.get("why") for o in c.out}
+        shown_alive = c.shown_alive(now)
+        shown_drunk = c.shown_drunk(now)
+        outs = {o.get("id"): o.get("why") for o in c.shown_out(now)}
+        shots = c.shots()
+        d_el = c.drink_elapsed(now)
+        cur_shot = None
+        for x in shots:
+            if d_el >= x["at"] - R.SHOT_AT:
+                cur_shot = x
         for pid, (sx, sy, idx) in pts.items():
-            alive = pid in c.alive
+            alive = pid in shown_alive
             p.save()
             if not alive:
                 p.setOpacity(0.45)
@@ -443,7 +565,7 @@ class LiarTable(QWidget):
                 p.setPen(QPen(QColor(255, 212, 59, int(150 + 90 * pulse)), 3))
                 p.setBrush(QColor(255, 212, 59, 40))
                 p.drawEllipse(QPointF(sx, sy + 6), 58, 26)
-            if drink and drink.get("who") == pid and drink.get("chili") and t_phase > 1.3:
+            if cur_shot and cur_shot["who"] == pid and cur_shot["chili"] and d_el >= cur_shot["at"]:
                 k = 0.5 + 0.5 * math.sin(now * 14)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(224, 49, 49, int(60 + 80 * k)))
@@ -453,7 +575,7 @@ class LiarTable(QWidget):
             p.drawPixmap(QRectF(sx - 54, sy - 62 + bob, 108, 72), pm, QRectF(pm.rect()))
             # 名牌
             tint = QColor(SEAT_TINT[idx % len(SEAT_TINT)])
-            name = c.nick(pid) + ("(我)" if pid == c.me else "")
+            name = c.nick(pid) + ("(我)" if pid == c.me else "") + (" 🤖" if pid in c.bots and "🤖" not in c.nick(pid) else "")
             p.setFont(_font(base, 13))
             plate = QRectF(sx - 70, sy + 12, 140, 22)
             p.setPen(Qt.PenStyle.NoPen)
@@ -466,10 +588,10 @@ class LiarTable(QWidget):
             if alive:
                 info = f"剩 {c.cards.get(pid, 0)} 张牌"
             else:
-                info = "离开了" if outs.get(pid) == "left" else "🌶️ 出局"
+                info = "离开了" if outs.get(pid) == "left" else "👻 出局"
             p.drawText(QRectF(sx - 70, sy + 36, 140, 16), info, QTextOption(Qt.AlignmentFlag.AlignCenter))
             # 杯子
-            drunk = c.drunk.get(pid, 0)
+            drunk = shown_drunk.get(pid, 0)
             for k in range(R.CUPS):
                 ux = sx - (R.CUPS - 1) * 9 + k * 18
                 chili_cup = (not alive) and outs.get(pid) == "chili" and k == drunk - 1
@@ -503,21 +625,54 @@ class LiarTable(QWidget):
         if c.phase == "reveal" and c.rev:
             if t_phase < 0.7:
                 banner, col = f"{c.nick(c.rev.get('caller'))}:骗子!翻牌!", QColor("#FFD43B")
+            elif c.rev.get("devil"):
+                banner, col = f"😈 恶魔牌!除了 {c.nick(c.rev.get('by'))},所有人都要开枪", QColor("#FF6B6B")
             elif c.rev.get("lie"):
                 banner, col = f"{c.nick(c.rev.get('by'))} 撒谎了!要喝一杯", QColor("#FF6B6B")
             else:
                 banner, col = f"全是真的!{c.nick(c.rev.get('caller'))} 喊错了,要喝一杯", QColor("#FFA94D")
-        elif drink:
-            who = c.nick(drink.get("who"))
-            if t_phase < 1.3:
-                banner, col = f"{who} 端起第 {drink.get('n')} 杯……", QColor("#F1D3A1")
-            elif drink.get("chili"):
-                banner, col = f"🌶️ 魔鬼辣椒!{who} 出局了", QColor("#FF6B6B")
+        elif drink and cur_shot:
+            who = c.nick(cur_shot["who"])
+            if d_el < cur_shot["at"]:
+                beat = "💓" if int(d_el * 3) % 2 == 0 else "  "
+                banner, col = f"{beat} {who} 扣动第 {cur_shot['n']} / 6 发……", QColor("#F1D3A1")
+            elif cur_shot["chili"]:
+                banner, col = f"💥 砰!{who} 中弹出局", QColor("#FF6B6B")
             else:
-                banner, col = "😮‍💨 是甜的,逃过一劫", QColor("#8CE99A")
+                banner, col = f"😮‍💨 咔哒,空弹!{who} 逃过一劫", QColor("#8CE99A")
         elif c.phase == "over" and c.over:
             win = c.over.get("win")
             banner, col = (f"🏆 {c.nick(win)} 是最后的赢家!" if win else "这局中断了"), QColor("#FFD43B")
+        # 4.7.0 观战的人扔的表情:从桌子上方飘起
+        reacts = [e for e in c.reacts if now - self._react_seen.get(e["n"], -99) < 2.6]
+        for k, e in enumerate(reacts[-6:]):
+            age = now - self._react_seen.get(e["n"], now)
+            text = R.EMOTES[e["e"]].split(" ")[0] + " " + str(e.get("nick") or "")[:6]
+            p.setOpacity(max(0.0, 1.0 - age / 2.6))
+            p.setPen(QColor("#FFF3D6"))
+            p.setFont(_font(base, 13))
+            p.drawText(QRectF(14, h - 40 - age * 40 - k * 4, 220, 22), text, QTextOption(Qt.AlignmentFlag.AlignLeft))
+            p.setOpacity(1.0)
+        if c.watchers:
+            p.setPen(QColor(248, 240, 227, 170))
+            p.setFont(_font(base, 12, QFont.Weight.DemiBold))
+            p.drawText(QRectF(w - 150, 8, 140, 20), f"👀 {c.watchers} 人观战", QTextOption(Qt.AlignmentFlag.AlignRight))
+        # 4.7.3 遗言:大字幕 3.5 秒
+        lws = [x for x in getattr(c, "lastwords", []) if now - self._lw_seen.get(x["n"], -99) < 3.5]
+        if lws:
+            x = lws[-1]
+            age = now - self._lw_seen.get(x["n"], now)
+            text = f"💀 {c.nick(x['by'])} 的遗言:「{R.LAST_WORDS[x['w']]}」"
+            p.setOpacity(min(1.0, age / 0.25, (3.5 - age) / 0.5))
+            p.setFont(_font(base, 20, QFont.Weight.Black))
+            bw = p.fontMetrics().horizontalAdvance(text) + 44
+            br = QRectF(cx - bw / 2, 12, bw, 42)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(10, 6, 6, 225))
+            p.drawRoundedRect(br, 21, 21)
+            p.setPen(QColor("#FFE1A8"))
+            p.drawText(br, text, QTextOption(Qt.AlignmentFlag.AlignCenter))
+            p.setOpacity(1.0)
         if banner:
             p.setFont(_font(base, 22, QFont.Weight.Black))
             bw = p.fontMetrics().horizontalAdvance(banner) + 48
@@ -645,8 +800,8 @@ class LiarGame(QWidget):
         eg.setSpacing(6)
         self.emo_btns = []
         for i, text in enumerate(R.EMOTES):
-            b = button(text, "", lambda _=False, e=i: self.w.lr_emote(e))
-            b.setMinimumHeight(30)
+            b = button(text, "", lambda _=False, e=i: self._emote(e))
+            b.setMinimumHeight(26)
             eg.addWidget(b, i // 2, i % 2)
             self.emo_btns.append(b)
         sl.addLayout(eg)
@@ -656,6 +811,29 @@ class LiarGame(QWidget):
         bottom.setSpacing(12)
         self.hand = HandBar()
         self.hand.changed.connect(self.frame)
+        # 4.7.2 手牌旁的「😀」快捷表情:点一下弹出全部表情
+        self.emo_quick = QToolButton()
+        self.emo_quick.setText("😀")
+        self.emo_quick.setToolTip("快捷表情")
+        self.emo_quick.setFixedSize(46, 46)
+        self.emo_menu = make_menu(self)
+        self.emo_menu.aboutToShow.connect(self._fill_emo_menu)
+        self.emo_quick.setMenu(self.emo_menu)
+        self.emo_quick.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        bottom.addWidget(self.emo_quick, 0, Qt.AlignmentFlag.AlignBottom)
+        self._emo_cool = 0.0
+        # 4.7.3 被打中出局后:「💀 留遗言」
+        self.lw_btn = QToolButton()
+        self.lw_btn.setText("💀 留遗言")
+        self.lw_btn.setToolTip("选一句遗言,全桌都会看到大字幕(每局一次)")
+        self.lw_btn.setMinimumHeight(46)
+        self.lw_menu = make_menu(self)
+        for i, text in enumerate(R.LAST_WORDS):
+            self.lw_menu.addAction(text, lambda w=i: self.w.lr_lastword(w))
+        self.lw_btn.setMenu(self.lw_menu)
+        self.lw_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.lw_btn.setVisible(False)
+        bottom.addWidget(self.lw_btn, 0, Qt.AlignmentFlag.AlignBottom)
         bottom.addWidget(self.hand, 1)
         col = QVBoxLayout()
         col.setSpacing(8)
@@ -683,6 +861,8 @@ class LiarGame(QWidget):
         rl.addWidget(self.res_why)
         self.res_check = label("", "faint", wrap=True, center=True)
         rl.addWidget(self.res_check)
+        self.res_awards = label("", "gmRowSub", wrap=True, center=True)
+        rl.addWidget(self.res_awards)
         rw = QWidget()
         self.res_grid = QGridLayout(rw)
         self.res_grid.setSpacing(8)
@@ -718,12 +898,23 @@ class LiarGame(QWidget):
         st3.play_requested.connect(lambda idx: self.w.lr_play(idx))
         st3.liar_requested.connect(lambda: self.w.lr_call_liar())
         st3.emote_requested.connect(lambda e: self.w.lr_emote(e))
+        if hasattr(st3, "lastword_requested"):
+            st3.lastword_requested.connect(lambda w: self.w.lr_lastword(w))
         st3.quit_requested.connect(lambda: self.w.lr_quit_game())
         st3.fell_back.connect(self._on_3d_fallback)
+        st3.bgm_toggled.connect(self._on_bgm)
         self._stage3d = st3
         self._stack.addWidget(st3)
         self._use3d = True
         self._stack.setCurrentWidget(st3)
+
+    def _on_bgm(self, on: bool) -> None:
+        fun = getattr(self.w, "fun", None)
+        if isinstance(fun, dict):
+            if hasattr(self.w, "set_fun"):
+                self.w.set_fun("liar_bgm", bool(on))
+            else:
+                fun["liar_bgm"] = bool(on)
 
     def _on_3d_fallback(self, reason: str) -> None:
         self._use3d = False
@@ -751,6 +942,23 @@ class LiarGame(QWidget):
         if self._stage3d is not None:
             self._stage3d.set_paused(True)
 
+    def _emote(self, e: int) -> None:
+        """2D 牌桌发表情:发完 1.2 秒内按钮变灰(以前连点第二次会被悄悄丢掉)。"""
+        if time.monotonic() < self._emo_cool:
+            return
+        self._emo_cool = time.monotonic() + R.EMOTE_GAP
+        self.w.lr_emote(e)
+        self.frame()
+
+    def _fill_emo_menu(self) -> None:
+        self.emo_menu.clear()
+        c = self.w.lr_client
+        n = getattr(c, "emote_n", len(R.EMOTES)) if c is not None else len(R.EMOTES)
+        for i, text in enumerate(R.EMOTES):
+            act = self.emo_menu.addAction(text, lambda e=i: self._emote(e))
+            if i >= n:
+                act.setEnabled(False)
+
     def _play(self) -> None:
         idx = self.hand.selected()
         if idx:
@@ -762,8 +970,10 @@ class LiarGame(QWidget):
             return
         now = time.monotonic()
         if self._use3d and self._stage3d is not None:
-            muted = bool(getattr(self.w, "fun", {}).get("arcade_muted")) if isinstance(getattr(self.w, "fun", None), dict) else False
-            self._stage3d.push_state(C3.liar_scene_state(c, now, muted=muted))
+            fun = getattr(self.w, "fun", None)
+            fun = fun if isinstance(fun, dict) else {}
+            self._stage3d.push_state(C3.liar_scene_state(c, now, muted=bool(fun.get("arcade_muted")),
+                                                         bgm=fun.get("liar_bgm") is True))
         else:
             self.table.tick()
         left = c.phase_left(now)
@@ -777,8 +987,10 @@ class LiarGame(QWidget):
         my_turn = c.phase == "play" and c.turn == c.me and alive
         has_cards = bool(c.hand)
         k = len(self.hand.selected())
-        if not alive and c.phase != "over":
-            hint = "你已经出局了,看大家继续吹牛吧。"
+        if c.watch and c.phase != "over":
+            hint = "👀 你在观战(看不到任何人的手牌),可以用右边的表情给大家打气。"
+        elif c.me not in c.shown_alive(now) and c.phase != "over":
+            hint = "你已经出局了,变成小幽灵看大家继续吹牛吧。"
         elif c.phase == "play":
             if my_turn:
                 if not has_cards:
@@ -797,6 +1009,9 @@ class LiarGame(QWidget):
         else:
             hint = ""
         self.hint.setText(hint)
+        self.hand.setVisible(not c.watch)
+        self.play_btn.setVisible(not c.watch)
+        self.liar_btn.setVisible(not c.watch)
         self.hand.set_hand(c.hand, (c.gid, c.round), my_turn and has_cards)
         k = len(self.hand.selected())
         if c.last and my_turn:
@@ -805,14 +1020,21 @@ class LiarGame(QWidget):
             self.play_btn.setText(f"出这 {k} 张" if k else "选 1~3 张出牌")
         self.play_btn.setEnabled(my_turn and has_cards and 1 <= k <= R.MAX_PLAY)
         self.liar_btn.setEnabled(my_turn and c.last is not None)
-        for b in self.emo_btns:
-            b.setEnabled(c.phase != "over" and c.me not in c.gone)
-        # 记录
-        key = (len(c.log), c.log[-1].get("k") if c.log else None, c.log[-1].get("r") if c.log else None)
+        can_emo = c.phase != "over" and c.me not in c.gone and time.monotonic() >= self._emo_cool
+        n_emo = getattr(c, "emote_n", len(R.EMOTES))
+        for i, b in enumerate(self.emo_btns):
+            b.setEnabled(can_emo and i < n_emo)
+        self.emo_quick.setEnabled(can_emo)
+        can_lw = c.can_lastword(time.monotonic()) if hasattr(c, "can_lastword") else False
+        if self.lw_btn.isVisible() != can_lw:
+            self.lw_btn.setVisible(can_lw)
+        # 记录(4.7.0:枪响之前只写「扣下第 n 枪……」)
+        shown_log = c.shown_log(now)
+        key = (len(shown_log), shown_log[-1].get("k") if shown_log else None, shown_log[-1].get("r") if shown_log else None)
         if key != self._log_key:
             self._log_key = key
             clear_layout(self.log_list)
-            for e in c.log[-40:]:
+            for e in shown_log[-40:]:
                 kind = e.get("k")
                 if kind == "round":
                     self.log_list.addWidget(label(f"—— 第 {e.get('r')} 轮 · 桌牌 {R.CARD_NAME.get(e.get('t'), e.get('t'))} ——", "spRound",
@@ -822,7 +1044,7 @@ class LiarGame(QWidget):
                         text = LOG_FMT[kind](c, e)
                     except Exception:                    # noqa: BLE001
                         continue
-                    self.log_list.addWidget(label(text, "spSay" if kind in ("liar", "reveal", "drink") else "spChat",
+                    self.log_list.addWidget(label(text, "spSay" if kind in ("liar", "reveal", "drink", "aim") else "spChat",
                                                   wrap=True))
             self.log_list.addStretch(1)
             QTimer.singleShot(0, lambda: self.log_area.verticalScrollBar().setValue(
@@ -853,6 +1075,23 @@ class LiarGame(QWidget):
         clear_layout(self.res_grid)
         drunk = o.get("drunk") if isinstance(o.get("drunk"), dict) else c.drunk
         chili = o.get("chili") if isinstance(o.get("chili"), dict) else {}
+        # 4.7.0 结算颁奖 + 生涯进度
+        awards = R.awards_from_stats(o.get("stats") if isinstance(o.get("stats"), dict) else {}, c.seats)
+        parts = [f"{a['ico']} {a['title']}:{'、'.join(c.nick(p) for p in a['who'])}({a['text']})" for a in awards]
+        extra = ""
+        g = getattr(self.w, "pet_growth", None)
+        st = getattr(g, "liar_stats", None)
+        if not c.watch and isinstance(st, dict):
+            from ..fun import LIAR_HAT_WINS
+            if g.is_unlocked("tavern_hat"):
+                extra = "🎩 酒馆之王礼帽已解锁"
+            else:
+                extra = f"🎩 酒馆之王礼帽:真人局赢 {min(st.get('wins', 0), LIAR_HAT_WINS)} / {LIAR_HAT_WINS} 场"
+        rank_line = "" if c.watch else rank_change_text(getattr(self.w, "lr_last_rank", None), c.gid)
+        if rank_line:
+            parts.append(rank_line)
+        self.res_awards.setText("\n".join(parts + ([extra] if extra else [])))
+        self.res_awards.setVisible(bool(parts or extra))
         for i, pid in enumerate(c.seats):
             box = QFrame()
             box.setObjectName("gmRow")
@@ -869,9 +1108,148 @@ class LiarGame(QWidget):
                 sub += f" · 子弹在第 {chili[pid]} 发"
             bl.addWidget(label(sub, "gmRowSub"))
             self.res_grid.addWidget(box, i // 2, i % 2)
-        self.back_btn.setVisible(self.w.lr_room is not None)
+        self.back_btn.setVisible(self.w.lr_room is not None and not c.watch)
         self.result.show()
         self.result.raise_()
+
+
+# ====================================================================== 4.7.1 排行榜
+def rank_change_text(lr, gid: str) -> str:
+    """结算界面的段位变化:「🥇 黄金老狐狸 · 积分 1083(+14)⬆ 升段!」;定级赛显示进度。"""
+    if not isinstance(lr, dict) or lr.get("gid") != gid:
+        return ""
+    t0, t1, d = lr["tier0"], lr["tier1"], lr["delta"]
+    if not t1["placed"]:
+        return f"🎲 定级赛 {lr['games']}/{RK.PLACEMENT_GAMES}(积分 {d:+d})"
+    text = f"{t1['ico']} {t1['name']} · 积分 {lr['after']}({d:+d})"
+    if not t0["placed"]:
+        return text + "  定级完成!"
+    if t1["name"] != t0["name"]:
+        return text + ("  ⬆ 升段!" if lr["after"] > lr["before"] else "  ⬇ 掉段了")
+    return text
+
+
+TIER_LADDER = "  ".join(f"{ico}{name} {floor}+" if floor else f"{ico}{name}" for floor, ico, name in reversed(RK.TIERS))
+
+
+class LiarRankPage(QWidget):
+    """六个榜单:胜场 / 胜率 / 骗术 / 火眼 / 命硬 / 本周;每行带段位徽章,自己那一行高亮。"""
+
+    def __init__(self, lw: "LiarWindow") -> None:
+        super().__init__()
+        self.lw, self.w = lw, lw.w
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 12, 22, 16)
+        root.setSpacing(10)
+        top = QHBoxLayout()
+        self.tier = label("", "gmHello")
+        top.addWidget(self.tier, 1)
+        root.addLayout(top)
+        self.ladder = label("段位(真人局,前 5 局定级):" + TIER_LADDER, "faint", wrap=True)
+        root.addWidget(self.ladder)
+        self.tabs = Segmented([(k, t) for k, t, _r in RK.BOARDS])
+        self.tabs.changed.connect(lambda _k: self.refresh(force=True))
+        root.addWidget(self.tabs)
+        self.rule = label("", "faint", wrap=True)
+        root.addWidget(self.rule)
+        self.area, self.list = scroll_list()
+        root.addWidget(self.area, 1)
+        self.me_bar = QFrame()
+        self.me_bar.setObjectName("gmMeBar")
+        ml = QHBoxLayout(self.me_bar)
+        ml.setContentsMargins(16, 10, 16, 10)
+        self.me_text = label("", "gmMeText", wrap=True)
+        ml.addWidget(self.me_text, 1)
+        root.addWidget(self.me_bar)
+        self._sig = None
+
+    def refresh(self, force: bool = False) -> None:
+        kind = self.tabs.current
+        st = self.w.lrk_my_stats() if hasattr(self.w, "lrk_my_stats") else {}
+        games, rating = int(st.get("games", 0)), int(st.get("rating", RK.START_RATING))
+        t = RK.tier_of(rating, games)
+        self.tier.setText(f"我的段位:{t['ico']} {t['name']}" + (f" · 积分 {rating}" if t["placed"] else "")
+                          + f" · 真人局 {games} 局 · 赢 {st.get('wins', 0)} 场")
+        rows = self.w.lrk_rows(kind)
+        sus = self.w.lrk_sus_count()
+        rule = dict((k, r) for k, _t, r in RK.BOARDS)[kind]
+        self.rule.setText(rule + " 只算真人局;名片都用本人身份签名,不在线的人显示最后一次的战绩。"
+                          + (f"  ⚠ 有 {sus} 人的战绩和你亲眼见过的对局对不上,已不参与排名。" if sus else ""))
+        sig = (kind, tuple((r["id"], r["value"], r["rating"], r["games"], r["online"], r["nick"], r["hat"],
+                            r["ts"] // 60000) for r in rows))
+        if sig != self._sig or force:
+            self._sig = sig
+            clear_layout(self.list)
+            if not rows:
+                empty = {"rate": f"还没有人打满 {RK.MIN_RATE_GAMES} 局真人局。",
+                         "week": "这周还没有人打过真人局,快开一桌抢本周榜一!"}.get(
+                    kind, "还没有人的酒馆战绩。和好友打完一局真人局,大家就会互相交换名片。")
+                self.list.addWidget(label(empty, "gmEmpty", wrap=True, center=True))
+            for r in rows[:100]:
+                self.list.addWidget(self._row(r, kind))
+            self.list.addStretch(1)
+        me = self.w.me.get("id", "")
+        mine = next((r for r in rows if r["id"] == me), None)
+        if mine is None:
+            if kind == "rate":
+                self.me_text.setText(f"真人局打满 {RK.MIN_RATE_GAMES} 局才上胜率榜(你现在 {games} 局)。")
+            elif games <= 0:
+                self.me_text.setText("你还没上榜:和好友打一局真人局(人机局不算)就能上榜!")
+            else:
+                self.me_text.setText("你还没上这个榜,继续加油!")
+            return
+        above = next((r for r in reversed(rows[:rows.index(mine)]) if r["rank"] < mine["rank"]), None)
+        text = f"你排第 {mine['rank']} 名 · {RK.fmt_value(mine, kind)}"
+        if above is None:
+            text += " —— 全场第一!" if mine["rank"] == 1 else ""
+        elif kind != "rate":
+            gap = int(above["value"] - mine["value"])
+            if gap > 0:
+                text += f" · 距第 {above['rank']} 名「{above['nick']}」还差 {gap}"
+        self.me_text.setText(text)
+
+    def _row(self, r: dict, kind: str) -> QFrame:
+        row = QFrame()
+        row.setObjectName("gmRankMe" if r["me"] else "gmRankRow")
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(10, 7, 16, 7)
+        lay.setSpacing(10)
+        rk = label({1: "🥇", 2: "🥈", 3: "🥉"}.get(r["rank"], str(r["rank"])), "gmRank")
+        rk.setFixedWidth(44)
+        rk.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(rk)
+        lay.addWidget(avatar_label(r["id"], r["nick"], 34))
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        name = label("", "gmRowTitle")
+        elide(name, r["nick"] + ("(我)" if r["me"] else "") + ("  🎩" if r["hat"] else ""), 220)
+        col.addWidget(name)
+        t = r["tier"]
+        sub = f"{t['ico']} {t['name']}" + (f" · {r['rating']}" if t["placed"] else "") + (f" · {r['pet']}" if r["pet"] else "")
+        if not r["online"]:
+            sub += f" · {RK.ago(r['ts'])}"
+        subl = label("", "gmRowSub")
+        elide(subl, sub, 260)
+        col.addWidget(subl)
+        lay.addLayout(col, 1)
+        if kind == "rate":
+            small = f"赢 {r['wins']} / {r['games']} 局"
+        elif kind == "week":
+            small = f"本周 {r['wg']} 局"
+        else:
+            small = f"{r['games']} 局 · 赢 {r['wins']}"
+        right = QVBoxLayout()
+        right.setSpacing(0)
+        b = label(RK.fmt_value(r, kind), "gmNum")
+        b.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        s = label(small, "gmRowSub")
+        s.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        right.addWidget(b)
+        right.addWidget(s)
+        lay.addLayout(right)
+        if r["hat"]:
+            row.setToolTip("戴着「酒馆之王礼帽」:真人局赢满 10 场解锁。")
+        return row
 
 
 class LiarWindow(Dialog):
@@ -892,10 +1270,13 @@ class LiarWindow(Dialog):
         hl.addStretch(1)
         self.status = label("", "gmMeChip")
         hl.addWidget(self.status)
+        self.rank_btn = button("🏆 排行榜", "", self.toggle_rank, 112)
+        hl.addWidget(self.rank_btn)
         self.head = head
         root.addWidget(head)
         self.stack = QStackedWidget()
-        self.pages = {"lobby": LiarLobby(self), "room": LiarRoom(self), "game": LiarGame(self)}
+        self.pages = {"lobby": LiarLobby(self), "room": LiarRoom(self), "game": LiarGame(self),
+                      "rank": LiarRankPage(self)}
         for p in self.pages.values():
             self.stack.addWidget(p)
         root.addWidget(self.stack, 1)
@@ -923,8 +1304,16 @@ class LiarWindow(Dialog):
                 self.pages["game"].stop()
             self.stack.setCurrentWidget(page)
         self.head.setVisible(key != "game")
-        if key in ("lobby", "room"):
+        self.rank_btn.setText("← 返回" if key == "rank" else "🏆 排行榜")
+        if key in ("lobby", "room", "rank"):
             page.refresh(force=True)
+
+    def toggle_rank(self) -> None:
+        """头部的「🏆 排行榜」/「← 返回」。"""
+        if self.current() == "rank":
+            self.go("room" if self.w.lr_room is not None else "lobby")
+        else:
+            self.go("rank")
 
     def start_game(self, c) -> None:
         self.go("game")
@@ -932,7 +1321,7 @@ class LiarWindow(Dialog):
 
     def tick(self) -> None:
         cur = self.current()
-        if cur in ("lobby", "room"):
+        if cur in ("lobby", "room", "rank"):
             self.pages[cur].refresh()
         room = self.w.lr_room
         self.status.setText(f"在房间「{room['name']}」里" if room else "还没进房间")

@@ -12,7 +12,7 @@ from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient, QTextOption
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
-from .. import imaging, sound as S, theme
+from .. import imaging, sound as S, theme, titles as TT
 from ..dialogs import Dialog, TextDialog, info
 from ..fun import (
     ACC_BY_ID, BADGES, FRIEND_PHOTO, FX_THEMES, GACHA_PITY, GACHA_POOL, PET_MAX_LEVEL, PetGrowth, SPECIES, TypingPet,
@@ -151,8 +151,10 @@ class WallDialog(Dialog):
         self.refresh()
 
     def refresh(self) -> None:
-        t = self.growth.title_text()
-        self.cur.setText(f"正在佩戴:「{t}」(别人在群里会看到)" if t else "还没佩戴称号。拿到的称号可以挂在名字旁边。")
+        resolve = getattr(self.parent(), "current_title_text", None)
+        t = resolve() if callable(resolve) else self.growth.title_text()
+        self.cur.setText(f"正在佩戴:「{t}」(别人在群里会看到)" if t
+                         else "还没佩戴称号。拿到的称号可以挂在名字旁边,也可以在宠物菜单「🏷 佩戴称号」里换。")
         for bid, b in self.btns.items():
             b.setText("取下" if self.growth.title == bid else "佩戴")
 
@@ -399,12 +401,13 @@ class PetMixin:
         self.chat_panel.pet_hit = self.pet_hit
         if self.pet_growth.grant_daily():
             QTimer.singleShot(3000, lambda: self.pet.say("今天的抽卡券到啦 🎟️", 4))
-        self.core.title = self.pet_growth.title_text()
+        self._title_tick = 0
+        self.refresh_wear_title()
         self._apply_fx_sound()
 
     def _restore_pet(self, acct: dict, st: dict) -> None:
         self.allow_visits = bool(st.get("allow_visits", True))
-        self.core.title = self.pet_growth.title_text()
+        self.refresh_wear_title()
         self._apply_fx_sound()
 
     def _settings_pet(self) -> dict:
@@ -412,6 +415,9 @@ class PetMixin:
 
     def _tick_pet(self, now: float) -> None:
         self._tick_pets(now)
+        self._title_tick = getattr(self, "_title_tick", 0) + 1
+        if self._title_tick % 30 == 0:                  # 农场赛季称号下周一到期、段位变了:隔一会儿重新算一次
+            self.refresh_wear_title()
         conv = self.current
         if (self.fun.get("skits") and self.fun.get("pet") and conv is not None and conv.kind == "dm"
                 and self.visitor is None and not self.pet_away and self.window_visible() and self.isActiveWindow()
@@ -624,7 +630,7 @@ class PetMixin:
         g = self.pet_growth
         fm.addSeparator()
         fm.addAction("📔  宠物日记", self.show_diary)
-        t = g.title_text()
+        t = self.current_title_text()
         fm.addAction(f"🏆  成就墙和称号({len(g.badges)}/{len(BADGES)}" + (f" · 「{t}」" if t else "") + ")", self.show_wall)
         fm.addAction(f"🎰  抽卡({g.tickets} 张券)", self.show_gacha)
         fm.addAction(f"💞  宠物的朋友({len(g.friends)})", self.show_friends)
@@ -723,7 +729,47 @@ class PetMixin:
 
     def show_wall(self) -> None:
         WallDialog(self, self.pet_growth).exec()
-        self.core.title = self.pet_growth.title_text()
+        self.refresh_wear_title()
+
+    # ---------------------------------------------------------------- 4.7.2 可佩戴称号(见 titles.py)
+    def current_title_text(self) -> str:
+        """现在戴着的称号文字(过期 / 没拿到的算没戴)。"""
+        return TT.resolve(self.pet_growth.title, self.pet_growth, getattr(self, "farm_model", None))
+
+    def refresh_wear_title(self) -> None:
+        """把要随消息发出去的称号更新成最新的(段位升了、赛季称号到期都会变)。"""
+        self.core.title = self.current_title_text()
+
+    def wear_title(self, key: str) -> None:
+        g = self.pet_growth
+        g.title = TT.normalize(key) if key and TT.valid_key(key) else ""
+        self.refresh_wear_title()
+        t = self.core.title
+        if self.fun.get("pet"):
+            self.pet.say(f"戴上称号「{t}」啦 ✨" if t else "称号摘下来了", 3)
+        self.save_account()
+
+    def fill_title_menu(self, menu) -> None:
+        """宠物菜单「🏷 佩戴称号」:按来源分组列出拥有的称号,戴着的打勾,最后是「不佩戴」。"""
+        g = self.pet_growth
+        groups = TT.owned(g, getattr(self, "farm_model", None))
+        cur = TT.normalize(g.title) if self.core.title else ""
+        if hasattr(menu, "setToolTipsVisible"):
+            menu.setToolTipsVisible(True)
+        if not groups:
+            menu.addAction("还没有称号:成就墙、农场赛季、骗子酒馆都能拿").setEnabled(False)
+        for name, rows in groups:
+            menu.addAction(name).setEnabled(False)
+            for key, text, desc in rows:
+                act = menu.addAction(f"    {text}", lambda k=key: self.wear_title(k))
+                act.setCheckable(True)
+                act.setChecked(key == cur)
+                act.setToolTip(desc)
+            menu.addSeparator()
+        off = menu.addAction("不佩戴", lambda: self.wear_title(""))
+        off.setCheckable(True)
+        off.setChecked(not cur)
+        menu.addAction("🏆  查看成就墙…", self.show_wall)
 
     def show_gacha(self) -> None:
         GachaDialog(self, self.pet_growth, self.gacha_draw).exec()

@@ -70,7 +70,7 @@ export function createWorld(K, look, opts = {}) {
 
   // 4.4：游戏内昼夜（1 游戏日 = 现实 24 分钟，按 Unix 时间换算，局域网天色一致）+ 浮空岛 + 等级庄园 + 小生命
   const high = opts.high !== false;
-  const sky = createSky(scene, K, { high });
+  const sky = createSky(scene, K, { high, shadowRes: opts.shadowRes || 0 });
   sky.onLamp((k) => {
     for (const { m, d, n } of reg.nights) m.emissiveIntensity = d + (n - d) * k;
     for (const { l, d, n } of reg.lights) l.intensity = d + (n - d) * k;

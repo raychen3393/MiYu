@@ -19,10 +19,12 @@ from ..fun import SLOTS, PetGrowth
 from ..sound import play_game_sfx
 from ..ui import button, label
 from . import farm_config as CFG
-from .farm_canvas3d import farm3d_dir, format_farm_diag_copy, format_farm_diag_line, get_farm_aa
+from .farm_canvas3d import (
+    farm3d_dir, format_farm_diag_copy, format_farm_diag_line, get_farm_aa, get_farm_quality, get_farm_tilt,
+)
 from .farm_model import FarmModel
 from .farm_p2p import FarmP2PService
-from .farm_scene3d import clean_farm_aa
+from .farm_scene3d import clean_farm_aa, clean_farm_quality
 
 
 def crop_thumb_path(crop_id: str) -> str:
@@ -1176,6 +1178,17 @@ FARM_AA_OPTIONS: tuple[tuple[str, str], ...] = (
     ("off", "关闭"),
 )
 
+# 4.6.4：画质档位与远景移轴开关
+FARM_QUALITY_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("high", "高（默认）"),
+    ("medium", "中"),
+    ("low", "低"),
+)
+FARM_TILT_OPTIONS: tuple[tuple[bool, str], ...] = (
+    (True, "开启（默认）"),
+    (False, "关闭"),
+)
+
 
 class FarmSettingsDialog(Dialog):
     """3D 农场设置弹窗：抗锯齿切换（fun['farm_aa']）与显卡/抗锯齿/MSAA 诊断信息。"""
@@ -1219,6 +1232,47 @@ class FarmSettingsDialog(Dialog):
         )
         al.addWidget(self.aa_hint)
         lay.addWidget(aa_card)
+
+        # ---- 画质与移轴卡片（4.6.4）
+        q_card = QFrame(self)
+        q_card.setObjectName("plainCard")
+        ql = QVBoxLayout(q_card)
+        ql.setContentsMargins(12, 10, 12, 10)
+        ql.setSpacing(6)
+
+        q_row = QHBoxLayout()
+        q_row.addWidget(label("画质", "cardTitle"))
+        q_row.addStretch(1)
+        self.quality_combo = QComboBox(self)
+        cur_q = get_farm_quality(win)
+        for idx, (val, text) in enumerate(FARM_QUALITY_OPTIONS):
+            self.quality_combo.addItem(text, val)
+            if val == cur_q:
+                self.quality_combo.setCurrentIndex(idx)
+        self.quality_combo.currentIndexChanged.connect(self._on_quality_changed)
+        q_row.addWidget(self.quality_combo)
+        ql.addLayout(q_row)
+
+        t_row = QHBoxLayout()
+        t_row.addWidget(label("远景移轴虚化", "cardTitle"))
+        t_row.addStretch(1)
+        self.tilt_combo = QComboBox(self)
+        cur_t = get_farm_tilt(win)
+        for idx, (val, text) in enumerate(FARM_TILT_OPTIONS):
+            self.tilt_combo.addItem(text, val)
+            if val == cur_t:
+                self.tilt_combo.setCurrentIndex(idx)
+        self.tilt_combo.currentIndexChanged.connect(self._on_tilt_changed)
+        t_row.addWidget(self.tilt_combo)
+        ql.addLayout(t_row)
+
+        self.q_hint = label(
+            "修改后重新打开农场生效。电脑较卡时可改成「中」或「低」：低档会关掉泛光、环境反射和移轴；"
+            "移轴只会轻轻虚化画面最顶上的远景天边。",
+            "faint", wrap=True,
+        )
+        ql.addWidget(self.q_hint)
+        lay.addWidget(q_card)
 
         # ---- 诊断信息卡片
         diag_card = QFrame(self)
@@ -1289,6 +1343,31 @@ class FarmSettingsDialog(Dialog):
         self.aa_hint.setText(
             f"✅ 已保存抗锯齿设置（{label_txt}），重新打开农场后生效。"
         )
+
+    def _save_fun(self, key: str, val) -> None:
+        if hasattr(self.win, "set_fun") and callable(self.win.set_fun):
+            self.win.set_fun(key, val)
+        else:
+            fun = getattr(self.win, "fun", None)
+            if isinstance(fun, dict):
+                fun[key] = val
+        if hasattr(self.win, "save_account") and callable(self.win.save_account):
+            try:
+                self.win.save_account()
+            except Exception:                           # noqa: BLE001
+                pass
+
+    def _on_quality_changed(self, idx: int) -> None:
+        raw = FARM_QUALITY_OPTIONS[idx][0] if 0 <= idx < len(FARM_QUALITY_OPTIONS) else self.quality_combo.currentData()
+        val = clean_farm_quality(raw)
+        self._save_fun("farm_quality", val)
+        txt = dict(FARM_QUALITY_OPTIONS).get(val, val)
+        self.q_hint.setText(f"✅ 已保存画质设置（{txt}），重新打开农场后生效。")
+
+    def _on_tilt_changed(self, idx: int) -> None:
+        val = FARM_TILT_OPTIONS[idx][0] if 0 <= idx < len(FARM_TILT_OPTIONS) else bool(self.tilt_combo.currentData())
+        self._save_fun("farm_tilt", bool(val))
+        self.q_hint.setText(f"✅ 已{'开启' if val else '关闭'}远景移轴虚化，重新打开农场后生效。")
 
     def diagnostic_text(self) -> str:
         return format_farm_diag_copy(

@@ -444,6 +444,7 @@ const GradeShader = {
     uSat: { value: 1.04 },
     uLift: { value: 0.028 },
     uContrast: { value: 1.04 },
+    uPivot: { value: 0 },
     uCanvas: { value: 0 },
     uChroma: { value: 0 },
     uRes: { value: new THREE.Vector2(1, 1) },
@@ -452,7 +453,7 @@ const GradeShader = {
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uVignette; uniform vec3 uWarm; uniform vec3 uCool; uniform float uSat;
-    uniform float uTime; uniform float uLift; uniform float uContrast; uniform float uCanvas; uniform float uChroma; uniform vec2 uRes;
+    uniform float uTime; uniform float uLift; uniform float uContrast; uniform float uPivot; uniform float uCanvas; uniform float uChroma; uniform vec2 uRes;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
@@ -471,8 +472,15 @@ const GradeShader = {
       c.rgb = mix(vec3(l), c.rgb, uSat);
       c.rgb *= mix(uCool, uWarm, smoothstep(0.14, 0.82, l));
       // 轻柔暗部提亮与电影微反差
+      // 4.6.4：这一步在 OutputPass（色调映射 + sRGB）之前的线性空间里。线性 0.05 的提亮经 sRGB 后接近 26% 灰，
+      // 所以软陶风改由 sky.js 按时段给极小的 lift（夜里 0），反差改成以线性中灰 uPivot 为支点的幂次反差，
+      // 不再以 0.5 为支点把暗部整体压黑或抬灰。uPivot = 0 时保持旧的线性反差（其它画风不受影响）。
       c.rgb = mix(c.rgb, vec3(1.0, 0.97, 0.92), uLift * (1.0 - l));
-      c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
+      if (uPivot > 0.0) {
+        c.rgb = uPivot * pow(max(c.rgb / uPivot, vec3(0.0)), vec3(uContrast));
+      } else {
+        c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
+      }
       // 柔和电影暗角
       c.rgb *= 1.0 - uVignette * smoothstep(0.22, 0.88, dot(d, d) * 2.15);
       // 极细腻手绘画纸/帆布纹理
@@ -487,17 +495,19 @@ const GradeShader = {
     }`,
 };
 
+// 4.6.4 非对称轻移轴：只把屏幕最顶上约 14% 的远景天边轻轻虚化，屏幕下半部分完全不虚化
+// （底部正是观测台、泡泡机、豪华喷泉和瀑布这些贵重摆件常在的位置）。vUv.y = 1 是屏幕顶边。
 const TiltShiftShader = {
   uniforms: {
     tDiffuse: { value: null }, uDir: { value: new THREE.Vector2(1, 0) }, uTexel: { value: new THREE.Vector2(1, 1) },
-    uFocus: { value: 0.47 }, uBand: { value: 0.24 }, uAmount: { value: 0 },
+    uTop: { value: 0.86 }, uRamp: { value: 0.13 }, uAmount: { value: 0 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform vec2 uDir; uniform vec2 uTexel; uniform float uFocus; uniform float uBand; uniform float uAmount;
+    uniform sampler2D tDiffuse; uniform vec2 uDir; uniform vec2 uTexel; uniform float uTop; uniform float uRamp; uniform float uAmount;
     varying vec2 vUv;
     void main(){
-      float k = smoothstep(uBand, uBand + 0.36, abs(vUv.y - uFocus)) * uAmount;
+      float k = smoothstep(uTop, uTop + uRamp, vUv.y) * uAmount;
       if (k < 0.01) { gl_FragColor = texture2D(tDiffuse, vUv); return; }
       vec2 st = uDir * uTexel * k * 1.6;
       vec4 c = texture2D(tDiffuse, vUv) * 0.1964;
@@ -512,29 +522,48 @@ const TiltShiftShader = {
 const STYLE_GRADE = {
   stylized: { warm: [1.04, 1.0, 0.94], cool: [0.93, 0.97, 1.05], sat: 1.08, lift: 0.008, contrast: 1.08, canvas: 0.35, chroma: 0.0022, tilt: 0 },
   lowpoly: { warm: [1.03, 1.0, 0.95], cool: [0.97, 0.99, 1.04], sat: 0.96, lift: 0.035, contrast: 1.0, canvas: 0, chroma: 0, tilt: 0 },
-  clay: { warm: [1.04, 1.0, 0.95], cool: [0.98, 0.98, 1.03], sat: 0.94, lift: 0.05, contrast: 0.99, canvas: 0, chroma: 0, tilt: 0.6 },
+  // 4.6.4：软陶风去灰去奶白。sat / lift / contrast 只是开场默认值，运行中由 sky.js 按时段平滑下发；
+  // pivot 为线性中灰支点（> 0 时用幂次反差），tilt 为非对称轻移轴强度（只虚化顶部远景）。
+  clay: { warm: [1.05, 1.0, 0.93], cool: [0.93, 0.97, 1.06], sat: 1.06, lift: 0.006, contrast: 1.04, pivot: 0.18, canvas: 0, chroma: 0, tilt: 0.45 },
 };
 
-export function createPainterlyLook(renderer, { quality = 'high', style = 'clay', maxDpr = 0, aa = 'auto' } = {}) {
+// 4.6.4 软陶风轻量 IBL：普通哑光软陶只吃一点环境光（避免发白），金属 / 水 / 玻璃这类亮面单独挂环境贴图并给足强度。
+// 哑光 0.14：白天半球光 0.68 + 环境光合起来的阴影亮度与 4.6.3 去掉 lift 之后相当，只是多了天蓝 / 草绿的方向变化，
+// 不会再把阴影抬亮、抬灰（0.25 时阴影补光比 4.6.3 高约一半，画面又会发平）。
+export const CLAY_IBL = { matte: 0.14, glossy: 1.3 };
+// 4.6.4 软陶 sheen（掠射角绒光）：原 0.55 在 52° 俯视下整片发白发雾，降到 0.18。
+export const CLAY_SHEEN = 0.18;
+export const QUALITY_LEVELS = ['high', 'medium', 'low'];
+
+export function createPainterlyLook(renderer, { quality = 'high', style = 'clay', maxDpr = 0, aa = 'auto', tilt = true } = {}) {
+  if (!QUALITY_LEVELS.includes(quality)) quality = 'high';
   const high = quality !== 'low';
+  const medium = quality === 'medium';
   if (!STYLE_GRADE[style]) style = 'clay';
   const SG = STYLE_GRADE[style];
   const stylized = style === 'stylized';
   const clay = style === 'clay';
+  // 画质：高 = 原样；中 = 像素比封顶 1.25；低 = 像素比 1.0、无泛光、无环境反射、无移轴
+  const dprCap = !high ? 1.0 : medium ? Math.min(1.25, maxDpr > 0 ? maxDpr : 1.25) : (maxDpr > 0 ? maxDpr : 2);
+  const tiltBase = high && tilt !== false ? (SG.tilt || 0) : 0;
 
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = high ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr > 0 ? maxDpr : (high ? 2 : 1.25)));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
   renderer.setClearColor(0x000000, 0);
 
   const painterly = stylized ? makePainterlyMaps(11, high ? 384 : 256) : null;
   const brush = stylized ? painterly.map : makeBrushTexture(3);
   const grain = clay ? makeGrainTexture() : null;
   const variantTex = makeVariantTextures();
-  const envs = stylized ? createEnvironmentSet(renderer) : null;
+  const envs = (stylized || (clay && high)) ? createEnvironmentSet(renderer) : null;
+  // 软陶亮面材质（金属 / 水 / 玻璃）：直接挂各自的环境贴图（scene.environment 会用 environmentIntensity
+  // 覆盖材质自己的 envMapIntensity，所以亮面要单独挂才能比哑光面更亮）。每新建一个亮面材质 epoch + 1，
+  // applyEnv 在换天色或出现新亮面材质时才遍历一次场景，平时零开销。
+  let glossyEpoch = 0;
 
   function toon(hex, o = {}) {
     let m;
@@ -578,13 +607,21 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
         color: hex,
         roughness: Math.max(0.78, o.roughness ?? 0.92),
         metalness: Math.min(o.metalness ?? 0, 0.55),
-        sheen: 0.55, sheenRoughness: 0.85, sheenColor: new THREE.Color(0xfff6ea),
+        sheen: CLAY_SHEEN, sheenRoughness: 0.85, sheenColor: new THREE.Color(0xfff6ea),
         flatShading: false,
         transparent: !!o.transparent,
         opacity: o.opacity ?? 1,
       });
       if (o.roughness != null && o.roughness < 0.3) m.roughness = 0.45;
       if (!o.noBrush) m.map = grain;
+      const glossy = (o.metalness ?? 0) > 0.35 || (o.roughness != null && o.roughness < 0.35)
+        || (!!o.transparent && (o.roughness ?? 1) < 0.4);
+      if (glossy && envs) {
+        m.envMap = envs.day;
+        m.envMapIntensity = o.envMapIntensity ?? CLAY_IBL.glossy;
+        m.userData.iblGlossy = true;
+        glossyEpoch++;
+      }
     } else {
       m = new THREE.MeshStandardMaterial({
         color: hex,
@@ -621,7 +658,7 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
   let grade = null;
   let tiltH = null;
   let tiltV = null;
-  let tiltAmount = SG.tilt;
+  let tiltAmount = tiltBase;
   let size = { w: 1, h: 1 };
 
   function texel() {
@@ -657,10 +694,11 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
     grade.uniforms.uSat.value = SG.sat;
     grade.uniforms.uLift.value = SG.lift;
     grade.uniforms.uContrast.value = SG.contrast;
+    grade.uniforms.uPivot.value = SG.pivot || 0;
     grade.uniforms.uCanvas.value = high ? SG.canvas : 0;
     grade.uniforms.uChroma.value = high ? SG.chroma : 0;
     composer.addPass(grade);
-    if (SG.tilt > 0) {
+    if (tiltBase > 0) {
       tiltH = new ShaderPass(TiltShiftShader);
       tiltV = new ShaderPass(TiltShiftShader);
       tiltV.uniforms.uDir.value.set(0, 1);
@@ -686,7 +724,16 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
     if (!envs || !scene) return;
     const tex = envs[mode] || envs.day;
     if (scene.environment !== tex) scene.environment = tex;
-    scene.environmentIntensity = intensity;
+    scene.environmentIntensity = clay ? intensity * CLAY_IBL.matte : intensity;
+    if (!clay) return;
+    const ud = scene.userData;
+    if (ud.iblMode === mode && ud.iblEpoch === glossyEpoch) return;
+    ud.iblMode = mode;
+    ud.iblEpoch = glossyEpoch;
+    scene.traverse((o) => {
+      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (const mt of mats) if (mt.userData && mt.userData.iblGlossy && mt.envMap !== tex) mt.envMap = tex;
+    });
   }
 
   return {
@@ -709,16 +756,21 @@ export function createPainterlyLook(renderer, { quality = 'high', style = 'clay'
       renderer.setSize(w, h, false);
       if (composer) { composer.setSize(w, h); syncSizes(); }
     },
-    setGrade({ vignette, sat, bloomStrength, warm, cool } = {}) {
+    setGrade({ vignette, sat, bloomStrength, bloomRadius, warm, cool, lift, contrast } = {}) {
       if (grade) {
         if (vignette != null) grade.uniforms.uVignette.value = vignette;
         if (sat != null) grade.uniforms.uSat.value = sat;
+        if (lift != null) grade.uniforms.uLift.value = Math.max(0, lift);
+        if (contrast != null) grade.uniforms.uContrast.value = Math.max(0.8, Math.min(1.25, contrast));
         if (warm) grade.uniforms.uWarm.value.setRGB(...warm);
         if (cool) grade.uniforms.uCool.value.setRGB(...cool);
       }
       if (bloom && bloomStrength != null) bloom.strength = bloomStrength;
+      if (bloom && bloomRadius != null) bloom.radius = bloomRadius;
     },
-    setTilt(v = SG.tilt) { tiltAmount = v; },
+    get tiltEnabled() { return tiltBase > 0; },
+    quality,
+    setTilt(v = tiltBase) { tiltAmount = tiltBase > 0 ? v : 0; },
     render(scene, camera, t = 0) {
       ensureComposer(scene, camera);
       renderPass.scene = scene;

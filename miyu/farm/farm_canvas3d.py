@@ -23,8 +23,8 @@ from ..theme import is_dark
 from ..ui import button, label, resource_path
 from ..version import VERSION
 from .farm_scene3d import (
-    BRIDGE_PREFIX, active_unlocked, clean_farm_aa, dumps_state, parse_bridge_message, quick_action, scene_state,
-    shown_plots,
+    BRIDGE_PREFIX, active_unlocked, clean_farm_aa, clean_farm_quality, clean_farm_tilt, dumps_state,
+    parse_bridge_message, quick_action, scene_state, shown_plots,
 )
 
 BOOT_TIMEOUT_MS = 25_000
@@ -37,13 +37,36 @@ def get_farm_aa(win=None) -> str:
     return clean_farm_aa(fun.get("farm_aa") if isinstance(fun, dict) else None)
 
 
-def farm_home_url(home_path: str, aa: str = "auto", qurl_cls=None):
-    """构造 3D 农场本地页面 URL，并附带合法的 ?aa=auto|smaa|off 查询参数。"""
+def get_farm_quality(win=None) -> str:
+    """读取 fun['farm_quality'] 画质档位（旧存档无该字段时默认 'high'）。"""
+    fun = getattr(win, "fun", None)
+    return clean_farm_quality(fun.get("farm_quality") if isinstance(fun, dict) else None)
+
+
+def get_farm_tilt(win=None) -> bool:
+    """读取 fun['farm_tilt'] 移轴开关（旧存档无该字段时默认开启）。"""
+    fun = getattr(win, "fun", None)
+    return clean_farm_tilt(fun.get("farm_tilt", True) if isinstance(fun, dict) else True)
+
+
+def farm_query(aa: str = "auto", quality: str = "high", tilt: bool = True) -> str:
+    """3D 农场页面查询串：总带 aa；画质与移轴只在不是默认值（高 / 开）时追加，默认设置下 URL 与 4.6.3 完全一致。"""
+    parts = [f"aa={clean_farm_aa(aa)}"]
+    q = clean_farm_quality(quality)
+    if q != "high":
+        parts.append(f"q={q}")
+    if not clean_farm_tilt(tilt):
+        parts.append("tilt=0")
+    return "&".join(parts)
+
+
+def farm_home_url(home_path: str, aa: str = "auto", qurl_cls=None, *, quality: str = "high", tilt: bool = True):
+    """构造 3D 农场本地页面 URL，并附带合法的 ?aa=auto|smaa|off（以及非默认的 q= / tilt=）查询参数。"""
     if qurl_cls is None:
         qurl_cls = _webengine()["QUrl"]
     url = qurl_cls.fromLocalFile(home_path)
     if hasattr(url, "setQuery"):
-        url.setQuery(f"aa={clean_farm_aa(aa)}")
+        url.setQuery(farm_query(aa, quality, tilt))
     return url
 
 
@@ -370,7 +393,8 @@ class FarmStage3D(QWidget):
         try:
             we = _webengine()
             home_path = os.path.join(farm3d_dir(), "index.html")
-            home = farm_home_url(home_path, self._aa_setting, we["QUrl"])
+            home = farm_home_url(home_path, self._aa_setting, we["QUrl"],
+                                 quality=get_farm_quality(self.win), tilt=get_farm_tilt(self.win))
             view = we["View"](self)
             page = we["Page"](we["profile"], self._on_bridge, home_path, view)
             view.setPage(page)

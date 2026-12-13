@@ -105,14 +105,14 @@ export function buildTavern(scene) {
   wainscot.position.set(0, 0.46, -3.5);
   root.add(wainscot);
 
-  // 图二标志性：右后方厚重红砖承重柱
+  // 图二标志性：右后方厚重红砖承重柱（4.7.4 略向右移让出右后视野给熊酒保小吧台）
   const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.78, 3.9, 0.78), pillarMat);
-  pillar.position.set(2.45, 1.95, -2.55);
+  pillar.position.set(3.45, 1.95, -2.55);
   pillar.castShadow = true;
   pillar.receiveShadow = true;
   root.add(pillar);
   const pillarCap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.92), trimWoodMat);
-  pillarCap.position.set(2.45, 3.65, -2.55);
+  pillarCap.position.set(3.45, 3.65, -2.55);
   root.add(pillarCap);
 
   // 左后方冷青月光楼梯门洞（柔和渐暗雾青渐变，还原电影冷暖对比而不刺眼）
@@ -185,7 +185,7 @@ export function buildTavern(scene) {
   keys.position.set(-0.32, 0.86, -2.76);
   root.add(keys);
 
-  // 几只发光微暗的酒瓶
+  // 几只发光微暗的酒瓶（4.7.4 靠后沿整齐排放 z=-3.32，留出钢琴前沿通道给小橘猫溜达，绝不穿模）
   const bottleCols = [0x4c9a3d, 0xc87424, 0x9c2830, 0x3b7688, 0xd9a13b];
   for (let i = 0; i < 6; i++) {
     const bm = new THREE.MeshStandardMaterial({
@@ -193,13 +193,13 @@ export function buildTavern(scene) {
       emissive: bottleCols[i % bottleCols.length], emissiveIntensity: 0.14,
     });
     const b = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.042, 0.24, 10), bm);
-    b.position.set(-0.92 + i * 0.24, 1.44, -3.06);
+    b.position.set(-0.92 + i * 0.24, 1.44, -3.32);
     root.add(b);
   }
 
   // 酒桶 & 贴画
   const barrelMat = new THREE.MeshStandardMaterial({ color: 0x452617, roughness: 0.85 });
-  for (const [bx, bz, s] of [[1.32, -2.95, 1.0], [-1.72, -3.05, 0.88], [3.15, -1.65, 1.05]]) {
+  for (const [bx, bz, s] of [[1.18, -3.05, 0.95], [-2.18, -3.08, 0.88], [3.55, -1.45, 1.05]]) {
     const bar = new THREE.Group();
     bar.position.set(bx, 0, bz);
     bar.scale.setScalar(s);
@@ -217,8 +217,8 @@ export function buildTavern(scene) {
 
   // 左后角落低光吟游乐手剪影（致敬图二后景弹琴的酒馆乐手！）
   const bard = new THREE.Group();
-  bard.position.set(-1.75, 0, -2.35);
-  bard.rotation.y = 0.42;
+  bard.position.set(-2.55, 0, -2.58);
+  bard.rotation.y = 0.56;
   const bardCloth = new THREE.MeshStandardMaterial({ color: 0x2a2320, roughness: 0.9 });
   const bardFur = new THREE.MeshStandardMaterial({ color: 0x7a5138, roughness: 0.85 });
   const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.68, 12), trimWoodMat);
@@ -246,6 +246,133 @@ export function buildTavern(scene) {
   guitar.add(neck);
   bard.add(guitar);
   root.add(bard);
+
+  // ---------------------------------------------------------------- 4.7.0 酒馆氛围：酒保、点唱机、溜达的小猫（零真光源）
+  // 右后空档小吧台 + 擦杯子的熊酒保（4.7.4 移至右后开放视线缝隙并略抬踏板，6 人桌也能清晰看到）
+  const counter = new THREE.Group();
+  counter.position.set(2.26, 0, -2.94);
+  counter.rotation.y = -0.26;
+  const ctop = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.08, 0.52), trimWoodMat);
+  ctop.position.y = 1.16;
+  const cbody = new THREE.Mesh(new THREE.BoxGeometry(1.28, 1.12, 0.44), darkWoodMat);
+  cbody.position.y = 0.56;
+  counter.add(ctop, cbody);
+  for (let i = 0; i < 3; i++) {
+    const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.045, 0.12, 10), brassMat);
+    mug.position.set(-0.44 + i * 0.16, 1.26, 0.12);
+    counter.add(mug);
+  }
+  root.add(counter);
+
+  const keepMatVest = new THREE.MeshStandardMaterial({ color: 0x1d1b22, roughness: 0.8 });
+  const keepMatShirt = new THREE.MeshStandardMaterial({ color: 0xe9e1d2, roughness: 0.85 });
+  const keepMatFur = new THREE.MeshStandardMaterial({ color: 0x9b6642, roughness: 0.85 });
+  const keeper = new THREE.Group();
+  keeper.position.set(2.34, 0.20, -3.26);
+  keeper.rotation.y = -0.34;
+  const kTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.62, 14), keepMatShirt);
+  kTorso.position.y = 1.18;
+  const kVest = new THREE.Mesh(new THREE.CylinderGeometry(0.212, 0.245, 0.42, 14, 1, true), keepMatVest);
+  kVest.position.y = 1.12;
+  const kHead = new THREE.Group();
+  kHead.position.set(0, 1.62, 0.02);
+  kHead.add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12), keepMatFur));
+  for (const sx of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), keepMatFur);
+    ear.position.set(sx * 0.13, 0.15, -0.01);
+    kHead.add(ear);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), new THREE.MeshBasicMaterial({ color: 0x120c0a }));
+    eye.position.set(sx * 0.065, 0.03, 0.17);
+    kHead.add(eye);
+  }
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd3a77d, roughness: 0.8 }));
+  snout.position.set(0, -0.04, 0.16);
+  snout.scale.set(1, 0.75, 0.8);
+  kHead.add(snout);
+  const bow = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.03), new THREE.MeshStandardMaterial({ color: 0x9c1c24, roughness: 0.6 }));
+  bow.position.set(0, 1.46, 0.2);
+  keeper.add(kTorso, kVest, kHead, bow);
+  const kArmR = new THREE.Group();                    // 右手拿抹布绕圈擦杯子
+  kArmR.position.set(-0.2, 1.36, 0.04);
+  const kArmRMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.3, 4, 8), keepMatShirt);
+  kArmRMesh.position.y = -0.17;
+  kArmR.add(kArmRMesh);
+  const towel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.06), new THREE.MeshStandardMaterial({ color: 0xf1ebe0, roughness: 0.95 }));
+  towel.position.set(0, -0.36, 0.02);
+  kArmR.add(towel);
+  kArmR.rotation.set(-1.0, 0, -0.55);
+  const kArmL = new THREE.Group();
+  kArmL.position.set(0.2, 1.36, 0.04);
+  const kArmLMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.3, 4, 8), keepMatShirt);
+  kArmLMesh.position.y = -0.17;
+  kArmL.add(kArmLMesh);
+  const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xcfe6ee, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.55 }));
+  glass.position.set(0, -0.38, 0.05);
+  kArmL.add(glass);
+  kArmL.rotation.set(-1.15, 0, 0.6);
+  keeper.add(kArmR, kArmL);
+  root.add(keeper);
+
+  // 钢琴旁的复古点唱机（4.7.4 挪到左后空档并垫木台，6 人桌也能在柴犬与狐狸之间清楚看到霓虹彩灯）
+  const juke = new THREE.Group();
+  juke.position.set(-1.95, 0.48, -3.14);
+  juke.rotation.y = 0.26;
+  const jPlinth = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.48, 0.40), trimWoodMat);
+  jPlinth.position.y = -0.24;
+  juke.add(jPlinth);
+  const jBody = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.02, 0.34), new THREE.MeshStandardMaterial({ color: 0x5a2d16, roughness: 0.55, metalness: 0.15 }));
+  jBody.position.y = 0.51;
+  const jTop = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.34, 20, 1, false, 0, Math.PI), jBody.material);
+  jTop.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+  jTop.position.y = 1.02;
+  const jPanelMat = new THREE.MeshBasicMaterial({ color: 0x6b3a1e });
+  const jPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.42), jPanelMat);
+  jPanel.position.set(0, 0.74, 0.175);
+  const jGrill = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.26), new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.7, metalness: 0.4 }));
+  jGrill.position.set(0, 0.3, 0.176);
+  const jGlowMat = new THREE.SpriteMaterial({
+    map: makeSoftGlowTexture('rgba(255,150,220,0.8)', 'rgba(120,80,255,0.25)'),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0,
+  });
+  const jGlow = new THREE.Sprite(jGlowMat);
+  jGlow.position.set(0, 0.8, 0.3);
+  jGlow.scale.setScalar(1.0);
+  juke.add(jBody, jTop, jPanel, jGrill, jGlow);
+  root.add(juke);
+  const jukeCol = new THREE.Color();
+
+  // 偶尔从钢琴顶上溜达过去的小橘猫
+  const catMat = new THREE.MeshStandardMaterial({ color: 0xe8933a, roughness: 0.85 });
+  const cat = new THREE.Group();
+  const cBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.16, 4, 8), catMat);
+  cBody.rotation.z = Math.PI / 2;
+  cBody.position.y = 0.1;
+  const cHead = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), catMat);
+  cHead.position.set(0.15, 0.16, 0);
+  for (const sz of [-1, 1]) {
+    const ce = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.05, 6), catMat);
+    ce.position.set(0.16, 0.22, sz * 0.032);
+    cat.add(ce);
+  }
+  const cTail = new THREE.Group();
+  cTail.position.set(-0.13, 0.12, 0);
+  const cTailMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.14, 3, 6), catMat);
+  cTailMesh.position.y = 0.08;
+  cTail.add(cTailMesh);
+  const cLegs = [];
+  for (const [lx, lz] of [[0.08, 0.03], [0.08, -0.03], [-0.08, 0.03], [-0.08, -0.03]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.08, 6), catMat);
+    leg.position.set(lx, 0.04, lz);
+    cat.add(leg);
+    cLegs.push(leg);
+  }
+  cat.add(cBody, cHead, cTail);
+  cat.position.set(-1.02, 1.32, -2.92);                 // 4.7.4 沿钢琴前沿溜达（酒瓶在 z=-3.32，彻底不穿模）
+  cat.visible = false;
+  root.add(cat);
+  let catNext = 18 + Math.random() * 20;
+  let catT0 = -1;
 
   // ---------------------------------------------------------------- 3. 核心：红木白圈圆桌 + 桌牌立架
   const TABLE_Y = 0.78;
@@ -385,7 +512,38 @@ export function buildTavern(scene) {
   backGlow.position.set(0, 2.25, -2.6);
   scene.add(backGlow);
 
-  function update(t) {
+  function update(t, opts = {}) {
+    // 4.7.0 酒保擦杯子、偶尔看一眼牌桌
+    kArmR.rotation.x = -1.0 + Math.sin(t * 5.2) * 0.12;
+    kArmR.rotation.z = -0.55 + Math.cos(t * 5.2) * 0.1;
+    kHead.rotation.y = Math.sin(t * 0.23) > 0.6 ? 0.5 : Math.sin(t * 0.7) * 0.08;
+    // 点唱机：BGM 开着时彩灯流转
+    const on = !!opts.bgm;
+    jGlowMat.opacity += ((on ? 0.75 : 0) - jGlowMat.opacity) * 0.08;
+    if (on) jukeCol.setHSL((t * 0.08) % 1, 0.75, 0.58);
+    else jukeCol.setHex(0x6b3a1e);
+    jPanelMat.color.lerp(jukeCol, 0.1);
+    // 小猫：每 20~60 秒从钢琴左边走到右边
+    if (catT0 < 0 && t > catNext) catT0 = t;
+    if (catT0 >= 0) {
+      const k = (t - catT0) / 9.0;
+      if (k >= 1) {
+        cat.visible = false;
+        catT0 = -1;
+        catNext = t + 20 + Math.random() * 40;
+      } else {
+        cat.visible = true;
+        const pop = Math.min(1, k * 12, (1 - k) * 12) * 1.18;
+        cat.scale.setScalar(Math.max(0.01, pop));
+        const pause = k > 0.45 && k < 0.6;              // 中途停下来甩甩尾巴
+        const wk = pause ? 0.45 : (k < 0.45 ? k : k - 0.15);
+        cat.position.x = -1.02 + wk / 0.85 * 1.42;
+        cat.position.y = 1.32 + (pause ? 0 : Math.abs(Math.sin(t * 9)) * 0.01);
+        cTail.rotation.z = 0.5 + Math.sin(t * (pause ? 6 : 3)) * (pause ? 0.5 : 0.2);
+        cLegs.forEach((lg, i) => { lg.rotation.z = pause ? 0 : Math.sin(t * 9 + i * Math.PI) * 0.4; });
+        cHead.rotation.y = pause ? 0.8 : 0;
+      }
+    }
     // 吊灯极轻微摇晃 + 光影微呼吸
     lampGroup.rotation.z = Math.sin(t * 0.55) * 0.012;
     lampGroup.rotation.x = Math.cos(t * 0.42) * 0.008;

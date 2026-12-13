@@ -51,6 +51,7 @@ ARCADE_EXCLUSIVE_ACCS: tuple[tuple[str, str, str, str], ...] = (
     ("straw_hat", "👒", "稻草人草帽", "农场种出稀有变异"),
     ("wheat_pin", "🌾", "丰收麦穗", "农场升到Lv.10"),
     ("harvest_ribbon", "🎀", "丰收丝带", "农场赛季任意榜前3"),
+    ("tavern_hat", "🎩", "酒馆之王礼帽", "骗子酒馆真人局赢10场"),
 )
 RETIRED_ACCS: frozenset[str] = frozenset(a[0] for a in ARCADE_EXCLUSIVE_ACCS if a[3] == RETIRED_ACC_HINT)
 
