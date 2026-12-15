@@ -505,6 +505,7 @@ class GardenSceneTests(unittest.TestCase):
         m = a.svc.model
         grown(m, 0, "tulip", "poppy")
         m.basket = {"rose|rose|glow": 1}
+        a.svc.islanders["bbbb"]["seen"] = time.monotonic() - C.PRESENCE_STALE - 5   # 很久没收到 B 的存在感
         st = S.build_state(m, a.svc, me="aaaa", nick="晨", pet="cat", now=T0)
         self.assertEqual([x["owner"] for x in st["beds"]], ["aaaa", "bbbb"])  # 不在线的好友:花圃照样摆着(最后的样子)
         self.assertFalse(st["beds"][1]["online"])
